@@ -8,7 +8,6 @@ edition = "2024"
 # TODO(onboarding:04-platforms-toolchain): the MSRV. 1.90 is the template's; CLAUDE.md
 # "Rust Edition and Toolchain" and the CI MSRV jobs name it too.
 rust-version = "1.90"
-# TODO(onboarding:03-licence): the project licence (ADR-0001).
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/cparo/cahun"
 
