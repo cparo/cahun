@@ -45,7 +45,7 @@ check that catches part of it, if any.
 | Buy/build decision and an ADR for every third-party crate added, upgraded or replaced, except those pre-approved | [CLAUDE.md](../../CLAUDE.md#dependency-policy), [new-adr](../../.claude/skills/new-adr/SKILL.md) | Agent | No | None |
 | Exact pins for binaries, caret for libraries | [CLAUDE.md](../../CLAUDE.md#dependency-policy) | Agent | No | Wildcards only (`deny`) |
 | Design decisions that constrain later work or reject a real alternative recorded as ADRs; ADRs append-only; architecture states rules only | [CLAUDE.md](../../CLAUDE.md#documentation-boundaries) | Agent | No | ADR structure (`adr.rs`) |
-| Patent research before an in-house algorithm | [patent-research](../../.claude/skills/patent-research/SKILL.md), [patents.md](patents.md#patent-policy) | Agent; human fallback for statuses it cannot read | No | None |
+| Patent research before an in-house algorithm in an area that needs it | [patent-research](../../.claude/skills/patent-research/SKILL.md), [patents.md](patents.md#patent-policy) | Agent; human fallback for statuses it cannot read | No | None |
 | A migration for a breaking change to anything released | [CLAUDE.md](../../CLAUDE.md#breaking-changes) | Agent | No | None |
 | Changes go to `main` through a pull request that the agent opens and a person merges | [CLAUDE.md](../../CLAUDE.md#finishing-a-change); [rule](tooling.md#agent-pull-requests) | Agent | No | None in the repository; branch rules on GitHub, if set |
 | Description lists docs impact and breaking changes | [CLAUDE.md](../../CLAUDE.md#documentation-boundaries) | Agent | No | xtask and test changes only (`pr-check`) |

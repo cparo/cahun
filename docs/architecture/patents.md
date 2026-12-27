@@ -13,4 +13,24 @@ date; a human checks only the candidates whose lookup fails ([ADR-0010](../adrs/
 
 The algorithms implemented in-house under this policy, each with its evidence: none yet.
 
-<!-- onboarding:08-patent-research — scope the policy to the project's domain, or remove it -->
+## Areas that need research
+
+Before one of these is implemented in-house, the `patent-research` skill must gather its evidence:
+
+- demosaicing, for any color filter layout;
+- noise reduction;
+- sharpening beyond a basic unsharp mask;
+- decoding compressed raw files;
+- highlight recovery and film grain simulation;
+- automatic retouching, and anything using AI models;
+- anything on neither this list nor the next.
+
+These need no research, as long as they use basic arithmetic or a long-published textbook method:
+
+- exposure and white balance;
+- tone curves and standard color conversions;
+- unsharp mask and ordinary blurs;
+- reading uncompressed raw files and standard metadata;
+- crop, straighten and standard resizing.
+
+An unusual variation on one of these needs research ([ADR-0022](../adrs/0022-patent-research-covers-named-imaging-areas-and.md)).
