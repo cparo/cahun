@@ -41,5 +41,5 @@ One-time setup per clone:
 
 Then `cargo build` and `cargo test`. CLAUDE.md lists the other commands.
 
-<!-- onboarding:09-release-pipeline — how to run the product, and `cargo xtask dist --zip` for a
-release build -->
+Run Cahun from source with `cargo run -p cahun`. `cargo xtask dist --zip` makes a release build for this
+system, as a folder and a zip under `target/dist/`. Releases are for macOS on Apple silicon.
