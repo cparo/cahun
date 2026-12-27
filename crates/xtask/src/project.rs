@@ -17,23 +17,25 @@ pub const BINARY_CRATE: Option<&str> = None;
 /// The only file of [`BINARY_CRATE`] that may name a platform crate.
 pub const BINARY_PLATFORM_MODULE: &str = "src/platform.rs";
 
-// TODO(onboarding:05-crate-layout): one row per workspace crate, with its kind from
-// docs/architecture/crates.md "Crate map". A new crate gets a row when it is created.
-/// Every workspace crate and its kind, as in the crate map.
-pub const CRATES: &[(&str, Kind)] = &[("xtask", Kind::Tooling)];
+/// Every workspace crate and its kind, as in docs/architecture/crates.md "Crate map". A new crate
+/// gets a row when it is created.
+pub const CRATES: &[(&str, Kind)] = &[
+    ("editor_core", Kind::Core),
+    ("raw_import", Kind::Io),
+    ("image_export", Kind::Io),
+    ("preset_files", Kind::Io),
+    ("cahun", Kind::Binary),
+    ("xtask", Kind::Tooling),
+];
 
-// TODO(onboarding:05-crate-layout): one entry per platform crate, if the project has any.
 /// Every crate of [`Kind::Platform`]. Only these crates may hold platform-specific code.
 pub const PLATFORMS: &[Platform] = &[];
 
-// TODO(onboarding:05-crate-layout): crates allowed `unsafe` code anywhere, if any.
 /// Crates allowed to contain `unsafe` code anywhere.
 pub const UNSAFE_ALLOWED: &[&str] = &[];
 
-// TODO(onboarding:05-crate-layout): crates allowed `unsafe` in one module only, as
-// `("crate", "src/sys")`, if any.
 /// Crates allowed `unsafe` in one module and its submodules only, and that module's path without
-/// `.rs`.
+/// `.rs`, as `("crate", "src/sys")`.
 pub const SCOPED_UNSAFE: &[(&str, &str)] = &[];
 
 // TODO(onboarding:09-release-pipeline): the systems a release is built for. Each is built on a

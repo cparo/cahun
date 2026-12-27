@@ -10,8 +10,8 @@ use crate::project;
 use crate::repo::Problem;
 
 /// The kind of a workspace crate, as in the crate map of `docs/architecture/crates.md`.
-// Allowed because a fresh template's crate table (project.rs) uses only `Tooling`: the other
-// kinds are for the crates a project adds.
+// Allowed because the crate table (project.rs) does not use every kind yet: the others are for
+// crates the project has still to add.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -295,6 +295,13 @@ fn check_packages(
                     )),
                 }
             }
+            if kind == Kind::Io && dep_kind == Kind::Io {
+                report(format!(
+                    "I/O crate depends on I/O crate `{}`: I/O crates must not depend on each \
+                     other; share a type through a core crate",
+                    dep.name
+                ));
+            }
             if let Some(platform) = rules.platforms.iter().find(|p| p.name == dep.name) {
                 match rules.binary {
                     None => report(format!(
@@ -350,6 +357,7 @@ mod tests {
             ("formats", Kind::Core),
             ("ring", Kind::Core),
             ("storage", Kind::Io),
+            ("archive", Kind::Io),
             (MAC, Kind::Platform),
             (WINDOWS, Kind::Platform),
             (UI, Kind::Ui),
@@ -500,6 +508,17 @@ mod tests {
             &[package("formats", vec![workspace(UI, DependencyKind::Dev)])],
             "depends on UI crate `app_ui`",
         )
+    }
+
+    #[test]
+    fn test_check_packages_reports_io_crate_on_another() -> Result<(), Box<dyn Error>> {
+        for kind in [DependencyKind::Normal, DependencyKind::Dev] {
+            assert_one(
+                &[package("storage", vec![workspace("archive", kind)])],
+                "I/O crate depends on I/O crate `archive`",
+            )?;
+        }
+        Ok(())
     }
 
     #[test]
