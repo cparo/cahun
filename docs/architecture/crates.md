@@ -39,6 +39,11 @@ crates by default. CLAUDE.md "Dependency Policy" says what an exception needs.
 `raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading
 the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and-raw-file-reading-are-built-in.md)).
 
+## Edit settings
+
+`editor_core` must define the range and default of every edit setting, once. The window, the command line
+and preset checking must use that definition ([ADR-0024](../adrs/0024-each-edit-setting-s-range-and-default-is-defined.md)).
+
 ## Dependency rules
 
 - A crate may depend only on crates of its own kind or of a kind above it in this order: core,

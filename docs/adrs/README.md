@@ -47,3 +47,4 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0021](0021-raw-import-reads-and-displays-metadata-from-the.md) | Raw import reads and displays metadata from the start | Accepted | [Metadata](../architecture/raw-import.md#metadata) |
 | [ADR-0022](0022-patent-research-covers-named-imaging-areas-and.md) | Patent research covers named imaging areas and skips textbook methods | Accepted | [Areas that need research](../architecture/patents.md#areas-that-need-research) |
 | [ADR-0023](0023-releases-are-an-unsigned-zip-for-apple-silicon.md) | Releases are an unsigned zip for Apple silicon Macs until signing is asked for | Accepted | [Release artifacts](../architecture/releases.md#release-artifacts) |
+| [ADR-0024](0024-each-edit-setting-s-range-and-default-is-defined.md) | Each edit setting's range and default is defined once in the core | Accepted | [Edit settings](../architecture/crates.md#edit-settings) |

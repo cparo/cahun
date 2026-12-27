@@ -37,6 +37,7 @@ The principles every crate and module follows are in [Design Principles](princip
 - [Crates](crates.md)
   - [Crate map](crates.md#crate-map)
   - [In-house and third-party code](crates.md#in-house-and-third-party-code)
+  - [Edit settings](crates.md#edit-settings)
   - [Dependency rules](crates.md#dependency-rules)
 - [Licensing](licensing.md)
   - [Project licence](licensing.md#project-licence)
