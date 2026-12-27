@@ -1,4 +1,4 @@
-# Architecture: <!-- onboarding:01-identity — the project's name --> Project
+# Architecture: Cahun
 
 This is an overview of how this application is built.
 

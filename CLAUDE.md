@@ -1,4 +1,4 @@
-# <!-- onboarding:01-identity — the project's name --> Project: instructions for agents
+# Cahun: instructions for agents
 
 ## Plan Mode
 
@@ -196,8 +196,7 @@ section if there are none. -->
 
 ### Issue tracker
 
-Issues and specs are GitHub issues in `OWNER/REPO`
-<!-- onboarding:01-identity — the repository slug -->, managed with the `gh` CLI. See
+Issues and specs are GitHub issues in `cparo/cahun`, managed with the `gh` CLI. See
 `docs/agents/issue-tracker.md`.
 
 ### Triage labels

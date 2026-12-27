@@ -1,4 +1,4 @@
-# Product Brief: <!-- onboarding:01-identity — the project's name --> Project
+# Product Brief: Cahun
 
 <!-- onboarding:02-product-brief — one sentence: what the product is, and for whom -->
 
