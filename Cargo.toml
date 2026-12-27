@@ -10,8 +10,7 @@ edition = "2024"
 rust-version = "1.90"
 # TODO(onboarding:03-licence): the project licence (ADR-0001).
 license = "MIT OR Apache-2.0"
-# TODO(onboarding:01-identity): the GitHub repository.
-repository = "https://github.com/OWNER/REPO"
+repository = "https://github.com/cparo/cahun"
 
 [workspace.lints.rust]
 missing_docs = "warn"

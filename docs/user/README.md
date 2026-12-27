@@ -1,4 +1,4 @@
-# Using <!-- onboarding:01-identity — the project's name --> Project
+# Using Cahun
 
 <!-- onboarding:10-user-guide — who this guide is for and what they need before starting. Write
 it with the `user-docs` skill, or delete docs/user/ and that skill if the project needs no user

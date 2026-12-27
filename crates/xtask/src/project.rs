@@ -5,10 +5,8 @@
 use crate::crate_rules::{Kind, Platform};
 use crate::dist::ReleaseTarget;
 
-// TODO(onboarding:01-identity): the product's display name, used in release artifact names and
-// the licence notices' heading.
-/// The product's display name.
-pub const DISPLAY_NAME: &str = "Project";
+/// The product's display name, used in release artifact names and the licence notices' heading.
+pub const DISPLAY_NAME: &str = "Cahun";
 
 // TODO(onboarding:09-release-pipeline): the binary crate a release ships, once it exists, such as
 // `Some("my_app")`. Until then `cargo xtask dist` and the licence notices refuse to run.

@@ -1,4 +1,6 @@
-# <!-- onboarding:01-identity — the project's name and a one-line description --> Project
+# Cahun
+
+An old-school photo editor.
 
 ## Important Documentation
 
