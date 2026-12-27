@@ -19,7 +19,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # TODO(onboarding:04-platforms-toolchain): the systems the project supports.
         os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
@@ -35,7 +34,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # TODO(onboarding:04-platforms-toolchain): the systems, and the MSRV in the name and steps.
         os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:

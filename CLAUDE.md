@@ -123,7 +123,7 @@ Rules:
 ## Rust Edition and Toolchain
 - Edition: 2024 (always specify in Cargo.toml)
 - MSRV: 1.90, declared as `rust-version = "1.90"` in Cargo.toml.
-  <!-- onboarding:04-platforms-toolchain — the MSRV and why, with its ADR -->
+  Raise it only when a dependency or feature the project wants needs it, and record why in an ADR.
   Do not use language or library features newer than the MSRV; CI builds on the MSRV as well as on
   the pinned toolchain
 - Development toolchain: a recent stable release, pinned exactly in `rust-toolchain.toml`. Raising
