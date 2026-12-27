@@ -6,8 +6,6 @@ The project is licensed under `MIT OR Apache-2.0`. Every crate in the workspace 
 with `license.workspace = true`
 ([ADR-0001](../adrs/0001-the-project-is-licensed-mit-or-apache-2-0-and.md)).
 
-<!-- onboarding:03-licence — confirm the licence, or record the new one here with its ADR -->
-
 ## Dependency licences
 
 Every dependency, direct or transitive, built for a supported target must carry a licence on the
