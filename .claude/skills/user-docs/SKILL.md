@@ -1,17 +1,21 @@
 ---
 name: user-docs
-description: Write or edit the user guide in docs/user/. Use when adding or changing a user-facing feature's docs or rewriting a section of docs/user/.
+description: Write or edit the user guide in docs/user/. Use when a change adds or alters anything users can see, or when rewriting a section of docs/user/.
 ---
 
 # Write the user guide
 
-`docs/user/` tells people how to use the product. It describes what they see and do, never how it
-is built.
+`docs/user/` tells the photographer of the product brief how to use Cahun. It describes what they see
+and do, never how it is built. A page on using Cahun in scripts may assume they know a terminal.
 
 1. **Read the code, not your memory.** Every range, default, option and message comes from the
    code that defines it.
-   <!-- onboarding:10-user-guide — where user-facing facts live in code: the files and the
-   declarations to read for settings, defaults, commands and labels -->
+   - Edit settings, with their ranges and defaults: `editor_core`.
+   - Commands, options and messages: `cahun`.
+   - Supported cameras and raw files: `raw_import`. Export formats: `image_export`.
+   - Labels in the window: the UI crate, once there is one.
+
+   Describe only what works now, never what is planned.
 2. **Give each component a heading** (screen, command, dialog, setting group) when it has two or
    more controls or options, then one or two sentences of prose: what it does and when to reach
    for it. Sibling headings for like items go in alphabetical order, as the product's menus or
@@ -39,7 +43,12 @@ is built.
    (`crates/xtask/src/budget.rs`). When one would pass that, move a topic to
    `docs/user/<topic>.md` and leave a short paragraph and a link in its place; never raise the
    limit. Sweep for links to a moved heading.
-8. **Check.** Compare with the code any value you did not read from it in this session (such as
+8. **Do not explain photography basics; put the jargon in the glossary.** Every photographic term the
+   guide uses has a heading in `docs/user/glossary.md`, in alphabetical order, with a one-line
+   description and a link to a good reference: Wikipedia where it has an article. Link a term to its
+   entry where a page first uses it, and remove entries the guide no longer uses. Open each new link to
+   check it.
+9. **Check.** Compare with the code any value you did not read from it in this session (such as
    one already on the page), and ask the user to look over the rendered page on GitHub.
 
 ## Skeletons
