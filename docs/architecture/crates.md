@@ -30,6 +30,15 @@ The kinds, in tier order:
 | test support | Helpers used only by tests |
 | tooling | Repository tasks, which no crate depends on |
 
+## In-house and third-party code
+
+`editor_core` and `raw_import` are built in-house, with no third-party crates by default. Writing image
+files, reading and writing presets, parsing the command line and drawing the interface use third-party
+crates by default. CLAUDE.md "Dependency Policy" says what an exception needs.
+
+`raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading
+the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and-raw-file-reading-are-built-in.md)).
+
 ## Dependency rules
 
 - A crate may depend only on crates of its own kind or of a kind above it in this order: core,
