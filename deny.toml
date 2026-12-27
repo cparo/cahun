@@ -3,11 +3,10 @@
 
 [graph]
 all-features = true
-# TODO(onboarding:04-platforms-toolchain): the target triples the project supports. Dependencies
-# of other platforms are in Cargo.lock but never built, so they are not audited.
+# The targets the project ships for, now or later (docs/product/README.md "What will they run it
+# on?"). Dependencies of other platforms are in Cargo.lock but never built, so they are not audited.
 targets = [
     "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",
 ]

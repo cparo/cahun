@@ -61,6 +61,18 @@ Every action a workflow uses is pinned to a full commit SHA, with its release ta
 Dependabot proposes updates to those pins, and to nothing else
 ([ADR-0004](../adrs/0004-github-actions-are-pinned-to-commit-shas-and.md)).
 
+## Target platforms and Rust versions
+
+- The code must build and pass its tests on every system in CI's matrix: macOS on Apple silicon, Linux
+  on x86-64 and Windows on x86-64. The first release ships for macOS on Apple silicon only.
+- `cargo deny` audits the dependencies of exactly those three targets, listed in `deny.toml`.
+- The MSRV is `rust-version` in the root `Cargo.toml`. It may be raised only when a dependency or
+  feature the project wants needs it, with an ADR recording why.
+- The development toolchain is pinned to an exact stable release in `rust-toolchain.toml`, and may
+  be raised without raising the MSRV.
+
+([ADR-0014](../adrs/0014-cahun-targets-macos-on-apple-silicon-first-and.md))
+
 ## Pull request checks
 
 A pull request's description must name, under a `## xtask changes` heading, every file under
