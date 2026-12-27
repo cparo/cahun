@@ -1,6 +1,6 @@
 ---
 name: patent-research
-description: Gather and record patent evidence for an algorithm before implementing it in-house, as docs/architecture/patents.md "Patent policy" requires. Use when a ticket plans a new in-house algorithm, codec, or other patentable technique.
+description: Gather and record patent evidence for an algorithm before implementing it in-house, as docs/architecture/patents.md "Patent policy" requires. Use when planning in-house demosaicing, noise reduction, advanced sharpening, compressed raw decoding, highlight recovery, film grain, automatic retouching, anything using AI models, or any other technique that docs/architecture/patents.md "Areas that need research" does not exempt.
 ---
 
 # Patent research
