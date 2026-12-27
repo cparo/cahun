@@ -19,7 +19,7 @@ pub enum Kind {
     Core,
     /// Files, network, storage, codecs.
     Io,
-    /// The only crates with platform-, device- or vendor-specific code.
+    /// The only crates with code for one operating system or host hardware.
     Platform,
     /// The user interface.
     Ui,

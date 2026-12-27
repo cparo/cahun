@@ -98,6 +98,10 @@ Ask a Human". A developer's request or approved plan that names the specific act
 approval, and covers nothing it does not name
 ([ADR-0013](../adrs/0013-a-request-that-names-a-gated-action-is-its.md)).
 
+The list includes changing how a released version renders an edit, relaxing a
+[domain constraint](constraints.md#rules-every-change-must-respect) and adding a real photo to the
+repository ([ADR-0020](../adrs/0020-agents-also-ask-before-changing-rendered-output.md)).
+
 ## Agent pull requests
 
 A coding agent that finishes a plan or prompt changing the repository commits the change to a branch
