@@ -19,8 +19,9 @@ A release is a `vX.Y.Z` git tag and a GitHub Release with one zip for each syste
 - `cargo xtask dist --zip` zips that folder beside it: with `ditto -c -k --sequesterRsrc
   --keepParent` on macOS, Windows' own `tar.exe` by its full path on Windows, and `zip` elsewhere.
 
-<!-- onboarding:09-release-pipeline — the artifact's contents if more than the executable, and
-any signing -->
+The only system released for is macOS on Apple silicon. Releases are not signed with a developer
+certificate or notarized, and their notes must say how to allow the program to run
+([ADR-0023](../adrs/0023-releases-are-an-unsigned-zip-for-apple-silicon.md)).
 
 ## Licence notices
 
@@ -40,5 +41,6 @@ no text ([ADR-0006](../adrs/0006-release-licence-notices-are-generated-in-xtask.
 `TO BE FILLED IN`. A job for each system then runs the workspace tests and builds the zip, with
 read-only permissions. One more job needs them all. It alone has `contents: write`, it checks out
 and runs nothing of the project, and it creates the GitHub Release with every zip, each named in
-full, and the notes file as its notes
+full, and the notes file as its notes. A tag with a hyphen, such as `v0.1.0-alpha.1`, is published as
+a pre-release
 ([ADR-0007](../adrs/0007-one-job-publishes-a-release-once-every-system-s.md)).

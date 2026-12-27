@@ -8,11 +8,9 @@ use crate::dist::ReleaseTarget;
 /// The product's display name, used in release artifact names and the licence notices' heading.
 pub const DISPLAY_NAME: &str = "Cahun";
 
-// TODO(onboarding:09-release-pipeline): the binary crate a release ships, once it exists, such as
-// `Some("my_app")`. Until then `cargo xtask dist` and the licence notices refuse to run.
 /// The workspace crate whose executable a release ships, and the only crate that may depend on a
 /// platform crate (docs/architecture/crates.md "Dependency rules").
-pub const BINARY_CRATE: Option<&str> = None;
+pub const BINARY_CRATE: Option<&str> = Some("cahun");
 
 /// The only file of [`BINARY_CRATE`] that may name a platform crate.
 pub const BINARY_PLATFORM_MODULE: &str = "src/platform.rs";
@@ -38,29 +36,14 @@ pub const UNSAFE_ALLOWED: &[&str] = &[];
 /// `.rs`, as `("crate", "src/sys")`.
 pub const SCOPED_UNSAFE: &[(&str, &str)] = &[];
 
-// TODO(onboarding:09-release-pipeline): the systems a release is built for. Each is built on a
-// host of that system and processor; docs/architecture/releases.md "Release artifacts" lists them.
-/// The systems a release ships for.
-pub const RELEASE_TARGETS: &[ReleaseTarget] = &[
-    ReleaseTarget {
-        os: "macos",
-        arch: "aarch64",
-        triple: "aarch64-apple-darwin",
-        label: "macos-arm64",
-    },
-    ReleaseTarget {
-        os: "linux",
-        arch: "x86_64",
-        triple: "x86_64-unknown-linux-gnu",
-        label: "linux-x86_64",
-    },
-    ReleaseTarget {
-        os: "windows",
-        arch: "x86_64",
-        triple: "x86_64-pc-windows-msvc",
-        label: "windows-x86_64",
-    },
-];
+/// The systems a release ships for. Each is built on a host of that system and processor, by a row
+/// of the build matrix in `.github/workflows/release.yml`.
+pub const RELEASE_TARGETS: &[ReleaseTarget] = &[ReleaseTarget {
+    os: "macos",
+    arch: "aarch64",
+    triple: "aarch64-apple-darwin",
+    label: "macos-arm64",
+}];
 
 /// Crates whose licence ships no file and needs no text, by name, with the reason. Such a crate
 /// gets a header and the reason in the notices, but no text.
