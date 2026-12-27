@@ -6,12 +6,17 @@ Every crate lives at `crates/<name>/`. Modules within each crate are listed in t
 RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs`, which
 `cargo xtask check` reads.
 
-<!-- onboarding:05-crate-layout — a row per crate as the first crates are added, and the ADR that
-splits the workspace -->
-
 | Crate | Kind | Holds |
 |---|---|---|
+| `editor_core` | core | Edit settings, and the processing that applies them to an image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction |
+| `raw_import` | I/O | Reading camera raw files |
+| `image_export` | I/O | Writing JPEG and TIFF files |
+| `preset_files` | I/O | Saving and loading presets |
+| `cahun` | binary | The program, for both editing in a window and applying a preset from the command line |
 | `xtask` | tooling | Repository tasks (see `docs/architecture/tooling.md` "Repository tasks (xtask)") |
+
+`cahun` is the only program; its window and its command line must apply edits through the same
+`editor_core` code ([ADR-0015](../adrs/0015-cahun-is-one-program-over-a-core-crate-and-three.md)).
 
 The kinds, in tier order:
 
@@ -33,6 +38,10 @@ The kinds, in tier order:
 - Only platform crates may contain platform-, device- or vendor-specific code, or depend on a
   system's bindings. Each platform crate's bindings are listed in `crates/xtask/src/project.rs`,
   and no other crate may depend on them.
+- I/O crates must not depend on each other; they share only types defined in core crates
+  ([ADR-0016](../adrs/0016-file-crates-stay-independent-and-third-party-types.md)).
+- No crate's public interface may show a type from a third-party crate
+  ([ADR-0016](../adrs/0016-file-crates-stay-independent-and-third-party-types.md)).
 - The platform crates must not depend on each other, and no type of a system's bindings may cross
   their interfaces.
 - Only the binary crate may depend on a platform crate: on each for its own target only, named in
@@ -44,5 +53,3 @@ The kinds, in tier order:
   allows it `unsafe` code. A crate allowed `unsafe` in one module only sets `#![deny(unsafe_code)]`,
   and only that module allows it.
 - Every crate inherits the workspace version, licence and lints.
-
-<!-- onboarding:05-crate-layout — any crate allowed `unsafe` code, and where, with its ADR -->

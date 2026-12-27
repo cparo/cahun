@@ -1,0 +1,12 @@
+[package]
+name = "image_export"
+description = "Writes finished images as JPEG and TIFF files."
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

@@ -51,6 +51,7 @@ check that catches part of it, if any.
 | Description lists docs impact and breaking changes | [CLAUDE.md](../../CLAUDE.md#documentation-boundaries) | Agent | No | xtask and test changes only (`pr-check`) |
 | `// SAFETY:` comment on each `unsafe` block; ask before writing `unsafe` | [CLAUDE.md](../../CLAUDE.md#memory-safety-and-unsafe) | Agent | No | Where `unsafe` may be (crate rules) |
 | `thiserror` in libraries, `anyhow` in binaries, no `unwrap` in tests | [CLAUDE.md](../../CLAUDE.md#error-handling) | Agent | No | `unwrap`/`expect` lints |
+| No third-party type in a crate's public interface | [crates.md](crates.md#dependency-rules) | Agent | No | None |
 | No wildcard imports; test naming; trait-object mocks; test layout | [CLAUDE.md](../../CLAUDE.md#testing) | Agent | No | None |
 | 80% coverage on library crates | [CLAUDE.md](../../CLAUDE.md#testing) | Agent | No | None |
 | `cargo audit` before a release | [CLAUDE.md](../../CLAUDE.md#dependency-policy) | Agent | No | Advisories (`deny`) |
