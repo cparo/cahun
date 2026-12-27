@@ -33,16 +33,16 @@ for. Otherwise, stop and use the `flag-risk` skill when you are about to:
   surface**, **handle untrusted input in a new place**, or **touch cryptography or credentials**.
   *(tag: `security`)*
 - **Store, log, or send personal data.** *(tag: `privacy`)*
-- **Put platform-, device-, or vendor-specific code outside its encapsulation boundary**: the
-  platform crates of `docs/architecture/crates.md` "Dependency rules".
-  <!-- onboarding:07-risk-triggers — name the boundary, if the project has one more specific -->
+- **Put specific code outside its boundary**: code for an operating system or host hardware outside
+  the platform crates, or code for an input format of the device or software that produced a file
+  outside the I/O crate that reads it (`docs/architecture/crates.md` "Dependency rules").
   *(tag: `portability`)*
+- **Change how a released version renders an edit**, or **relax a rule in
+  `docs/architecture/constraints.md`**. *(tag: `product`)*
+- **Add a real photo to the repository.** Show the developer its metadata first. *(tag: `privacy`)*
 - **Change a persisted format**, **message or assign other people**, **publish a release**, or
   **change settings others share** (the repository's, CI's or a service's). Opening your own pull
   requests and issues here needs no approval. *(tags: `product`, `stakeholder`)*
-
-<!-- onboarding:07-risk-triggers — add, remove or sharpen triggers for the project's domain, and
-keep the tags in step with the `flag-risk` skill -->
 
 ## Finishing a Change
 

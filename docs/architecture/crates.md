@@ -9,7 +9,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 | Crate | Kind | Holds |
 |---|---|---|
 | `editor_core` | core | Edit settings, and the processing that applies them to an image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction |
-| `raw_import` | I/O | Reading camera raw files |
+| `raw_import` | I/O | Reading camera raw files and their metadata |
 | `image_export` | I/O | Writing JPEG and TIFF files |
 | `preset_files` | I/O | Saving and loading presets |
 | `cahun` | binary | The program, for both editing in a window and applying a preset from the command line |
@@ -24,7 +24,7 @@ The kinds, in tier order:
 |---|---|
 | core | Logic with no I/O and no platform-specific code |
 | I/O | Files, network, storage and codecs, through `std` or portable crates |
-| platform | Everything specific to one operating system, device or vendor |
+| platform | Everything specific to one operating system or the hardware the program runs on |
 | UI | The user interface |
 | binary | The executable, which wires the other crates together |
 | test support | Helpers used only by tests |
@@ -44,9 +44,11 @@ the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and
 - A crate may depend only on crates of its own kind or of a kind above it in this order: core,
   I/O, platform and UI, binary. Within a kind, dependencies must not form a cycle. Test support
   and tooling crates are outside the order.
-- Only platform crates may contain platform-, device- or vendor-specific code, or depend on a
+- Only platform crates may contain code for one operating system or host hardware, or depend on a
   system's bindings. Each platform crate's bindings are listed in `crates/xtask/src/project.rs`,
   and no other crate may depend on them.
+- Code for an input format specific to the device or software family that produced a file belongs in
+  the I/O crate that reads it ([ADR-0020](../adrs/0020-agents-also-ask-before-changing-rendered-output.md)).
 - I/O crates must not depend on each other; they share only types defined in core crates
   ([ADR-0016](../adrs/0016-file-crates-stay-independent-and-third-party-types.md)).
 - No crate's public interface may show a type from a third-party crate

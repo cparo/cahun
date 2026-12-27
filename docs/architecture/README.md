@@ -51,6 +51,8 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Avoidance of cyclical dependencies](principles.md#avoidance-of-cyclical-dependencies)
   - [Give things in interfaces names that describe what they mean to end users](principles.md#give-things-in-interfaces-names-that-describe-what-they-mean-to-end-users)
   - [Give implementation details names that describe what they do](principles.md#give-implementation-details-names-that-describe-what-they-do)
+- [Raw Import](raw-import.md)
+  - [Metadata](raw-import.md#metadata)
 - [Releases](releases.md)
   - [Versions](releases.md#versions)
   - [Release artifacts](releases.md#release-artifacts)
