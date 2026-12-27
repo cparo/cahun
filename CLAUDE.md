@@ -153,9 +153,7 @@ Rules:
   code at compile time and adds nothing at runtime), and `anyhow` in binary crates only. No
   question or ADR needed
 - The project's core defaults to **build**: a dependency-free, tested, commented implementation.
-  <!-- onboarding:06-domain-constraints — what the build-by-default core is (the code whose
-  correctness, performance or exposure the project must own), or delete this rule if everything
-  defaults to buy -->
+  The core is image processing (`editor_core`) and raw file reading (`raw_import`).
   A crate there needs a stated reason, such as a proven correctness or performance gap, or exposure
   we cannot own (a patent or a platform SDK)
 - Everything else defaults to **buy**: a lightweight, well-maintained off-the-shelf crate whose
@@ -175,10 +173,9 @@ Rules:
 - Aim for 80%+ coverage on library crates; cover the main path, then focus on edge cases
 
 ## Domain Constraints
-<!-- onboarding:06-domain-constraints — the rules particular to this project's domain that every
-change must respect (for example: latency or allocation limits on a hot path, data that must never
-leave the device, numeric precision, accessibility), each with how tests enforce it. Delete this
-section if there are none. -->
+Every change respects the six rules in `docs/architecture/constraints.md` "Rules every change must
+respect"; read them before touching image, file or interface code: never change the original; same
+input, same result; full precision until export; explicit color; untrusted input files; stay responsive.
 
 ## Memory Safety and Unsafe
 - No `unsafe` blocks without a `// SAFETY:` comment explaining the invariants upheld
