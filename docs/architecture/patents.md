@@ -11,7 +11,11 @@ The `patent-research` skill gathers the evidence, and records it in `docs/resear
 candidate patent's legal status is read from Google Patents by the agent, with its source and
 date; a human checks only the candidates whose lookup fails ([ADR-0010](../adrs/0010-the-agent-reads-patent-status-from-google-patents.md)).
 
-The algorithms implemented in-house under this policy, each with its evidence: none yet.
+The algorithms approved for in-house use under this policy, each with its evidence:
+
+- X-Trans demosaicing with Markesteijn's algorithm, and averaging of same-color pixels: approved by a
+  person with open questions on two patents ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md),
+  [evidence](../research/x-trans-demosaicing-patents.md)).
 
 ## Areas that need research
 

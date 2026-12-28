@@ -9,6 +9,10 @@ may do the work of several steps.
 
 Only the sensor stage may depend on the sensor's color filter layout.
 
+X-Trans files must be demosaiced with Markesteijn's algorithm as published, with a distance-weighted
+average of same-color pixels at the image borders. A departure from the published algorithm must be
+recorded in an ADR ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md)).
+
 ([ADR-0027](../adrs/0027-processing-has-a-fixed-sensor-stage-before-the.md))
 
 ## Edit chain
