@@ -10,15 +10,23 @@ pub const HELP: &str = "\
 Usage: cahun [COMMAND]
 
 Commands:
-  metadata FILE   Show everything a raw file records about a photo, on standard error
+  develop FILE OUTPUT   Turn a raw file into a 16-bit TIFF image; OUTPUT must end in .tif or .tiff
+  metadata FILE         Show everything a raw file records about a photo, on standard error
 
 Options:
-  -h, --help      Show this help
+  -h, --help            Show this help
 ";
 
 /// What to do.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    /// Turn a raw file into an image file.
+    Develop {
+        /// The raw file.
+        raw: PathBuf,
+        /// The TIFF file to create.
+        output: PathBuf,
+    },
     /// Open the editor.
     Edit,
     /// Show the help.
@@ -41,12 +49,25 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
     let Some(command) = words.next() else {
         return Ok(Command::Edit);
     };
-    if command != "metadata" {
-        bail!("there is no command {command:?}; `cahun --help` lists the commands");
-    }
-    match (words.next(), words.next()) {
-        (Some(path), None) => Ok(Command::Metadata(path.into())),
-        _ => bail!("`cahun metadata` needs exactly one file"),
+    let files: Vec<PathBuf> = words.map(PathBuf::from).collect();
+    match command.to_str() {
+        Some("develop") => {
+            let Ok([raw, output]) = <[PathBuf; 2]>::try_from(files) else {
+                bail!("`cahun develop` needs a raw file and the name of the image to create");
+            };
+            let is_tiff = output.extension().is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("tif") || extension.eq_ignore_ascii_case("tiff")
+            });
+            if !is_tiff {
+                bail!("the name of the image to create must end in .tif or .tiff");
+            }
+            Ok(Command::Develop { raw, output })
+        }
+        Some("metadata") => match <[PathBuf; 1]>::try_from(files) {
+            Ok([path]) => Ok(Command::Metadata(path)),
+            Err(_) => bail!("`cahun metadata` needs exactly one file"),
+        },
+        _ => bail!("there is no command {command:?}; `cahun --help` lists the commands"),
     }
 }
 
@@ -73,6 +94,31 @@ mod tests {
             Command::Metadata("-odd.RAF".into())
         );
         Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_develop() -> Result<(), Box<dyn Error>> {
+        for output in ["b.tif", "c d/b.TIFF"] {
+            let expected = Command::Develop {
+                raw: "a.RAF".into(),
+                output: output.into(),
+            };
+            assert_eq!(parse_words(&["develop", "a.RAF", output])?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_rejects_mistakes_in_develop() {
+        for words in [
+            &["develop"][..],
+            &["develop", "a.RAF"],
+            &["develop", "a.RAF", "b.jpg"],
+            &["develop", "a.RAF", "tif"],
+            &["develop", "a.RAF", "b.tif", "c.tif"],
+        ] {
+            assert!(parse_words(words).is_err(), "{words:?}");
+        }
     }
 
     #[test]

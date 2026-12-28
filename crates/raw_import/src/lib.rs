@@ -1,11 +1,13 @@
 //! Reads camera raw files, starting with those of the Fujifilm X-E3. Raw files are never modified.
 //!
-//! So far it reads metadata only, through [`read_metadata`]. Modules:
+//! [`read_metadata`] reads what the file says about the photo, and [`read_sensor_values`] the photo
+//! itself. Modules:
 //!
 //! - `raf`: Fujifilm's raw file container, which holds everything else.
 //! - `jpeg`: the metadata of the preview embedded in it.
 //! - `tiff`: the tagged directories inside both.
 //! - `tags`: the names of the fields they hold.
+//! - `sensor`: the sensor values, and the fields and camera facts needed to use them.
 //! - `reader`: bounds-checked access to the file, and the record of which bytes were accounted for.
 
 #![forbid(unsafe_code)]
@@ -14,6 +16,7 @@ mod error;
 mod jpeg;
 mod raf;
 mod reader;
+mod sensor;
 mod tags;
 #[cfg(test)]
 mod test_file;
@@ -24,6 +27,7 @@ use std::io::Read;
 use std::path::Path;
 
 use editor_core::metadata::Metadata;
+use editor_core::sensor::SensorValues;
 
 pub use error::RawError;
 
@@ -43,6 +47,21 @@ const MAX_FILE_BYTES: u64 = 1 << 30;
 ///
 /// [`Name::Unknown`]: editor_core::metadata::Name::Unknown
 pub fn read_metadata(path: &Path) -> Result<Metadata, RawError> {
+    raf::read_metadata(&load(path)?)
+}
+
+/// Reads the sensor values of the raw file at `path`, and what is needed to develop them.
+///
+/// # Errors
+///
+/// When the file cannot be read, is compressed, comes from a camera that is not supported, or is
+/// damaged.
+pub fn read_sensor_values(path: &Path) -> Result<SensorValues, RawError> {
+    raf::read_sensor_values(&load(path)?)
+}
+
+/// The whole content of the raw file at `path`.
+fn load(path: &Path) -> Result<Vec<u8>, RawError> {
     // Checked before opening, which would wait forever on a named pipe.
     if !std::fs::metadata(path).map_err(RawError::Read)?.is_file() {
         return Err(RawError::NotAFile);
@@ -62,7 +81,7 @@ pub fn read_metadata(path: &Path) -> Result<Metadata, RawError> {
     if data.len() as u64 > MAX_FILE_BYTES {
         return Err(RawError::TooLarge);
     }
-    raf::read_metadata(&data)
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -81,6 +100,19 @@ mod tests {
         let after = std::fs::read(&path)?;
         std::fs::remove_file(&path)?;
         assert_eq!(result?, raf::read_metadata(&original)?);
+        assert_eq!(after, original);
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_sensor_values_leaves_the_file_unchanged() -> Result<(), Box<dyn Error>> {
+        let path = std::env::temp_dir().join(format!("cahun-sensor-{}.raf", std::process::id()));
+        let original = test_file::raf();
+        std::fs::write(&path, &original)?;
+        let result = read_sensor_values(&path);
+        let after = std::fs::read(&path)?;
+        std::fs::remove_file(&path)?;
+        assert_eq!(result?, raf::read_sensor_values(&original)?);
         assert_eq!(after, original);
         Ok(())
     }

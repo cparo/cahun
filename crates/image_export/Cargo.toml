@@ -10,3 +10,8 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+editor_core = { path = "../editor_core" }
+thiserror = "2"
+tiff = { version = "0.11.3", default-features = false }

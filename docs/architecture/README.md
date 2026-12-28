@@ -61,6 +61,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Project file](projects.md#project-file)
 - [Raw Import](raw-import.md)
   - [Metadata](raw-import.md#metadata)
+  - [Sensor values](raw-import.md#sensor-values)
 - [Releases](releases.md)
   - [Versions](releases.md#versions)
   - [Release artifacts](releases.md#release-artifacts)

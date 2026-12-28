@@ -56,3 +56,6 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0030](0030-x-trans-files-are-demosaiced-with-markesteijn-s.md) | X-Trans files are demosaiced with Markesteijn's algorithm | Accepted | [Sensor stage](../architecture/editing.md#sensor-stage) |
 | [ADR-0031](0031-the-command-line-is-parsed-with-lexopt.md) | The command line is parsed with lexopt | Accepted | [In-house and third-party code](../architecture/crates.md#in-house-and-third-party-code) |
 | [ADR-0032](0032-photo-metadata-is-a-list-of-named-fields-defined.md) | Photo metadata is a list of named fields defined in the core | Accepted | [Metadata](../architecture/raw-import.md#metadata) |
+| [ADR-0033](0033-tiff-files-are-written-with-the-tiff-crate.md) | TIFF files are written with the tiff crate | Accepted | [In-house and third-party code](../architecture/crates.md#in-house-and-third-party-code) |
+| [ADR-0034](0034-the-x-e3-s-colors-are-converted-with-dcraw-s.md) | The X-E3's colors are converted with dcraw's published matrix | Accepted | [Sensor values](../architecture/raw-import.md#sensor-values) |
+| [ADR-0035](0035-the-first-image-is-linear-srgb-with-limited.md) | The first image is linear sRGB with limited highlights and the recorded exposure bias | Accepted | [Sensor stage](../architecture/editing.md#sensor-stage) |

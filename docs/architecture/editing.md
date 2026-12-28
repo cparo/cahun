@@ -7,6 +7,12 @@ chain. Its steps, such as dead-pixel handling, sensor denoising and white balanc
 that ends in demosaicing. The user can adjust their settings at any time but not reorder them. One method
 may do the work of several steps.
 
+The stage applies the black level, white balance and demosaicing in that order, without limiting any
+value. Then, until there are settings for them, these steps follow in order: limiting each camera color to
+the level at which green is full, converting to linear sRGB, and brightening by the exposure bias the file
+records. Values outside 0 to 1 are kept until export
+([ADR-0035](../adrs/0035-the-first-image-is-linear-srgb-with-limited.md)).
+
 Only the sensor stage may depend on the sensor's color filter layout.
 
 X-Trans files must be demosaiced with Markesteijn's algorithm as published, with a distance-weighted
