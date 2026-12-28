@@ -1,5 +1,101 @@
 //! Reads camera raw files, starting with those of the Fujifilm X-E3. Raw files are never modified.
 //!
-//! Nothing is implemented yet.
+//! So far it reads metadata only, through [`read_metadata`]. Modules:
+//!
+//! - `raf`: Fujifilm's raw file container, which holds everything else.
+//! - `jpeg`: the metadata of the preview embedded in it.
+//! - `tiff`: the tagged directories inside both.
+//! - `tags`: the names of the fields they hold.
+//! - `reader`: bounds-checked access to the file, and the record of which bytes were accounted for.
 
 #![forbid(unsafe_code)]
+
+mod error;
+mod jpeg;
+mod raf;
+mod reader;
+mod tags;
+#[cfg(test)]
+mod test_file;
+mod tiff;
+
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+use editor_core::metadata::Metadata;
+
+pub use error::RawError;
+
+/// The largest file that is read, to keep memory use bounded. An X-E3 raw file is about 50 MB.
+const MAX_FILE_BYTES: u64 = 1 << 30;
+
+/// Reads all the metadata of the raw file at `path`: its own headers, the camera maker's fields,
+/// and the metadata of the images embedded in it.
+///
+/// Fields that are not understood are included as [`Name::Unknown`], and so are bytes that no
+/// header accounts for.
+///
+/// # Errors
+///
+/// When the file cannot be read, is not a supported raw file, or is damaged. Damaged metadata is
+/// never returned in part, so that an incomplete list cannot be taken for a complete one.
+///
+/// [`Name::Unknown`]: editor_core::metadata::Name::Unknown
+pub fn read_metadata(path: &Path) -> Result<Metadata, RawError> {
+    // Checked before opening, which would wait forever on a named pipe.
+    if !std::fs::metadata(path).map_err(RawError::Read)?.is_file() {
+        return Err(RawError::NotAFile);
+    }
+    let mut file = File::open(path).map_err(RawError::Read)?;
+    let mut data = Vec::new();
+    file.by_ref()
+        .take(raf::MAGIC.len() as u64)
+        .read_to_end(&mut data)
+        .map_err(RawError::Read)?;
+    if data != raf::MAGIC {
+        return Err(RawError::NotSupported);
+    }
+    file.take(MAX_FILE_BYTES)
+        .read_to_end(&mut data)
+        .map_err(RawError::Read)?;
+    if data.len() as u64 > MAX_FILE_BYTES {
+        return Err(RawError::TooLarge);
+    }
+    raf::read_metadata(&data)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+
+    #[test]
+    fn test_read_metadata_leaves_the_file_unchanged() -> Result<(), Box<dyn Error>> {
+        let path =
+            std::env::temp_dir().join(format!("cahun-raw-import-{}.raf", std::process::id()));
+        let original = test_file::raf();
+        std::fs::write(&path, &original)?;
+        let result = read_metadata(&path);
+        let after = std::fs::read(&path)?;
+        std::fs::remove_file(&path)?;
+        assert_eq!(result?, raf::read_metadata(&original)?);
+        assert_eq!(after, original);
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_metadata_rejects_other_files() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(matches!(
+            read_metadata(&source.join("Cargo.toml")),
+            Err(RawError::NotSupported)
+        ));
+        assert!(matches!(read_metadata(source), Err(RawError::NotAFile)));
+        assert!(matches!(
+            read_metadata(&source.join("missing.raf")),
+            Err(RawError::Read(_))
+        ));
+    }
+}

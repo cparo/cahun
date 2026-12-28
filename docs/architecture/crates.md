@@ -8,7 +8,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 
 | Crate | Kind | Holds |
 |---|---|---|
-| `editor_core` | core | The sensor stage and edit chain, and the processing that turns a raw image and a chain into a finished image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction |
+| `editor_core` | core | The sensor stage and edit chain, and the processing that turns a raw image and a chain into a finished image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction. Also the types that describe a photo's metadata |
 | `raw_import` | I/O | Reading camera raw files and their metadata |
 | `image_export` | I/O | Writing JPEG and TIFF files |
 | `preset_files` | I/O | Saving and loading presets |
@@ -35,6 +35,9 @@ The kinds, in tier order:
 `editor_core` and `raw_import` are built in-house, with no third-party crates by default. Writing image
 files, reading and writing presets, parsing the command line and drawing the interface use third-party
 crates by default. CLAUDE.md "Dependency Policy" says what an exception needs.
+
+`cahun` must parse its command line with `lexopt`
+([ADR-0031](../adrs/0031-the-command-line-is-parsed-with-lexopt.md)).
 
 `raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading
 the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and-raw-file-reading-are-built-in.md)).
