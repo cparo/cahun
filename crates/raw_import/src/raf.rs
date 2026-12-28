@@ -4,16 +4,22 @@
 use std::ops::Range;
 
 use editor_core::metadata::{Metadata, Name, Place, Value};
+use editor_core::sensor::SensorValues;
 
 use crate::error::RawError;
 use crate::reader::{ByteOrder, Reader, data, text_or_data};
-use crate::{jpeg, tags, tiff};
+use crate::{jpeg, sensor, tags, tiff};
 
 /// The bytes every RAF file starts with.
 pub const MAGIC: &[u8] = b"FUJIFILMCCD-RAW ";
 
 /// Where the header's list of parts starts: each a position and a length of four bytes.
 const PARTS_AT: usize = 0x54;
+
+/// Where the header names the camera model.
+const MODEL_AT: usize = 0x1c;
+/// The bytes set aside for the camera model, which ends in zeros.
+const MODEL_LENGTH: usize = 32;
 
 /// Reads all the metadata of the RAF file whose whole content is `file`.
 pub fn read_metadata(file: &[u8]) -> Result<Metadata, RawError> {
@@ -36,13 +42,36 @@ pub fn read_metadata(file: &[u8]) -> Result<Metadata, RawError> {
     reader.finish()
 }
 
+/// Reads the sensor values of the RAF file whose whole content is `file`. Metadata that they do not
+/// need is not read, so damage to it does not matter here.
+pub fn read_sensor_values(file: &[u8]) -> Result<SensorValues, RawError> {
+    if !file.starts_with(MAGIC) {
+        return Err(RawError::NotSupported);
+    }
+    let mut reader = Reader::new(file);
+    let compression = read_header(&mut reader)?;
+    let model = reader.range(&reader.whole(), MODEL_AT, MODEL_LENGTH, "the header")?;
+    let model = reader.peek(model).split(|byte| *byte == 0).next();
+    if model != Some(sensor::MODEL) {
+        return Err(RawError::CameraNotSupported);
+    }
+    if compression != 0 {
+        return Err(RawError::Compressed);
+    }
+    let directory = part(&mut reader, 1, "the raw file's directory")?;
+    let block = part(&mut reader, 2, "the block of sensor values")?;
+    read_directory(&mut reader, &directory)?;
+    tiff::read(&mut reader, block.clone(), Place::SensorValues, 0)?;
+    sensor::read(&reader, &block)
+}
+
 /// Reads the fields at fixed positions in the header. Its other bytes are left unclaimed, so any
-/// that are not zero are reported.
-fn read_header(reader: &mut Reader<'_>) -> Result<(), RawError> {
+/// that are not zero are reported. Returns the compression code, which is zero for none.
+fn read_header(reader: &mut Reader<'_>) -> Result<u64, RawError> {
     for (at, length, name) in [
         (0x10, 4, None),
         (0x14, 8, None),
-        (0x1c, 32, Some("Camera model")),
+        (MODEL_AT, MODEL_LENGTH, Some("Camera model")),
         (0x3c, 4, Some("Firmware version")),
     ] {
         let range = reader.range(&reader.whole(), at, length, "the header")?;
@@ -64,7 +93,7 @@ fn read_header(reader: &mut Reader<'_>) -> Result<(), RawError> {
         Name::Known("Raw compression code"),
         Value::Integers(vec![compression as i64]),
     );
-    Ok(())
+    Ok(compression)
 }
 
 /// The part of the file that entry `index` of the header's list points to.

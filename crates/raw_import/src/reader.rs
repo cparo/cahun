@@ -129,6 +129,11 @@ impl<'a> Reader<'a> {
         self.fields.push(Field { place, name, value });
     }
 
+    /// The fields read so far.
+    pub fn fields(&self) -> &[Field] {
+        &self.fields
+    }
+
     /// Ends the reading: adds every run of bytes that was not claimed, except for zeros, and returns
     /// all the fields.
     pub fn finish(mut self) -> Result<Metadata, RawError> {

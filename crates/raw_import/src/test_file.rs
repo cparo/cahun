@@ -42,6 +42,12 @@ impl Entry {
         }
     }
 
+    /// A field holding several 32-bit numbers.
+    fn longs(tag: u16, numbers: &[u32]) -> Self {
+        let bytes: Vec<u8> = numbers.iter().flat_map(|n| n.to_le_bytes()).collect();
+        Self::stored(tag, 4, numbers.len(), &bytes)
+    }
+
     fn text(tag: u16, text: &str) -> Self {
         let bytes = [text.as_bytes(), b"\0"].concat();
         Self::stored(tag, 2, bytes.len(), &bytes)
@@ -158,6 +164,21 @@ fn preview() -> Vec<u8> {
     jpeg(&exif, &segments)
 }
 
+/// The X-E3's color filter layout as its files list it, from the last pixel of the tile to the first.
+const LAYOUT: [u8; 36] = [
+    2, 1, 1, 0, 1, 1, //
+    0, 1, 1, 2, 1, 1, //
+    1, 2, 0, 1, 0, 2, //
+    0, 1, 1, 2, 1, 1, //
+    2, 1, 1, 0, 1, 1, //
+    1, 0, 2, 1, 2, 0,
+];
+
+/// The value of the pixel `at` this place in [`raf`]'s sensor of 4 rows and 6 columns.
+pub fn sensor_value(at: u16) -> u16 {
+    1000 + 600 * at
+}
+
 /// A complete raw file with metadata in every place.
 pub fn raf() -> Vec<u8> {
     raf_with_preview(&preview())
@@ -165,19 +186,29 @@ pub fn raf() -> Vec<u8> {
 
 /// A complete raw file with this preview.
 pub fn raf_with_preview(preview: &[u8]) -> Vec<u8> {
-    let mut fields = 3_u32.to_be_bytes().to_vec();
+    let mut fields = 6_u32.to_be_bytes().to_vec();
     fields.extend([0x01, 0x00, 0, 4, 0, 4, 0, 6]);
+    fields.extend([0x01, 0x10, 0, 4, 0, 1, 0, 2]);
+    fields.extend([0x01, 0x11, 0, 4, 0, 3, 0, 4]);
+    fields.extend([0x01, 0x31, 0, 36]);
+    fields.extend(LAYOUT);
     fields.extend([0x96, 0x50, 0, 4, 0xff, 0x54, 0, 100]);
     fields.extend([0xc0, 0x00, 0, 3, 1, 2, 3]);
 
     let sensor_at = 8 + 18;
-    let values = [5_u8; 48];
+    let values: Vec<u8> = (0..24)
+        .flat_map(|at| sensor_value(at).to_le_bytes())
+        .collect();
     let sensor_entries = |at| {
         [
+            Entry::long(0xf001, 6),
+            Entry::long(0xf002, 4),
             Entry::long(0xf003, 14),
             Entry::long(0xf004, 1),
             Entry::long(0xf007, at),
             Entry::long(0xf008, values.len()),
+            Entry::longs(0xf00a, &[1022; 36]),
+            Entry::longs(0xf00e, &[302, 349, 1000]),
         ]
     };
     let values_at = sensor_at + directory_length(&sensor_entries(0));

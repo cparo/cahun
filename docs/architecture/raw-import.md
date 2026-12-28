@@ -14,3 +14,15 @@ fail the whole read, never give a partial list
 
 `cahun` must display one file's metadata, and only when the user asks for it
 ([ADR-0021](../adrs/0021-raw-import-reads-and-displays-metadata-from-the.md)).
+
+## Sensor values
+
+`raw_import` must give a photo's sensor values exactly as recorded, in a type defined in `editor_core`
+that also holds what is needed to use them: size, crop, color filter layout, black and white levels, white
+balance levels, exposure bias and the camera's colors.
+
+- Only uncompressed files of the X-E3 are supported. A compressed file, or one from another camera, must
+  give an error that says so.
+- What a file does not state is a constant of the camera model in `raw_import`: the white level, and the
+  matrix from CIE XYZ to the camera's colors
+  ([ADR-0034](../adrs/0034-the-x-e3-s-colors-are-converted-with-dcraw-s.md)).

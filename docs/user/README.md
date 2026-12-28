@@ -32,6 +32,24 @@ target/release/cahun
 For now it prints `Cahun cannot edit photographs yet.` and exits. `target/release/cahun --help` lists the
 commands that work.
 
+## Developing a photo
+
+```sh
+target/release/cahun develop DSCF0001.RAF DSCF0001.tif
+```
+
+This turns a [raw file](glossary.md#raw-file) into a full-size color image, as a 16-bit
+[TIFF](glossary.md#tiff) file in [sRGB](glossary.md#srgb). The raw file is not changed. There is nothing to
+adjust yet: the image has the white balance the camera chose, and about the brightness it intended.
+
+- The raw file must come from a Fujifilm X-E3, with raw recording set to uncompressed.
+- The name of the new image must end in `.tif` or `.tiff`. If there is already a file with that name, Cahun
+  stops and leaves it alone.
+- The image has less contrast and weaker colors than the camera's own JPEG, which includes a film
+  simulation, and bright areas turn white sooner. Fine detail is softer, and noise is not reduced.
+- The image covers the whole sensor, whatever aspect ratio the camera was set to.
+- A photo taken with the camera turned on its side comes out lying on its side.
+
 ## Viewing a photo's metadata
 
 ```sh

@@ -8,7 +8,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 
 | Crate | Kind | Holds |
 |---|---|---|
-| `editor_core` | core | The sensor stage and edit chain, and the processing that turns a raw image and a chain into a finished image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction. Also the types that describe a photo's metadata |
+| `editor_core` | core | The sensor stage and edit chain, and the processing that turns a raw image and a chain into a finished image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction. Also the types that describe a photo's metadata and sensor values |
 | `raw_import` | I/O | Reading camera raw files and their metadata |
 | `image_export` | I/O | Writing JPEG and TIFF files |
 | `preset_files` | I/O | Saving and loading presets |
@@ -38,6 +38,9 @@ crates by default. CLAUDE.md "Dependency Policy" says what an exception needs.
 
 `cahun` must parse its command line with `lexopt`
 ([ADR-0031](../adrs/0031-the-command-line-is-parsed-with-lexopt.md)).
+
+`image_export` must write TIFF files with `tiff`, without its default features
+([ADR-0033](../adrs/0033-tiff-files-are-written-with-the-tiff-crate.md)).
 
 `raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading
 the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and-raw-file-reading-are-built-in.md)).

@@ -1,5 +1,6 @@
 //! The errors of reading a raw file.
 
+use editor_core::SensorError;
 use thiserror::Error;
 
 /// Why a raw file could not be read.
@@ -14,6 +15,14 @@ pub enum RawError {
     /// The file is in a format that is not supported.
     #[error("this is not a Fujifilm raw (RAF) file")]
     NotSupported,
+    /// The sensor values are compressed.
+    #[error(
+        "compressed raw files are not supported yet; set the camera's raw recording to uncompressed"
+    )]
+    Compressed,
+    /// The file comes from a camera whose sensor values cannot be used yet.
+    #[error("only raw files of the Fujifilm X-E3 are supported so far")]
+    CameraNotSupported,
     /// The file is far bigger than any raw file.
     #[error("the file is too large to be a raw file")]
     TooLarge,
@@ -25,6 +34,9 @@ pub enum RawError {
         /// Where in the file, counted from zero.
         position: usize,
     },
+    /// The file describes its sensor values in a way that makes no sense.
+    #[error("the raw file is damaged: its description of the sensor values is wrong")]
+    Unusable(#[from] SensorError),
 }
 
 impl RawError {
