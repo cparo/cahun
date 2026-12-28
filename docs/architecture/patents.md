@@ -17,6 +17,12 @@ The algorithms approved for in-house use under this policy, each with its eviden
   person with open questions on two patents ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md),
   [evidence](../research/x-trans-demosaicing-patents.md)).
 
+Approved for a local, throwaway prototype only, and not for use in Cahun:
+
+- À trous wavelet sharpening, with the same levels for luminance and color, and without a sensor noise
+  model, dyadic transform or edge-avoiding transform
+  ([ADR-0036](../adrs/0036-a-local-prototype-of-trous-wavelet-sharpening-may.md)).
+
 ## Areas that need research
 
 Before one of these is implemented in-house, the `patent-research` skill must gather its evidence:
