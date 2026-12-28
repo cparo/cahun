@@ -41,6 +41,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Dependency rules](crates.md#dependency-rules)
 - [Editing](editing.md)
   - [Sensor stage](editing.md#sensor-stage)
+  - [Noise reduction](editing.md#noise-reduction)
   - [Edit chain](editing.md#edit-chain)
   - [Global and positioned edits](editing.md#global-and-positioned-edits)
   - [Sharpening](editing.md#sharpening)

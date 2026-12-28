@@ -21,6 +21,20 @@ recorded in an ADR ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-ma
 
 ([ADR-0027](../adrs/0027-processing-has-a-fixed-sensor-stage-before-the.md))
 
+## Noise reduction
+
+Noise reduction must be a step of the sensor stage that takes sensor values and gives sensor values, before
+demosaicing. It must not be an edit in the edit chain.
+
+- Its only setting is the amount, which must be relative to the noise in the photo.
+- The amount is 0 unless the user or a preset sets another. An amount of 0 must leave the sensor values
+  exactly as they were.
+- It covers the X-Trans layout only.
+- Its method must not be built before the patent evidence is gathered
+  ([Patent policy](patents.md#patent-policy)).
+
+([ADR-0039](../adrs/0039-noise-reduction-is-a-sensor-stage-step-with-one.md))
+
 ## Edit chain
 
 `editor_core` must represent the rest of the editing as an ordered chain of edits applied to the sensor
