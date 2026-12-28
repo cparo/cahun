@@ -14,6 +14,8 @@ its parts is worse than none.
    branch, so two open ADR PRs collide: when starting a branch while one is open, stack on it.
 1. **Name who decided.** A human's name, `agent, ratified by <name>` once a human has approved
    it, or `agent, unratified`. The answer to a `flag-risk` question is the human's decision.
+   Ask for ratification of an unratified record in its pull request (CLAUDE.md "Finishing a
+   Change").
 2. **Find the section.** Pick the `docs/architecture/<file>.md` heading the decision's rule belongs
    under. If none fits, add the heading now (a new file per subsystem), stating only the rule.
 3. **Create the record:**
