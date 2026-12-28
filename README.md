@@ -11,22 +11,19 @@ An old-school photo editor.
 * [Safety and Quality Checks](docs/architecture/checks.md)
 * [Release Notes](docs/releases/)
 * [User Guide](docs/user/README.md)
+* [Glossary](GLOSSARY.md)
 
-## Starting a project from this template
+## Contributing
 
-This repository is a template for a Rust workspace worked on by a developer and Claude Code
-together: agent instructions, project skills, a documentation system with checks, a commit gate,
-CI and a release pipeline. The parts specific to a project are left as marked placeholders, each
-owned by an onboarding issue.
+Cahun is worked on by a developer and Claude Code together. Before your first change:
 
-1. Create a repository from the template on GitHub, clone it, and do the one-time setup below.
-2. File the onboarding issues: `cargo xtask onboard` (`--dry-run` first to see them). It needs
-   the [GitHub CLI](https://cli.github.com), signed in to the new repository.
-3. Work the issues in order. Each can be worked by asking Claude ("work onboarding issue #N") or
-   by editing the files it names and then telling Claude it is done; the `onboarding` skill
-   drives both. `cargo xtask onboarding-status` lists the placeholders left.
-4. The last issue retires onboarding: from then on `cargo xtask check` fails on any placeholder
-   left.
+1. Do the one-time setup below.
+2. Read the [Product Brief](docs/product/README.md) for what Cahun is and is not, and the
+   [Glossary](GLOSSARY.md) for the words the project uses.
+3. Read [CLAUDE.md](CLAUDE.md). Its rules on code, dependencies and documentation apply to people too.
+
+Changes reach `main` through a pull request that passes every check. Report a security hole privately,
+from the repository's **Security** tab on GitHub, not in a public issue.
 
 ## Building and Running
 
