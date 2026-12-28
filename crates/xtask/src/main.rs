@@ -16,7 +16,6 @@ mod json;
 mod markdown;
 mod metadata;
 mod notices;
-mod onboard;
 mod onboarding;
 mod pr_check;
 mod project;
@@ -53,8 +52,6 @@ Commands:
                                  crates/xtask file and every existing test modified or removed.
                                  --event reads a GitHub pull_request event (CI); --base compares
                                  HEAD's commits since <rev> against a description in a file
-  onboard [--dry-run]            File the onboarding issues of .github/onboarding/ on GitHub
-                                 with `gh`; --dry-run prints them instead
 ";
 
 fn main() -> ExitCode {
@@ -173,26 +170,6 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
                 );
             }
             Ok(exit_code(problems.is_empty()))
-        }
-        "onboard" => {
-            let dry_run = match rest {
-                [] => false,
-                [flag] if flag == "--dry-run" => true,
-                _ => bail!("onboard takes only --dry-run"),
-            };
-            let (tracking, issues) = onboard::read(&root)?;
-            let report = if dry_run {
-                println!("dry run: nothing is created, and the numbers are placeholders");
-                onboard::file(&mut onboard::DryRun::default(), &tracking, &issues)?
-            } else {
-                onboard::file(&mut onboard::Gh { root: &root }, &tracking, &issues)?
-            };
-            if !dry_run {
-                for line in report {
-                    println!("{line}");
-                }
-            }
-            Ok(ExitCode::SUCCESS)
         }
         "help" | "--help" | "-h" => {
             print!("{USAGE}");

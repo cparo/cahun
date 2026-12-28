@@ -20,7 +20,7 @@ deterministic but an input changes over time (runner images, the advisory databa
 | Architecture heading citations and relative Markdown links resolve | [citations.rs](../../crates/xtask/src/citations.rs) | Commit gate | Yes |
 | ADR fields filled and index matches the files | [adr.rs](../../crates/xtask/src/adr.rs) | Commit gate | Yes |
 | Architecture table of contents is current | [arch_index.rs](../../crates/xtask/src/arch_index.rs) | Commit gate | Yes |
-| Onboarding markers name an open onboarding issue | [onboarding.rs](../../crates/xtask/src/onboarding.rs) | Commit gate | Yes |
+| No onboarding marker is left | [onboarding.rs](../../crates/xtask/src/onboarding.rs) | Commit gate | Yes |
 | Crate tiers, dependency rules and where `unsafe` may be | [crate_rules.rs](../../crates/xtask/src/crate_rules.rs), [project.rs](../../crates/xtask/src/project.rs) | Commit gate | Yes |
 | Workspace lints `missing_docs`, `clippy::unwrap_used`, `clippy::expect_used` | [Cargo.toml](../../Cargo.toml) | Commit gate (as errors); any build | Yes |
 | Gate, tests and the guard's `--self-test` on every system | [ci.yml](../../.github/workflows/ci.yml) `gate` | CI on push to `main` and pull requests | Yes\* |
@@ -58,11 +58,11 @@ check that catches part of it, if any.
 | `cargo audit` before a release | [CLAUDE.md](../../CLAUDE.md#dependency-policy) | Agent | No | Advisories (`deny`) |
 | `cargo test` before committing | [CLAUDE.md](../../CLAUDE.md#build--test-commands) | Agent | No | CI `gate` |
 | A comment on every `allow(clippy::…)` | [CLAUDE.md](../../CLAUDE.md#code-style) | Agent | No | None |
-| Onboarding and user-guide procedures | [onboarding](../../.claude/skills/onboarding/SKILL.md), [user-docs](../../.claude/skills/user-docs/SKILL.md) | Agent | No | Marker syntax (`onboarding.rs`) |
+| User-guide procedure | [user-docs](../../.claude/skills/user-docs/SKILL.md) | Agent | No | None |
 
 ## Instructions that overlap a check
 
-An instruction to an agent, in CLAUDE.md, a skill, an agent guide or an onboarding issue, must not
+An instruction to an agent, in CLAUDE.md, a skill or an agent guide, must not
 only repeat a mechanical check or tell the agent to run one that runs anyway. An instruction that
 overlaps a mechanical check may stay when it does at least one of these
 ([ADR-0011](../adrs/0011-agent-instructions-do-not-repeat-what-mechanical.md)):

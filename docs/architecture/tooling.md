@@ -3,7 +3,7 @@
 ## Repository tasks (xtask)
 
 Repository maintenance tasks (documentation checks, ADR creation, the commit gate, hook
-installation, onboarding, [pull request checks](#pull-request-checks), building a
+installation, [pull request checks](#pull-request-checks), building a
 [release](releases.md#release-artifacts) folder with `dist`, printing the workspace version with
 `version`) live in `crates/xtask` and run as `cargo xtask <command>`.
 
@@ -22,22 +22,10 @@ of `crates/xtask` stay free of them.
 
 ## Onboarding markers
 
-A placeholder that a project made from the template must fill in is marked
-`<!-- onboarding:<slug> — what to write -->` in Markdown, and `TODO(onboarding:<slug>): …` in
-code and configuration comments. `<slug>` is the file name, without `.md`, of the issue body in
-`.github/onboarding/` that owns it.
-
-- `cargo xtask onboarding-status [--issue <slug>]` lists the markers left, by issue.
-- While `.github/onboarding/` holds issues, `cargo xtask check` accepts markers whose slug names
-  one of them. Once it holds none, any marker fails the check.
-
-## Onboarding issues
-
-`cargo xtask onboard` files the issues in `.github/onboarding/` through the `gh` command:
-`README.md` there becomes a tracking issue, and each `NN-slug.md`, in file order, one of its
-sub-issues, blocked by the issues its front matter's `blocked_by` names. It first creates the
-labels the issues carry, and skips an issue whose title already exists, so it may be run again.
-`--dry-run` prints what it would file and calls nothing.
+The template this project was made from marked its placeholders `<!-- onboarding:<slug> … -->` in
+Markdown and `TODO(onboarding:<slug>)` in code and configuration comments, where `<slug>` is two
+digits, a hyphen and a name. None may remain: `cargo xtask check` fails on any marker, and
+`cargo xtask onboarding-status` lists them.
 
 ## Commit gate
 

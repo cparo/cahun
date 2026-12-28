@@ -11,9 +11,8 @@ sections and records the task touches.
 Recurring workflows are skills in `.claude/skills/`, each a short procedure over the guides and the
 `cargo xtask` helpers beneath it: `new-adr` (record a design decision), `flag-risk` (stop and
 raise a concern for human review), `patent-research` (gather patent evidence before building an
-algorithm in-house), `user-docs` (write or edit the user guide in `docs/user/`), and `onboarding`
-(work an onboarding issue from `.github/onboarding/`). Use them rather than doing these steps by
-hand.
+algorithm in-house), and `user-docs` (write or edit the user guide in `docs/user/`). Use them rather
+than doing these steps by hand.
 
 ## When to Stop and Ask a Human
 
@@ -116,8 +115,7 @@ Rules:
 - Commit gate (that check, then `cargo fmt --check`, then clippy with warnings as errors), run by
   the `pre-commit` git hook: `cargo xtask precommit`. Install the hooks once per clone with
   `cargo xtask install-hooks`. Never bypass them.
-- List the onboarding placeholders left: `cargo xtask onboarding-status [--issue <slug>]`
-- File the onboarding issues on GitHub: `cargo xtask onboard [--dry-run]`
+- List any placeholders left over from the project template: `cargo xtask onboarding-status`
 - Check a pull request description before `gh pr create`:
   `cargo xtask pr-check --base main --body-file <file>`
 

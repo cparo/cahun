@@ -75,11 +75,6 @@ const BUDGETS: &[Budget] = &[
         max_lines: 150,
     },
     Budget {
-        kind: "onboarding issue",
-        matches: |p| in_dir(p, ".github/onboarding/"),
-        max_lines: 120,
-    },
-    Budget {
         kind: "skill",
         matches: |p| p.starts_with(".claude/skills/") && p.ends_with(".md"),
         max_lines: 120,
@@ -138,10 +133,6 @@ mod tests {
         );
         assert_eq!(kind("docs/adrs/0001-x.md"), Some("ADR"));
         assert_eq!(kind("docs/releases/v0.1.0.md"), Some("release notes"));
-        assert_eq!(
-            kind(".github/onboarding/01-identity.md"),
-            Some("onboarding issue")
-        );
         assert_eq!(kind("docs/architecture/sub/x.md"), None);
         assert_eq!(kind("src/main.rs"), None);
     }

@@ -69,7 +69,6 @@ The principles every crate and module follows are in [Design Principles](princip
 - [Developer Tooling](tooling.md)
   - [Repository tasks (xtask)](tooling.md#repository-tasks-xtask)
   - [Onboarding markers](tooling.md#onboarding-markers)
-  - [Onboarding issues](tooling.md#onboarding-issues)
   - [Commit gate](tooling.md#commit-gate)
   - [Continuous integration](tooling.md#continuous-integration)
   - [Repository settings](tooling.md#repository-settings)

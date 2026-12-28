@@ -65,7 +65,7 @@ pub fn build(root: &Path) -> Result<PathBuf> {
     let Some(binary) = project::BINARY_CRATE else {
         bail!(
             "crates/xtask/src/project.rs names no BINARY_CRATE: set it to the crate a release \
-             ships (onboarding issue 09-release-pipeline)"
+             ships"
         );
     };
     let target = target_for(project::RELEASE_TARGETS, OS, ARCH)?;
