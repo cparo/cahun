@@ -61,6 +61,20 @@ Every action a workflow uses is pinned to a full commit SHA, with its release ta
 Dependabot proposes updates to those pins, and to nothing else
 ([ADR-0004](../adrs/0004-github-actions-are-pinned-to-commit-shas-and.md)).
 
+## Repository settings
+
+These are set on GitHub, not in files:
+
+- The ruleset "Protect main" lets changes reach `main` only through a pull request whose CI jobs and
+  description check all pass. It blocks force pushes and deletion, requires no approving review, and lets
+  nobody bypass it.
+- The ruleset names each required job. A change that adds, removes or renames one, raising the MSRV
+  included, must change the ruleset with it, or pull requests wait for a job that never runs.
+- Dependabot alerts and private vulnerability reporting are on. Dependabot security updates are off.
+- A branch is deleted when its pull request is merged.
+
+([ADR-0029](../adrs/0029-the-main-branch-accepts-only-pull-requests-that.md))
+
 ## Target platforms and Rust versions
 
 - The code must build and pass its tests on every system in CI's matrix: macOS on Apple silicon, Linux

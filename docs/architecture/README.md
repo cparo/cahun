@@ -72,6 +72,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Onboarding issues](tooling.md#onboarding-issues)
   - [Commit gate](tooling.md#commit-gate)
   - [Continuous integration](tooling.md#continuous-integration)
+  - [Repository settings](tooling.md#repository-settings)
   - [Target platforms and Rust versions](tooling.md#target-platforms-and-rust-versions)
   - [Pull request checks](tooling.md#pull-request-checks)
   - [Agent approval gates](tooling.md#agent-approval-gates)
