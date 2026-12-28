@@ -8,7 +8,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 
 | Crate | Kind | Holds |
 |---|---|---|
-| `editor_core` | core | Edit settings, and the processing that applies them to an image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction |
+| `editor_core` | core | The sensor stage and edit chain, and the processing that turns a raw image and a chain into a finished image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction |
 | `raw_import` | I/O | Reading camera raw files and their metadata |
 | `image_export` | I/O | Writing JPEG and TIFF files |
 | `preset_files` | I/O | Saving and loading presets |

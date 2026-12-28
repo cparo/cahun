@@ -35,11 +35,14 @@ The user develops a raw file from a Fujifilm X-E3 into a finished image. They ca
 - open the raw file, which Cahun never modifies;
 - adjust white balance, exposure and a tone curve, with a fast preview;
 - crop and straighten;
+- adjust, reorder or remove any earlier edit, with the image changing to match;
 - apply basic sharpening and noise reduction;
 - export a full-resolution JPEG or 16-bit TIFF;
-- save the edit as a preset, and apply it to a later image as the starting point for manual editing;
-- apply a preset to an image file from the command line, without opening the application's window.
-  This serves both the user's own scripts and Cahun's automated tests.
+- save the photo and its edits together as one project file, and open it later to carry on;
+- save the edits as a preset, and apply it to a later image as the starting point for manual editing;
+- apply a preset's global edits, such as exposure and tone curve, to an image file from the command
+  line, without opening the application's window. This serves both the user's own scripts and Cahun's
+  automated tests.
 
 ### Use case: creative finishing
 
@@ -48,7 +51,8 @@ blurring effects.
 
 ### Use case: retouching
 
-The user removes dust and blemishes by hand, with basic retouching tools.
+The user removes dust and blemishes, and lightens or darkens parts of the image, by hand with basic
+retouching tools.
 
 ### Use case: more cameras
 
@@ -57,7 +61,8 @@ The user develops raw files from cameras other than the X-E3.
 ### Use case: assisted automation
 
 The user can hand tedious work, such as dust removal, denoising and blemish retouching, to optional
-models that run locally and are steered by parametric controls.
+models that run locally and are steered by parametric controls. They can also start from a suggested crop
+that places the likely focal point on a guide they choose, and adjust or override it.
 
 ## What will they run it on?
 
