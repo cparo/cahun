@@ -28,6 +28,7 @@ deterministic but an input changes over time (runner images, the advisory databa
 | Licence allowlist, advisories, yanked crates, wildcard versions, sources | [deny.toml](../../deny.toml), [ci.yml](../../.github/workflows/ci.yml) `deny` | CI on push to `main` and pull requests | Yes\* |
 | Description names changed xtask files and modified or removed existing tests | [pr_check.rs](../../crates/xtask/src/pr_check.rs), [pr-description.yml](../../.github/workflows/pr-description.yml); [rule](tooling.md#pull-request-checks) | CI on every pull request event, including edits | Yes |
 | Release: tag matches the version, notes exist and are filled in, tests per system, every archive present | [release.yml](../../.github/workflows/release.yml) | CI on a `v*` tag | Yes |
+| Pull request and passing checks required on `main` | GitHub ruleset "Protect main"; [rule](tooling.md#repository-settings) | Every push to `main` and merge | Yes |
 | Actions pinned to commit SHAs; read-only token by default | [workflows](../../.github/workflows/ci.yml), [ADR-0004](../adrs/0004-github-actions-are-pinned-to-commit-shas-and.md) | Every workflow run | Yes |
 | Action pin updates proposed (Cargo excluded) | [dependabot.yml](../../.github/dependabot.yml) | Weekly schedule; blocks nothing | Yes\* |
 | Pinned toolchain with rustfmt and clippy | [rust-toolchain.toml](../../rust-toolchain.toml) | Every cargo call | Yes |
@@ -47,7 +48,7 @@ check that catches part of it, if any.
 | Design decisions that constrain later work or reject a real alternative recorded as ADRs; ADRs append-only; architecture states rules only | [CLAUDE.md](../../CLAUDE.md#documentation-boundaries) | Agent | No | ADR structure (`adr.rs`) |
 | Patent research before an in-house algorithm in an area that needs it | [patent-research](../../.claude/skills/patent-research/SKILL.md), [patents.md](patents.md#patent-policy) | Agent; human fallback for statuses it cannot read | No | None |
 | A migration for a breaking change to anything released | [CLAUDE.md](../../CLAUDE.md#breaking-changes) | Agent | No | None |
-| Changes go to `main` through a pull request that the agent opens and a person merges | [CLAUDE.md](../../CLAUDE.md#finishing-a-change); [rule](tooling.md#agent-pull-requests) | Agent | No | None in the repository; branch rules on GitHub, if set |
+| Changes go to `main` through a pull request that the agent opens and a person merges | [CLAUDE.md](../../CLAUDE.md#finishing-a-change); [rule](tooling.md#agent-pull-requests) | Agent | No | [Repository settings](tooling.md#repository-settings) require the pull request and its checks, but not who merges |
 | Description lists docs impact and breaking changes | [CLAUDE.md](../../CLAUDE.md#documentation-boundaries) | Agent | No | xtask and test changes only (`pr-check`) |
 | `// SAFETY:` comment on each `unsafe` block; ask before writing `unsafe` | [CLAUDE.md](../../CLAUDE.md#memory-safety-and-unsafe) | Agent | No | Where `unsafe` may be (crate rules) |
 | `thiserror` in libraries, `anyhow` in binaries, no `unwrap` in tests | [CLAUDE.md](../../CLAUDE.md#error-handling) | Agent | No | `unwrap`/`expect` lints |
