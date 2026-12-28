@@ -41,6 +41,8 @@ crates by default. CLAUDE.md "Dependency Policy" says what an exception needs.
 
 `image_export` must write TIFF files with `tiff`, without its default features
 ([ADR-0033](../adrs/0033-tiff-files-are-written-with-the-tiff-crate.md)).
+It must write JPEG files with `jpeg-encoder`
+([ADR-0037](../adrs/0037-jpeg-files-are-written-with-the-jpeg-encoder-crate.md)).
 
 `raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading
 the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and-raw-file-reading-are-built-in.md)).
