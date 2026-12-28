@@ -1,7 +1,7 @@
 # ADR-0032 — Photo metadata is a list of named fields defined in the core
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-27
 - **Issue:** #7
 - **Architecture:** [Metadata](../architecture/raw-import.md#metadata)

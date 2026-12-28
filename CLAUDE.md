@@ -50,6 +50,11 @@ asking first, unless the plan or prompt says otherwise.
 
 - Work on a branch from the latest `main`, never on `main` itself. Commit only your own changes. A
   follow-up to an open pull request goes on its branch; update the description to match.
+- If the pull request adds an ADR marked `agent, unratified`, ask the developer to ratify it when you
+  post the pull request: name each such ADR and sum up its decision, in the description and in your
+  closing message. Once they agree, change its "Decided by" line to `agent, ratified by <name>` on the
+  same branch, so that the ratification is reviewed and merged with the decision. A merge alone does
+  not ratify it.
 - A person reviews and merges. Do not merge, approve, or turn on auto-merge.
 - Do not check or wait for the pull request's CI results or its merge, unless asked.
 - End with the pull request's link and an offer to switch to `main` and pull once it is merged. When
