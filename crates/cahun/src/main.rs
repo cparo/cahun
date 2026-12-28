@@ -1,10 +1,34 @@
 //! Cahun, an old-school photo editor. One program serves both uses: editing in a window, and
 //! applying a preset to a file from the command line.
 //!
-//! Nothing is implemented yet, so running it only says so.
+//! So far it can only show a raw file's metadata. Modules:
+//!
+//! - `arguments`: what the command line asks for.
+//! - `metadata_text`: metadata as text for a person to read.
 
 #![forbid(unsafe_code)]
 
-fn main() {
-    println!("Cahun cannot edit photographs yet.");
+mod arguments;
+mod metadata_text;
+
+use std::io::Write;
+
+use anyhow::{Context, Result};
+
+use arguments::Command;
+
+fn main() -> Result<()> {
+    match arguments::parse(lexopt::Parser::from_env())? {
+        Command::Edit => println!("Cahun cannot edit photographs yet."),
+        Command::Help => print!("{}", arguments::HELP),
+        Command::Metadata(path) => {
+            let metadata = raw_import::read_metadata(&path)
+                .with_context(|| format!("cannot read the metadata of {}", path.display()))?;
+            // Standard error, so that personal data does not end up in a script's output unasked.
+            std::io::stderr()
+                .write_all(metadata_text::format(&metadata).as_bytes())
+                .context("cannot print the metadata")?;
+        }
+    }
+    Ok(())
 }

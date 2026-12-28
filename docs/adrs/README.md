@@ -54,3 +54,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0028](0028-a-project-file-holds-the-sensor-values-with-the.md) | A project file holds the sensor values with the edits | Accepted | [Project file](../architecture/projects.md#project-file) |
 | [ADR-0029](0029-the-main-branch-accepts-only-pull-requests-that.md) | The main branch accepts only pull requests that pass every check | Accepted | [Repository settings](../architecture/tooling.md#repository-settings) |
 | [ADR-0030](0030-x-trans-files-are-demosaiced-with-markesteijn-s.md) | X-Trans files are demosaiced with Markesteijn's algorithm | Accepted | [Sensor stage](../architecture/editing.md#sensor-stage) |
+| [ADR-0031](0031-the-command-line-is-parsed-with-lexopt.md) | The command line is parsed with lexopt | Accepted | [In-house and third-party code](../architecture/crates.md#in-house-and-third-party-code) |
+| [ADR-0032](0032-photo-metadata-is-a-list-of-named-fields-defined.md) | Photo metadata is a list of named fields defined in the core | Accepted | [Metadata](../architecture/raw-import.md#metadata) |

@@ -29,4 +29,28 @@ Run Cahun from the same folder:
 target/release/cahun
 ```
 
-For now it prints `Cahun cannot edit photographs yet.` and exits.
+For now it prints `Cahun cannot edit photographs yet.` and exits. `target/release/cahun --help` lists the
+commands that work.
+
+## Viewing a photo's metadata
+
+```sh
+target/release/cahun metadata DSCF0001.RAF
+```
+
+This shows everything a [raw file](glossary.md#raw-file) records about a photo besides the picture, such as
+the exposure, date, location, and the camera's serial number. Use it to check what a file would reveal
+before you share it. The raw file is not changed.
+
+It reads Fujifilm raw files (`.RAF`) and is tested with those of the X-E3. The fields are grouped by where
+they are in the file. The same fact can appear in several groups.
+
+- **Unknown** marks a field whose meaning Cahun does not know. Cahun shows its numbers or first bytes, and
+  any plain text of four or more characters it finds inside.
+- A name ending in **code** means the number is the camera's own code for a setting.
+- **(blank)** means the camera left the field empty.
+
+The list does not cover what can be seen in the picture itself, so look at that too. If the metadata is
+damaged, Cahun says so and shows none of it.
+
+The list goes to standard error. To save it to a file, add `2> metadata.txt` to the end of the command.
