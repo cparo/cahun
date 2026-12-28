@@ -1,7 +1,7 @@
 # ADR-0035 — The first image is linear sRGB with limited highlights and the recorded exposure bias
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-28
 - **Issue:** #21
 - **Architecture:** [Sensor stage](../architecture/editing.md#sensor-stage)
