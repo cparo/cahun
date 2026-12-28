@@ -43,6 +43,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Sensor stage](editing.md#sensor-stage)
   - [Edit chain](editing.md#edit-chain)
   - [Global and positioned edits](editing.md#global-and-positioned-edits)
+  - [Sharpening](editing.md#sharpening)
 - [Licensing](licensing.md)
   - [Project licence](licensing.md#project-licence)
   - [Dependency licences](licensing.md#dependency-licences)

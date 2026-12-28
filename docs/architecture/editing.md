@@ -47,3 +47,18 @@ depends on where things are in the image, such as cropping, healing, cloning, do
 - The command line applies the sensor stage settings and global edits only.
 
 ([ADR-0026](../adrs/0026-presets-keep-global-edits-whole-and-positioned.md))
+
+## Sharpening
+
+Sharpening must use an à trous wavelet transform with 5 scales, on the cube root of linear luminance only.
+Red, green and blue must be scaled together, with a gradual change to adding equally where luminance is
+close to 0 or below.
+
+- Detail below the noise threshold must not change, and the amount added to stronger detail must level off
+  at the detail limit.
+- The settings are amount, detail size, noise threshold and detail limit. An amount of 0 must leave the image
+  exactly as it was.
+- It must not be built before a person approves its patent risk
+  ([Patent policy](patents.md#patent-policy)).
+
+([ADR-0038](../adrs/0038-sharpening-uses-trous-wavelets-on-luminance-only.md))
