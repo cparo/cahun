@@ -1,0 +1,39 @@
+# Editing
+
+## Sensor stage
+
+`editor_core` must turn sensor values into an RGB image in a sensor stage that comes before the edit
+chain. Its steps, such as dead-pixel handling, sensor denoising and white balance, run in a fixed order
+that ends in demosaicing. The user can adjust their settings at any time but not reorder them. One method
+may do the work of several steps.
+
+Only the sensor stage may depend on the sensor's color filter layout.
+
+([ADR-0027](../adrs/0027-processing-has-a-fixed-sensor-stage-before-the.md))
+
+## Edit chain
+
+`editor_core` must represent the rest of the editing as an ordered chain of edits applied to the sensor
+stage's RGB image. Order matters: the same edits in another order may give another result.
+
+- Every edit can be adjusted, reordered or removed at any time, and the rendered output must follow.
+- A run of consecutive uses of one retouching tool may form a single edit holding a list of actions. The
+  list is ordered when the actions depend on each other's results, and may be unordered when they do not.
+- Rendered output along the chain may be kept and reused for speed. It must be identical to rendering the
+  whole chain again.
+
+([ADR-0025](../adrs/0025-editing-is-a-non-destructive-ordered-chain-of.md))
+
+## Global and positioned edits
+
+Every edit is either global (it applies to the whole image alike, such as a tone curve) or positioned (it
+depends on where things are in the image, such as cropping, healing, cloning, dodging and burning).
+
+- A preset holds a global edit in full.
+- A preset holds a positioned edit with its reusable settings only, such as a crop's aspect ratio or a
+  tool's size, and never where it was applied.
+- In the window, a photo opened with a preset must show the whole chain, with the edits that need the
+  user's input highlighted.
+- The command line applies the sensor stage settings and global edits only.
+
+([ADR-0026](../adrs/0026-presets-keep-global-edits-whole-and-positioned.md))
