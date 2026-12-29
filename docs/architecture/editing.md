@@ -66,6 +66,8 @@ move or remove like any other.
 
 - Its shape is the same for every photo. It must reach white, unless set otherwise, at the brightest level the
   sensor could record, which the dynamic range push sets.
+- It must have a soft shoulder: highlights are compressed gradually, and the curve flattens out as it reaches
+  white, so that a bright spot has no visible edge.
 - A preset must hold that white setting as the sensor's limit, not as a number, unless the user set a number.
 - Applying a preset must replace the whole starting chain.
 - The command line must use the starting chain when it is given no preset.
@@ -84,6 +86,9 @@ be expressed in Oklch, the same space as lightness, chroma and hue.
 - No conversion may limit values. Colors outside a space's range must be kept as numbers below 0 or above 1.
 - Highlights may be limited in two places only: at the level where green is full in the sensor stage, and at
   the range of the file's color space on export. Any other roll-off must be an edit in the chain.
+- Export must bring a color outside the file's color space into range by lowering its chroma, keeping its hue
+  and lightness, and never by limiting red, green and blue separately. Lightness above white becomes white.
+  Colors already in range must not change.
 
 ([ADR-0043](../adrs/0043-edits-work-in-oklab-and-light-is-mixed-in-linear.md))
 
