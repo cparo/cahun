@@ -8,10 +8,11 @@ that ends in demosaicing. The user can adjust their settings at any time but not
 may do the work of several steps.
 
 The stage applies the black level, white balance and demosaicing in that order, without limiting any
-value. Then these steps follow in order: limiting each camera color to the level at which green is full,
-converting to linear RGB, brightening by the dynamic range push the file records, and converting to the
-[working color space](#working-color-space). Values outside 0 to 1 are kept until export
+value. Then these steps follow in order: limiting each camera color to the
+lowest level at which any of them is full after white balance, converting to linear RGB, brightening by the
+dynamic range push the file records, and converting to the [working color space](#working-color-space). Values outside 0 to 1 are kept until export
 ([ADR-0035](../adrs/0035-the-first-image-is-linear-srgb-with-limited.md),
+[ADR-0046](../adrs/0046-white-balance-is-a-temperature-and-a-tint-that.md),
 [ADR-0044](../adrs/0044-a-photo-opens-with-a-visible-tone-curve-and-the.md)).
 
 - The dynamic range push is calibration. It must be applied to every photo, and must not show in the exposure
@@ -25,6 +26,19 @@ average of same-color pixels at the image borders. A departure from the publishe
 recorded in an ADR ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md)).
 
 ([ADR-0027](../adrs/0027-processing-has-a-fixed-sensor-stage-before-the.md))
+
+## White balance
+
+White balance must be a setting of the sensor stage, as a temperature from 2000 to 15,000 K and a tint from -100
+(green) to +100 (magenta).
+
+- The default is "as shot": the levels the camera recorded, used exactly. The window must show them as a temperature
+  and a tint, even outside the range above.
+- A preset must hold "as shot" unless the user set numbers.
+- The window must offer a picker that averages a small area and sets the temperature and tint that make it neutral.
+  Only the numbers may be stored, never the place.
+
+([ADR-0046](../adrs/0046-white-balance-is-a-temperature-and-a-tint-that.md))
 
 ## Noise reduction
 
@@ -54,6 +68,7 @@ stage's image. Order matters: the same edits in another order may give another r
 - Every edit can be adjusted, reordered or removed at any time, and the rendered output must follow.
 - A run of consecutive uses of one retouching tool may form a single edit holding a list of actions. The
   list is ordered when the actions depend on each other's results, and may be unordered when they do not.
+- An edit the user adds must go at the end of the chain, whatever its kind ([ADR-0047](../adrs/0047-a-photo-opens-with-exposure-and-then-a-tone-curve.md)).
 - Rendered output along the chain may be kept and reused for speed. It must be identical to rendering the
   whole chain again.
 
@@ -61,20 +76,47 @@ stage's image. Order matters: the same edits in another order may give another r
 
 ## Starting chain
 
-A photo opened without a preset must start with a chain of one edit: a tone curve that the user can adjust,
-move or remove like any other.
+A photo opened without a preset must start with a chain of two edits: exposure at 0, then a tone curve. The user can
+adjust, move or remove them like any other.
 
-- Its shape is the same for every photo. It must reach white, unless set otherwise, at the brightest level the
-  sensor could record, which the dynamic range push sets.
-- It must have a soft shoulder: highlights are compressed gradually, and the curve flattens out as it reaches
+- The curve is the same for every photo, and must reach white at an input of +0.72 stops.
+- The curve must have a soft shoulder: highlights are compressed gradually, and the curve flattens out as it reaches
   white, so that a bright spot has no visible edge.
-- A preset must hold that white setting as the sensor's limit, not as a number, unless the user set a number.
 - Applying a preset must replace the whole starting chain.
 - The command line must use the starting chain when it is given no preset.
 - Projects and presets must store the curve's own settings, so that a later change to the starting curve does
   not alter them.
 
-([ADR-0044](../adrs/0044-a-photo-opens-with-a-visible-tone-curve-and-the.md))
+([ADR-0044](../adrs/0044-a-photo-opens-with-a-visible-tone-curve-and-the.md),
+[ADR-0047](../adrs/0047-a-photo-opens-with-exposure-and-then-a-tone-curve.md))
+
+## Exposure
+
+Exposure must be a global edit that multiplies light by a number of stops, from -5 to +5, with 0 as the default.
+Controls must move in steps of 1/3 stop, and accept finer values typed in.
+
+([ADR-0047](../adrs/0047-a-photo-opens-with-exposure-and-then-a-tone-curve.md))
+
+## Tone curve
+
+A tone curve must be a global edit: a chain of cubic Bezier segments from input to output, both in stops relative to
+white, from -12 to +4. For Oklab lightness L, that is 3 × log2(L).
+
+- Points at inputs of -12 and +4 must always exist, and move only up or down. Up to 14 more may lie between them.
+- The output must stay a function of the input. A new curve is a straight line that changes nothing.
+- Beyond each end the curve must continue in a straight line at its slope there, limited to between -4 and 4.
+- The curve may fall only when its option for falling curves is on. The option is off by default, and must not turn off
+  while the curve falls. A preset with a falling curve and the option off must be rejected. A falling dark end must stop
+  rising at +4 stops.
+- The curve must act on lightness, and keep hue and saturation (chroma relative to lightness), except as the next
+  rule says.
+- The saturation setting, from 0 to 1 with a default of 0, must multiply saturation by 1 + setting × (slope - 1), with the
+  slope limited to between -4 and 4. A negative result gives the opposite hue.
+- Where lightness is close to 0 or below, the curve must change gradually to altering lightness alone.
+- The saturation setting must not be built before its patent research is done
+  ([Patent policy](patents.md#patent-policy)).
+
+([ADR-0048](../adrs/0048-the-tone-curve-is-a-bezier-curve-in-stops-with-a.md))
 
 ## Working color space
 
@@ -84,8 +126,8 @@ be expressed in Oklch, the same space as lightness, chroma and hue.
 - An edit that mixes neighboring pixels as light, such as a blur, bloom, resizing or straightening, must do so
   in linear RGB. Linear Rec. 2020 is used where an edit needs RGB.
 - No conversion may limit values. Colors outside a space's range must be kept as numbers below 0 or above 1.
-- Highlights may be limited in two places only: at the level where green is full in the sensor stage, and at
-  the range of the file's color space on export. Any other roll-off must be an edit in the chain.
+- Highlights may be limited in two places only: at the lowest level where a camera color is full in the
+  sensor stage, and at the range of the file's color space on export. Any other roll-off must be an edit in the chain.
 - Export must bring a color outside the file's color space into range by lowering its chroma, keeping its hue
   and lightness, and never by limiting red, green and blue separately. Lightness above white becomes white.
   Colors already in range must not change.

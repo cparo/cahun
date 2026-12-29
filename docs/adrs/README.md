@@ -69,3 +69,6 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0043](0043-edits-work-in-oklab-and-light-is-mixed-in-linear.md) | Edits work in Oklab, and light is mixed in linear RGB | Accepted | [Working color space](../architecture/editing.md#working-color-space) |
 | [ADR-0044](0044-a-photo-opens-with-a-visible-tone-curve-and-the.md) | A photo opens with a visible tone curve, and the dynamic range push is built in | Accepted | [Starting chain](../architecture/editing.md#starting-chain) |
 | [ADR-0045](0045-sharpening-works-on-oklab-lightness.md) | Sharpening works on Oklab lightness | Accepted | [Sharpening](../architecture/editing.md#sharpening) |
+| [ADR-0046](0046-white-balance-is-a-temperature-and-a-tint-that.md) | White balance is a temperature and a tint that start as shot | Accepted | [White balance](../architecture/editing.md#white-balance) |
+| [ADR-0047](0047-a-photo-opens-with-exposure-and-then-a-tone-curve.md) | A photo opens with exposure and then a tone curve, and new edits go at the end | Accepted | [Starting chain](../architecture/editing.md#starting-chain) |
+| [ADR-0048](0048-the-tone-curve-is-a-bezier-curve-in-stops-with-a.md) | The tone curve is a Bezier curve in stops, with a setting for how far saturation follows its slope | Accepted | [Tone curve](../architecture/editing.md#tone-curve) |
