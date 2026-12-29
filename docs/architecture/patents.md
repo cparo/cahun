@@ -16,15 +16,17 @@ The algorithms approved for in-house use under this policy, each with its eviden
 - X-Trans demosaicing with Markesteijn's algorithm, and averaging of same-color pixels: approved by a
   person with open questions on two patents ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md),
   [evidence](../research/x-trans-demosaicing-patents.md)).
+- Noise reduction by a weighted average of nearby sensor values of the same color, with the noise level set by
+  each pixel's own value: approved by a person with an open question on one patent
+  ([ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md),
+  [evidence](../research/noise-reduction-design-patents.md)). Patch averaging, block matching, wavelets and an
+  extra pass for color blotches are not included.
 
 Approved for a local, throwaway prototype only, and not for use in Cahun:
 
 - À trous wavelet sharpening, with the same levels for luminance and color, and without a sensor noise
   model, dyadic transform or edge-avoiding transform
   ([ADR-0036](../adrs/0036-a-local-prototype-of-trous-wavelet-sharpening-may.md)).
-- Noise reduction by a weighted average of nearby sensor values of the same color, without patch averaging,
-  block matching, wavelets or an extra pass for color blotches
-  ([ADR-0040](../adrs/0040-a-local-prototype-of-same-color-averaging-for.md)).
 
 ## Areas that need research
 

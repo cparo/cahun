@@ -28,17 +28,18 @@ demosaicing. It must not be an edit in the edit chain.
 
 - Each value must become a weighted average of the values of its own color within 5 pixels. The weight must
   fall with distance, and with the difference from the center value compared with the noise there.
-- The noise level must follow brightness, as variance = a × signal + b, with a and b measured from the photo.
+- The noise level must follow brightness, as variance = a × signal + b, with a and b measured from the photo. The
+  signal is the center pixel's own value, or 0 if that is negative. It must not be an average of nearby pixels.
+- It must read only the original sensor values, never values it has already changed.
 - Its only setting is the amount, from 0 to 1, which scales the noise level. At 1, differences are compared with
   2.5 times the noise.
 - The amount is 0 unless the user or a preset sets another. An amount of 0 must leave the sensor values
   exactly as they were.
 - It covers the X-Trans layout only.
-- It must not be built before a person approves its patent risk
-  ([Patent policy](patents.md#patent-policy)).
 
 ([ADR-0039](../adrs/0039-noise-reduction-is-a-sensor-stage-step-with-one.md),
-[ADR-0041](../adrs/0041-noise-reduction-averages-nearby-sensor-values-of.md))
+[ADR-0041](../adrs/0041-noise-reduction-averages-nearby-sensor-values-of.md),
+[ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md))
 
 ## Edit chain
 
