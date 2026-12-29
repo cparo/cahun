@@ -56,6 +56,10 @@ The brightening, in stops, that a raw file records to make up for a sensor expos
 highlights. It is not exposure compensation, which is the photographer's own choice at the camera.
 _Avoid_: Exposure bias, exposure compensation
 
+**Highlight room**:
+How many stops above white a photo's file can record. It chooses the starting tone curve.
+_Avoid_: Headroom, dynamic range
+
 **White**:
 The brightest level an exported file can show. Stops of exposure and of a tone curve are counted from it, and
 an image being edited can hold brighter values.

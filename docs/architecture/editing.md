@@ -79,7 +79,11 @@ stage's image. Order matters: the same edits in another order may give another r
 A photo opened without a preset must start with a chain of two edits: exposure at 0, then a tone curve. The user can
 adjust, move or remove them like any other.
 
-- The curve is the same for every photo, and must reach white at an input of +0.72 stops.
+- The curve must be chosen by the photo's highlight room, which is how many stops above white its file can record: the one
+  in the table below with the highest white that is not above the highlight room, or the first if there is none. Both
+  numbers are compared in hundredths of a stop.
+- The I/O crate that reads the file must give the highlight room as a number. The choice must not depend on a camera's own
+  names for its settings.
 - The curve must have a soft shoulder: highlights are compressed gradually, and the curve flattens out as it reaches
   white, so that a bright spot has no visible edge.
 - Applying a preset must replace the whole starting chain.
@@ -87,8 +91,22 @@ adjust, move or remove them like any other.
 - Projects and presets must store the curve's own settings, so that a later change to the starting curve does
   not alter them.
 
+The curves are provisional, with a saturation setting of 0. Inputs and outputs are in stops relative to white:
+
+| White at (X-E3 setting) | Point | Left handle | Right handle |
+|---|---|---|---|
+| +0.72 (100%) | -12, -12 | | -7.90, -12 |
+| | -4.50, -5.45 | -7.40, -11.68 | -2.75, -1.69 |
+| | +0.72, 0 | -0.58, 0 | +1.72, 0 |
+| | +4, 0 | +3, 0 | |
+| +1.72 (200%, 400%) | -12, -12 | | -8.20, -12 |
+| | -4.45, -5.43 | -7.33, -12 | -2.55, -1.10 |
+| | +1.72, 0 | -0.28, 0 | +2.72, 0 |
+| | +4, 0 | +3, 0 | |
+
 ([ADR-0044](../adrs/0044-a-photo-opens-with-a-visible-tone-curve-and-the.md),
-[ADR-0047](../adrs/0047-a-photo-opens-with-exposure-and-then-a-tone-curve.md))
+[ADR-0047](../adrs/0047-a-photo-opens-with-exposure-and-then-a-tone-curve.md),
+[ADR-0049](../adrs/0049-the-starting-tone-curve-is-chosen-by-how-far-above.md))
 
 ## Exposure
 
