@@ -22,6 +22,9 @@ Approved for a local, throwaway prototype only, and not for use in Cahun:
 - À trous wavelet sharpening, with the same levels for luminance and color, and without a sensor noise
   model, dyadic transform or edge-avoiding transform
   ([ADR-0036](../adrs/0036-a-local-prototype-of-trous-wavelet-sharpening-may.md)).
+- Noise reduction by a weighted average of nearby sensor values of the same color, without patch averaging,
+  block matching, wavelets or an extra pass for color blotches
+  ([ADR-0040](../adrs/0040-a-local-prototype-of-same-color-averaging-for.md)).
 
 ## Areas that need research
 
