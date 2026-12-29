@@ -56,6 +56,23 @@ The brightening, in stops, that a raw file records to make up for a sensor expos
 highlights. It is not exposure compensation, which is the photographer's own choice at the camera.
 _Avoid_: Exposure bias, exposure compensation
 
+**White**:
+The brightest level an exported file can show. Stops of exposure and of a tone curve are counted from it, and
+an image being edited can hold brighter values.
+_Avoid_: White point, clipping point
+
+**As shot**:
+The white balance the camera recorded, used until the user sets another.
+_Avoid_: Auto, camera default
+
+**Tone curve**:
+An edit that sets the output lightness for each input lightness, both in stops relative to white.
+_Avoid_: Levels, gamma
+
+**Saturation**:
+How strong a color is compared with its lightness.
+_Avoid_: Vibrance, chroma (which is not relative to lightness)
+
 **Color profile**:
 A standard (ICC) description of the colors of a device or file. Never shortened to "profile".
 
