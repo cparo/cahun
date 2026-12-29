@@ -1,0 +1,94 @@
+# Compose
+
+## Orientation
+
+The sensor stage must end by turning the image upright, by whole quarter turns, as the raw file's orientation says.
+
+- It must be applied in the window and on the command line alike, and must move pixels without changing them.
+- It is not an edit, and a preset must not hold it.
+- Everything after it, including the edit chain and every stored position, must use the upright photo.
+
+([ADR-0050](../adrs/0050-photos-are-turned-upright-at-the-end-of-the-sensor.md))
+
+## Compose edit
+
+Cropping and straightening must be one positioned edit, compose. Its settings are an angle, a frame, a ratio and a
+[guide](#guides).
+
+- The frame must set the bounds of the picture without discarding what lies outside. Later edits must be able to read
+  the real pixels beyond it, and an edit that fits the picture's shape, such as a vignette, must fit the frame. Only
+  export cuts to the frame.
+- The frame must always lie inside the photo, so that no empty corner can show. When the angle changes, the frame
+  must shrink or shift only as much as it must, keeping its ratio, and grow back when the angle is undone.
+- A chain may hold several compose edits. Each works on the frame of the one before and must stay inside it.
+- Positions in later edits must be stored relative to the whole upright photo, so that changing a compose edit does not
+  move them. A retouch action outside the frame must be kept, and works again when the frame covers it.
+
+([ADR-0051](../adrs/0051-cropping-and-straightening-are-one-edit-compose.md))
+
+## Angle
+
+The angle must run from -180° to +180°, positive clockwise, in steps of 0.1°, and accept finer values typed in.
+
+- Whole quarter turns must copy pixels exactly, and so must an angle of 0. Frames must start and end on whole pixels.
+- Any other angle must be resampled once, from the image the edit receives, with bicubic interpolation
+  (Catmull-Rom) in linear RGB ([Working color space](editing.md#working-color-space)).
+- Buttons must turn the photo by 90° left or right, and turn the frame with it.
+- A protractor must turn the image by dragging: outside its ring to turn the image around the pivot, inside the ring
+  to move the pivot. The frame must stay still on screen meanwhile, except where it must shrink or shift to stay
+  inside the photo. The pivot must not be stored.
+
+([ADR-0051](../adrs/0051-cropping-and-straightening-are-one-edit-compose.md))
+
+## Ratios
+
+The ratios must be: as shot, free, full image, 1:1, 5:4, 4:3, 3:2, 16:9, and one typed in. The default is as shot. A
+button must swap landscape and portrait.
+
+- "As shot" is the ratio set in the camera. Until the user places the frame, it is the largest centered frame of that
+  ratio.
+- "Full image" is the ratio of the whole image the edit receives.
+- A ratio from a preset must follow the photo's own orientation, so that 3:2 becomes 2:3 on a portrait photo.
+
+([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md))
+
+## Compose in starting chains and presets
+
+- A photo whose camera ratio differs from that of its full image must open with an as-shot compose edit at the end of the
+  starting chain. Other photos must open without one.
+- A preset must hold a compose edit's ratio and guide settings, and never its angle or frame.
+- When a preset has no compose edit and the photo was cropped in the camera, an as-shot compose edit must be added at
+  the end of the preset's chain.
+- An as-shot compose edit from a preset must be applied without asking for input.
+- With any other ratio, the photo must keep its as-shot frame until the user places the new one. The window must
+  highlight the edit, and the command line must say that it was skipped.
+
+([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md))
+
+## Guides
+
+The guides must be: none, center lines, thirds, golden ratio and diagonals. The guide and its options are settings of
+the compose edit, kept in projects and presets. They must never change the image.
+
+- The guide of a new compose edit must be the one last used on that photo, or else the preset's, or else golden ratio.
+  A project must keep the last-used guide even when the compose edit is removed.
+- Golden ratio lines must cross the frame at 38.2% and 61.8% of its width and height, whatever its shape.
+- With golden ratio, the user can also show a golden spiral. Its options are the quadrant its center lies in, whether it
+  winds inward clockwise or counterclockwise, and whether it is stretched or true. It is off by default, and starts as
+  lower right, clockwise, stretched.
+- Counting its boxes from the largest inward, the fifth must have a corner on the crossing in the chosen quadrant, and
+  lie on the outer side of both lines. A stretched spiral fills the frame, which meets this rule by itself.
+  A true spiral keeps its proportions, and must be as large as fits inside the frame.
+
+([ADR-0053](../adrs/0053-a-compose-edit-keeps-its-guide-and-the-default-is.md))
+
+## Compose overlays
+
+- While compose is in use, the window must show the picture beyond the frame as well as inside it, told apart. A fine
+  grid must appear while the angle changes.
+- The protractor must be a cross-hair through the pivot, with lines reaching the edges of the image, and a ring of
+  128 px radius with a tick every 5°.
+- Guides and the protractor must be drawn as smooth lines about 1 px wide, in bright, fully saturated red.
+- These sizes are in screen units that scale with the display.
+
+([ADR-0053](../adrs/0053-a-compose-edit-keeps-its-guide-and-the-default-is.md))

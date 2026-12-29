@@ -19,7 +19,7 @@ fail the whole read, never give a partial list
 
 `raw_import` must give a photo's sensor values exactly as recorded, in a type defined in `editor_core`
 that also holds what is needed to use them: size, crop, color filter layout, black and white levels, white
-balance levels, dynamic range push and the camera's colors.
+balance levels, dynamic range push, the camera's colors, the orientation, and the aspect ratio set in the camera.
 
 - Only uncompressed files of the X-E3 are supported. A compressed file, or one from another camera, must
   give an error that says so.
