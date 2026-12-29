@@ -41,4 +41,5 @@ its framing whenever a preset was applied.
 - The window and the command line give the same framing for the same photo and preset.
 - `cahun develop` will give a square image for a photo taken at 1:1, where it now gives the whole sensor.
 - The camera's own 16:9 JPEG is 3376 pixels high. Cahun's largest whole-pixel frame of that ratio is 3375.
+  Whether to suggest sizes that fill whole JPEG blocks is left for after the initial release (#68).
 - Automatic composing (#14) could later place the frames that now wait for the user, on the command line too.
