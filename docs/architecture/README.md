@@ -43,6 +43,8 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Sensor stage](editing.md#sensor-stage)
   - [Noise reduction](editing.md#noise-reduction)
   - [Edit chain](editing.md#edit-chain)
+  - [Starting chain](editing.md#starting-chain)
+  - [Working color space](editing.md#working-color-space)
   - [Global and positioned edits](editing.md#global-and-positioned-edits)
   - [Sharpening](editing.md#sharpening)
 - [Licensing](licensing.md)

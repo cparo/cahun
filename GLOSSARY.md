@@ -18,6 +18,10 @@ _Avoid_: Adjustment, filter, effect, layer
 The ordered edits applied to one photo after the sensor stage.
 _Avoid_: Recipe, history, stack
 
+**Starting chain**:
+The edit chain a photo opens with when no preset is applied.
+_Avoid_: Default preset, base look
+
 **Edit setting**:
 One adjustable value of an edit, with a range and a default.
 _Avoid_: Parameter, option
@@ -46,6 +50,11 @@ _Avoid_: Sidecar, document, session
 The fixed series of adjustable steps, ending in demosaicing, that turns sensor values into the image the
 edit chain starts from.
 _Avoid_: Preprocessing, raw conversion
+
+**Dynamic range push**:
+The brightening, in stops, that a raw file records to make up for a sensor exposed darker to protect
+highlights. It is not exposure compensation, which is the photographer's own choice at the camera.
+_Avoid_: Exposure bias, exposure compensation
 
 **Color profile**:
 A standard (ICC) description of the colors of a device or file. Never shortened to "profile".
