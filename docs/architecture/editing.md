@@ -4,13 +4,14 @@
 
 `editor_core` must turn sensor values into an RGB image in a sensor stage that comes before the edit
 chain. Its steps, such as dead-pixel handling, sensor denoising and white balance, run in a fixed order
-that ends in demosaicing. The user can adjust their settings at any time but not reorder them. One method
-may do the work of several steps.
+that ends in demosaicing and turning the photo upright. The user can adjust their settings at any time but
+not reorder them. One method may do the work of several steps.
 
 The stage applies the black level, white balance and demosaicing in that order, without limiting any
 value. Then these steps follow in order: limiting each camera color to the
 lowest level at which any of them is full after white balance, converting to linear RGB, brightening by the
-dynamic range push the file records, and converting to the [working color space](#working-color-space). Values outside 0 to 1 are kept until export
+dynamic range push the file records, converting to the [working color space](#working-color-space), and turning the photo
+upright ([Orientation](compose.md#orientation)). Values outside 0 to 1 are kept until export
 ([ADR-0035](../adrs/0035-the-first-image-is-linear-srgb-with-limited.md),
 [ADR-0046](../adrs/0046-white-balance-is-a-temperature-and-a-tint-that.md),
 [ADR-0044](../adrs/0044-a-photo-opens-with-a-visible-tone-curve-and-the.md)).
@@ -76,8 +77,10 @@ stage's image. Order matters: the same edits in another order may give another r
 
 ## Starting chain
 
-A photo opened without a preset must start with a chain of two edits: exposure at 0, then a tone curve. The user can
-adjust, move or remove them like any other.
+A photo opened without a preset must start with a chain of two edits: exposure at 0, then a tone curve. A photo cropped in
+the camera must also have a compose edit after them
+([Compose in starting chains and presets](compose.md#compose-in-starting-chains-and-presets)).
+The user can adjust, move or remove them like any other.
 
 - The curve must be chosen by the photo's highlight room, which is how many stops above white its file can record: the one
   in the table below with the highest white that is not above the highlight room, or the first if there is none. Both
@@ -86,7 +89,7 @@ adjust, move or remove them like any other.
   names for its settings.
 - The curve must have a soft shoulder: highlights are compressed gradually, and the curve flattens out as it reaches
   white, so that a bright spot has no visible edge.
-- Applying a preset must replace the whole starting chain.
+- Applying a preset must replace the whole starting chain, except that a photo cropped in the camera keeps its framing.
 - The command line must use the starting chain when it is given no preset.
 - Projects and presets must store the curve's own settings, so that a later change to the starting curve does
   not alter them.
@@ -155,16 +158,17 @@ be expressed in Oklch, the same space as lightness, chroma and hue.
 ## Global and positioned edits
 
 Every edit is either global (it applies to the whole image alike, such as a tone curve) or positioned (it
-depends on where things are in the image, such as cropping, healing, cloning, dodging and burning).
+depends on where things are in the image, such as composing, healing, cloning, dodging and burning).
 
 - A preset holds a global edit in full.
-- A preset holds a positioned edit with its reusable settings only, such as a crop's aspect ratio or a
+- A preset holds a positioned edit with its reusable settings only, such as a compose edit's ratio or a
   tool's size, and never where it was applied.
 - In the window, a photo opened with a preset must show the whole chain, with the edits that need the
   user's input highlighted.
-- The command line applies the sensor stage settings and global edits only.
+- The command line applies the sensor stage settings, global edits and as-shot compose edits only.
 
-([ADR-0026](../adrs/0026-presets-keep-global-edits-whole-and-positioned.md))
+([ADR-0026](../adrs/0026-presets-keep-global-edits-whole-and-positioned.md),
+[ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md))
 
 ## Sharpening
 

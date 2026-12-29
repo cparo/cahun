@@ -10,7 +10,7 @@ To turn sensor values into a finished image, through the sensor stage and the ed
 _Avoid_: Process, convert
 
 **Edit**:
-One entry in an edit chain, such as a tone curve or a crop. A run of one retouching tool is a single edit
+One entry in an edit chain, such as a tone curve or a compose edit. A run of one retouching tool is a single edit
 holding several retouch actions.
 _Avoid_: Adjustment, filter, effect, layer
 
@@ -30,7 +30,7 @@ _Avoid_: Parameter, option
 An edit that applies to the whole image alike, such as exposure or color grading.
 
 **Positioned edit**:
-An edit that depends on where things are in the image, such as cropping, healing or dodging.
+An edit that depends on where things are in the image, such as composing, healing or dodging.
 _Avoid_: Local edit, spatial edit
 
 **Retouch action**:
@@ -47,8 +47,8 @@ One file holding a photo's sensor values, metadata, sensor stage settings and ed
 _Avoid_: Sidecar, document, session
 
 **Sensor stage**:
-The fixed series of adjustable steps, ending in demosaicing, that turns sensor values into the image the
-edit chain starts from.
+The fixed series of adjustable steps, ending in demosaicing, that turns sensor values into the upright
+image the edit chain starts from.
 _Avoid_: Preprocessing, raw conversion
 
 **Dynamic range push**:
@@ -66,8 +66,24 @@ an image being edited can hold brighter values.
 _Avoid_: White point, clipping point
 
 **As shot**:
-The white balance the camera recorded, used until the user sets another.
-_Avoid_: Auto, camera default
+The white balance or the aspect ratio the camera recorded, used until the user sets another.
+_Avoid_: Auto, camera default, original
+
+**Compose**:
+The edit that sets a photo's angle and frame, covering both cropping and straightening.
+_Avoid_: Crop, straighten, rotate (as names for the edit)
+
+**Frame**:
+The rectangle, set by a compose edit, that bounds the finished picture. What lies outside is hidden, not discarded.
+_Avoid_: Crop, crop box, canvas
+
+**Full image**:
+Everything the camera recorded in a photo, whatever aspect ratio it was set to.
+_Avoid_: Original, uncropped
+
+**Guide**:
+A pattern of lines drawn over the photo to help place the frame. It is never part of the image.
+_Avoid_: Grid, overlay
 
 **Tone curve**:
 An edit that sets the output lightness for each input lightness, both in stops relative to white.
