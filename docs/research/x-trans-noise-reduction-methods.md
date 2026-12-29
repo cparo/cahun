@@ -10,19 +10,25 @@ arithmetic, **[Suggested]** the author's own idea. Nothing here was tested on a 
 
 ## Short answer
 
-1. **Prototype patch averaging (method C) first**, with the averages taken only at shifts that map the X-Trans
-   pattern onto itself. At equal smoothness it kept far more detail than the two simpler methods, and it takes about
-   0.3 s on 24 megapixels.
-2. **Use the same-color weighted average (B) as the baseline**, to see whether the extra step is worth it.
-3. **Add the color blotch pass (X) only if** ISO 6400 photos still show blotches.
-4. **Try block matching (D) only if C falls short.** It was a little better in the tests, but it is the most complex.
-5. Skip per-color wavelets (A). They were the fastest and lost the most detail.
+Suggested prototype order, simplest first, once a person has accepted the patent risk for a prototype:
+
+1. **B, same-color weighted average.** The baseline. None of the patents read so far covers it outright.
+2. **C, patch averaging**, taken only at shifts that map the X-Trans pattern onto itself. **The expected winner:** at
+   equal smoothness it kept far more detail than A or B, and it takes about 0.3 s on 24 megapixels. But a Microsoft
+   patent in force to 2031 reads on it, so it needs its own decision by a person.
+3. **X, the color blotch pass, only if** ISO 6400 photos still show blotches. A Samsung patent reads on it.
+4. **D, block matching, only if C falls short.** It was a little better in the tests, but it is the most complex, and
+   another patent reads on it.
+
+Skip **A**, per-color wavelets: the fastest, but it lost the most detail, and the Samsung patent reads on it too.
+Two or three more patents are unclear for every option, B included. See the
+[patent note](x-trans-noise-reduction-patents.md), where A to D are M1 to M4 and X is X1.
 
 Whatever the method:
 
 - the noise level must follow brightness; one level for the whole photo failed;
 - estimate it from the photo, and correct for black level first, before white balance;
-- make the amount a blend between the original and the denoised values.
+- make the amount a blend between the original and the denoised values (one Nikon patent is unclear on this).
 
 Two warnings. C leaves a faint repeating pattern, described [below](#c-patch-averaging). And published tests on the
 Bayer layout favor denoising *after* demosaicing at moderate noise (see [Evidence against](#evidence-against-this-order)).
@@ -97,7 +103,12 @@ fine grain at lower amounts, and keeps the denoised values for reuse, so moving 
 blend and the demosaicing. Suggested: blend from 0 to 1, and skip the step entirely at 0 so that it is exact. If more
 strength is needed, raise the noise level above 1; at 1.5 faint texture fell from 50% to 13%, so little is gained.
 
+If the patent question on blending is not acceptable, multiply the noise level instead and stretch the control's scale
+over the range that has an effect. Moving it then repeats the denoising too.
+
 ## The methods
+
+Patents affect some of the choices below, such as the square-root scale; the patent note says which.
 
 In all four, output exists only at the original sensor positions.
 
