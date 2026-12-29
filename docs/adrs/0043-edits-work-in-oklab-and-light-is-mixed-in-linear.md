@@ -44,5 +44,4 @@ Measured on the developer's five X-E3 photos of 24 million pixels:
 - A highlight twice as bright as white gives twice the bloom of one at white.
 - An sRGB export still limits colors outside sRGB. How it does so is left to #40.
 - The code still gives linear sRGB until the edit chain is built.
-- Sharpening keeps working on the cube root of linear luminance
-  ([ADR-0038](0038-sharpening-uses-trous-wavelets-on-luminance-only.md)).
+- Sharpening can use the stored lightness instead of working out luminance ([ADR-0045](0045-sharpening-works-on-oklab-lightness.md)).

@@ -103,9 +103,9 @@ depends on where things are in the image, such as cropping, healing, cloning, do
 
 ## Sharpening
 
-Sharpening must use an à trous wavelet transform with 5 scales, on the cube root of linear luminance only.
-Red, green and blue must be scaled together, with a gradual change to adding equally where luminance is
-close to 0 or below.
+Sharpening must use an à trous wavelet transform with 5 scales, on Oklab lightness only. All three Oklab
+numbers must then be scaled by the ratio of the new lightness to the old, with a gradual change to altering
+lightness alone where it is close to 0 or below.
 
 - Detail below the noise threshold must not change, and the amount added to stronger detail must level off
   at the detail limit.
@@ -114,4 +114,5 @@ close to 0 or below.
 - It must not be built before a person approves its patent risk
   ([Patent policy](patents.md#patent-policy)).
 
-([ADR-0038](../adrs/0038-sharpening-uses-trous-wavelets-on-luminance-only.md))
+([ADR-0038](../adrs/0038-sharpening-uses-trous-wavelets-on-luminance-only.md),
+[ADR-0045](../adrs/0045-sharpening-works-on-oklab-lightness.md))

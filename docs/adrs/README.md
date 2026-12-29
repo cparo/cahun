@@ -68,3 +68,4 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0042](0042-cahun-may-include-same-color-noise-reduction-with.md) | Cahun may include same-color noise reduction, with the noise level set by each pixel's own value | Accepted | [Noise reduction](../architecture/editing.md#noise-reduction) |
 | [ADR-0043](0043-edits-work-in-oklab-and-light-is-mixed-in-linear.md) | Edits work in Oklab, and light is mixed in linear RGB | Accepted | [Working color space](../architecture/editing.md#working-color-space) |
 | [ADR-0044](0044-a-photo-opens-with-a-visible-tone-curve-and-the.md) | A photo opens with a visible tone curve, and the dynamic range push is built in | Accepted | [Starting chain](../architecture/editing.md#starting-chain) |
+| [ADR-0045](0045-sharpening-works-on-oklab-lightness.md) | Sharpening works on Oklab lightness | Accepted | [Sharpening](../architecture/editing.md#sharpening) |
