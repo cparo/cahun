@@ -18,6 +18,9 @@ Each rule must have the test named with it by the time the code it governs is fi
   mixing them.
 - **Don't trust input files.** A damaged raw file or preset must give a clear error, never a crash or
   runaway memory use. *Test:* feed in truncated and corrupted files.
-- **Stay responsive.** The window must never freeze while processing, and the preview must update
-  within 100 ms of moving a control on a full X-E3 photo. The preview may work at screen resolution.
-  *Test:* a benchmark, once there is a preview.
+- **Stay responsive.** The window must never freeze while processing. While a control moves, the preview
+  must update within 100 ms on a full X-E3 photo, on the reference machine (an Apple M4 Pro). It may be
+  approximate and at a lower resolution until the control is released. The noise reduction amount is
+  exempt, and so is an edit followed by a long chain; both must still update as often as they can.
+  *Test:* a benchmark of each control with the starting chain plus sharpening, once there is a preview
+  ([ADR-0070](../adrs/0070-the-100-ms-rule-allows-an-approximate-preview-and.md)).

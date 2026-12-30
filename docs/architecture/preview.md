@@ -1,0 +1,65 @@
+# Preview
+
+## Where processing runs
+
+All image processing must run on the processor, in `editor_core`. The graphics processor must only draw the result.
+
+- Work must be spread over cores with the standard library's threads, divided in a way that does not depend on how many
+  there are, so that the result does not either.
+- Processing must not run on the window's own thread.
+
+([ADR-0067](../adrs/0067-all-image-processing-runs-on-the-processor.md))
+
+## Quick and exact previews
+
+While a control moves, the window must show a quick preview. When an adjustment is
+[finished](window.md#undo), it must at once start calculating the exact preview, which replaces the quick one.
+
+- The quick preview must run the chain from a kept image that is already reduced to the size shown. If updates take longer
+  than 100 ms, it must drop to half the width and height until the control is released.
+- When a control moves again during a quick preview, that one must be finished and shown. The newest position comes next,
+  and any in between are skipped.
+- The exact preview must run the whole chain at full size, and only then reduce the result to the size shown. Kept
+  full-size images may be reused. It should finish within 1 second on the reference machine, an Apple M4 Pro.
+- Moving a control must abandon an exact preview that is not finished.
+- Export must never use an image made for a quick preview.
+
+([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md))
+
+## Shortcuts in the quick preview
+
+- **White balance:** the change must be applied to the kept, demosaiced camera colors, before highlights are limited, without
+  demosaicing again.
+- **Noise reduction:** there is no shortcut. The last image must stay, with a sign that work is going on, until the next is
+  ready.
+- **Sharpening:** scales finer than the reduced image can hold must be left out, and the others matched to its size. A note
+  beside the controls must suggest judging sharpening at 100%.
+
+([ADR-0069](../adrs/0069-white-balance-is-previewed-by-re-tinting-and-noise.md))
+
+## Zoom
+
+The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel must fill one physical pixel of the screen.
+
+- When zoomed in, the quick preview must calculate only the visible part, with the margin its edits need. At 100% and above
+  it must use full-size pixels.
+- Above 100%, pixels must be drawn as plain squares, without smoothing.
+- The finished full-size image must be kept, so that moving around the photo does not wait for processing.
+
+([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md))
+
+## Step pictures, histogram and wipe
+
+- The strip's pictures and the tone curve's histogram must be updated by the exact preview only.
+- Each step's picture must be made by averaging its full-size image as soon as that is calculated. The full-size image may
+  then be freed. The final bicubic reduction and the conversion to sRGB must be separate from the main work.
+- The wipe's left side must come from the image kept at the selected step, put into the finished angle and frame.
+
+([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md))
+
+## Memory
+
+The images kept for an open photo must take at most 2 GB. When a long chain would pass that, the reduced images furthest from
+the selected step must be dropped first, and calculated again when needed.
+
+([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md))
