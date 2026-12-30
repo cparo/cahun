@@ -26,6 +26,10 @@ _Avoid_: Default preset, base look
 One adjustable value of an edit, with a range and a default.
 _Avoid_: Parameter, option
 
+**Edit version**:
+A number for how an edit renders, which goes up only when its output changes perceptibly. Saved edits keep theirs.
+_Avoid_: Method (which names an algorithm), revision
+
 **Global edit**:
 An edit that applies to the whole image alike, such as exposure or color grading.
 
