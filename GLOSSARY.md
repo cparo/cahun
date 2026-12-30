@@ -50,12 +50,12 @@ One use of a retouching tool at one place, held inside a retouching edit.
 _Avoid_: Stroke, spot
 
 **Preset**:
-Sensor stage settings and an edit chain saved for reuse on other photos: global edits whole, positioned edits without their
-positions.
+Sensor stage settings, an edit chain and export settings saved for reuse on other photos: global edits whole, positioned
+edits without their positions.
 _Avoid_: Profile, recipe, template
 
 **Project**:
-One file holding a photo's sensor values, metadata, sensor stage settings and edit chain.
+One file holding a photo's sensor values, metadata, sensor stage settings, edit chain and export settings.
 _Avoid_: Sidecar, document, session
 
 **Sensor stage**:
@@ -142,6 +142,10 @@ _Avoid_: Split view, before/after slider
 **Export**:
 To write the finished image to a JPEG or TIFF file.
 _Avoid_: Save
+
+**Export settings**:
+The file format to offer first for a photo's exports, and each format's own settings, such as JPEG quality.
+_Avoid_: Output options, export preset
 
 **Baseline**:
 An approved output image that new output is compared with in tests.

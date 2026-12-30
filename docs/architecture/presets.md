@@ -2,11 +2,10 @@
 
 ## Preset file format
 
-A preset is a TOML file holding the sensor stage settings and a chain of edits, in order, without
-the positions of positioned edits
-([Global and positioned edits](editing.md#global-and-positioned-edits)) and without
-[skipped edits](editing.md#skipped-edits). Only `preset_files` may
-read or write it, using the `toml` and `serde` crates; `editor_core` must not depend on either.
+A preset is a TOML file holding the sensor stage settings, the [export settings](export.md#export-settings) and a chain of
+edits in order. It must leave out the positions of positioned edits
+([Global and positioned edits](editing.md#global-and-positioned-edits)) and all [skipped edits](editing.md#skipped-edits).
+Only `preset_files` may read or write it, using the `toml` and `serde` crates; `editor_core` must not depend on either.
 
 Every preset names the version of its format in `format_version`. A preset saved by a released version
 of Cahun must keep working in later ones (CLAUDE.md "Breaking Changes"), except where it uses something
@@ -62,6 +61,28 @@ guide = "golden ratio"
 - The window must ask before replacing a preset, and say so if the file's comments will be lost.
 
 ([ADR-0054](../adrs/0054-a-preset-lists-the-sensor-stage-settings-and-then.md))
+
+## Export settings in presets
+
+A preset must hold its [export settings](export.md#export-settings) in one `[export]` table and one table for each format:
+
+```toml
+[export]
+format = "jpeg"                 # or "tiff"
+
+[jpeg_export]
+quality = 95
+chroma_subsampling = "4:4:4"    # or "4:2:2", "4:2:0", "4:1:1"
+
+[tiff_export]                   # no settings yet
+```
+
+- `format` is the format the window offers first. The command line must take the format from the output's name instead.
+- Each format's settings must be used whenever that format is chosen, whatever `format` says.
+- These tables and all their settings are optional when reading, and one left out takes its default. They must be saved
+  before the first `[[edit]]` block.
+
+([ADR-0073](../adrs/0073-export-settings-are-kept-for-each-format-and-saved.md))
 
 ## Mistakes in presets
 
