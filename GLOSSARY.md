@@ -18,6 +18,14 @@ _Avoid_: Adjustment, filter, effect, layer
 The ordered edits applied to one photo after the sensor stage.
 _Avoid_: Recipe, history, stack
 
+**Step**:
+The sensor stage or one edit, as shown in the window's strip.
+_Avoid_: Layer, stage (for an edit), node
+
+**Skipped edit**:
+An edit that stays in the chain but is not applied, because the user turned off its "Enabled" switch.
+_Avoid_: Off, disabled, hidden, bypassed
+
 **Starting chain**:
 The edit chain a photo opens with when no preset is applied.
 _Avoid_: Default preset, base look
@@ -113,6 +121,14 @@ _Avoid_: Raw data, pixel matrix, mosaic
 **Preview**:
 The image shown while editing, which may have fewer pixels than the finished one.
 _Avoid_: Thumbnail
+
+**Strip**:
+The row under the photo that shows every step in order, each with its name and a picture of the image after it.
+_Avoid_: Timeline, filmstrip, layers panel
+
+**Wipe**:
+A line the user drags across the photo, with the image after the selected step on its left and the finished image on its right.
+_Avoid_: Split view, before/after slider
 
 **Export**:
 To write the finished image to a JPEG or TIFF file.

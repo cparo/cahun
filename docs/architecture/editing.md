@@ -75,6 +75,16 @@ stage's image. Order matters: the same edits in another order may give another r
 
 ([ADR-0025](../adrs/0025-editing-is-a-non-destructive-ordered-chain-of.md))
 
+## Skipped edits
+
+Every edit has an "Enabled" switch, on unless the user turns it off in the window. It is not an edit setting. A chain must be rendered as if an
+edit that is not enabled were absent.
+
+- The edit must keep its place and its other settings, and can still be adjusted and moved.
+- A project must keep whether each edit is enabled. A preset must leave out edits that are not.
+
+([ADR-0062](../adrs/0062-an-edit-can-be-skipped-without-removing-it-and.md))
+
 ## Edit versions
 
 Every edit, noise reduction and demosaicing must have a version number, kept in presets and projects. Cahun must

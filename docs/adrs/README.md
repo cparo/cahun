@@ -82,3 +82,7 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0056](0056-a-preset-is-applied-with-an-option-of-the-develop.md) | A preset is applied with an option of the develop command | Accepted | [Preset file format](../architecture/presets.md#preset-file-format) |
 | [ADR-0057](0057-each-edit-has-a-version-that-goes-up-when-its.md) | Each edit has a version that goes up when its output changes beyond tolerance | Accepted | [Edit chain](../architecture/editing.md#edit-chain) |
 | [ADR-0058](0058-a-released-edit-setting-or-version-may-be-removed.md) | A released edit, setting or version may be removed, and using it is then an error | Accepted | [Edit chain](../architecture/editing.md#edit-chain) |
+| [ADR-0059](0059-the-window-shows-the-edit-chain-as-a-strip-of.md) | The window shows the edit chain as a strip of steps under the photo | Accepted | [Layout](../architecture/window.md#layout) |
+| [ADR-0060](0060-a-wipe-compares-the-image-at-the-selected-step.md) | A wipe compares the image at the selected step with the finished one | Accepted | [Wipe](../architecture/window.md#wipe) |
+| [ADR-0061](0061-undo-covers-each-finished-adjustment-until-the.md) | Undo covers each finished adjustment until the photo is closed | Accepted | [Undo](../architecture/window.md#undo) |
+| [ADR-0062](0062-an-edit-can-be-skipped-without-removing-it-and.md) | An edit can be skipped without removing it, and presets leave it out | Accepted | [Skipped edits](../architecture/editing.md#skipped-edits) |
