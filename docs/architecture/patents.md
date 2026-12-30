@@ -43,7 +43,8 @@ Before one of these is implemented in-house, the `patent-research` skill must ga
 These need no research, as long as they use basic arithmetic or a long-published textbook method:
 
 - exposure and white balance;
-- tone curves and standard color conversions;
+- tone curves and standard color conversions, including lowering chroma to fit a color space
+  ([ADR-0071](../adrs/0071-exports-are-srgb-with-a-color-profile-that-cahun.md));
 - unsharp mask and ordinary blurs;
 - reading uncompressed raw files and standard metadata;
 - crop, straighten and standard resizing.
