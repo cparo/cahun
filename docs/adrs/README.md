@@ -86,3 +86,7 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0060](0060-a-wipe-compares-the-image-at-the-selected-step.md) | A wipe compares the image at the selected step with the finished one | Accepted | [Wipe](../architecture/window.md#wipe) |
 | [ADR-0061](0061-undo-covers-each-finished-adjustment-until-the.md) | Undo covers each finished adjustment until the photo is closed | Accepted | [Undo](../architecture/window.md#undo) |
 | [ADR-0062](0062-an-edit-can-be-skipped-without-removing-it-and.md) | An edit can be skipped without removing it, and presets leave it out | Accepted | [Skipped edits](../architecture/editing.md#skipped-edits) |
+| [ADR-0063](0063-the-window-is-built-with-iced-and-shows-srgb.md) | The window is built with iced and shows sRGB | Accepted | [Drawing and color](../architecture/window.md#drawing-and-color) |
+| [ADR-0064](0064-three-outdated-crates-under-iced-are-accepted.md) | Three outdated crates under iced are accepted until iced drops them | Accepted | [Dependency licences](../architecture/licensing.md#dependency-licences) |
+| [ADR-0065](0065-menus-are-drawn-in-the-window-and-file-dialogs-use.md) | Menus are drawn in the window and file dialogs use rfd | Accepted | [Menus and dialogs](../architecture/window.md#menus-and-dialogs) |
+| [ADR-0066](0066-common-actions-have-shortcuts-but-full-keyboard.md) | Common actions have shortcuts but full keyboard control is not promised | Accepted | [Keyboard](../architecture/window.md#keyboard) |

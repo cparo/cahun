@@ -44,6 +44,11 @@ crates by default. CLAUDE.md "Dependency Policy" says what an exception needs.
 It must write JPEG files with `jpeg-encoder`
 ([ADR-0037](../adrs/0037-jpeg-files-are-written-with-the-jpeg-encoder-crate.md)).
 
+The window must be drawn with `iced` 0.14, in a UI crate named `editor_ui`, the only crate that may depend on it. The
+crate is added with the window's first code
+([ADR-0063](../adrs/0063-the-window-is-built-with-iced-and-shows-srgb.md)). `cahun` must open file dialogs with `rfd`,
+without its default features ([ADR-0065](../adrs/0065-menus-are-drawn-in-the-window-and-file-dialogs-use.md)).
+
 `raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading
 the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and-raw-file-reading-are-built-in.md)).
 

@@ -104,5 +104,8 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Strip](window.md#strip)
   - [Wipe](window.md#wipe)
   - [Undo](window.md#undo)
+  - [Drawing and color](window.md#drawing-and-color)
+  - [Menus and dialogs](window.md#menus-and-dialogs)
+  - [Keyboard](window.md#keyboard)
 
 <!-- END GENERATED INDEX -->
