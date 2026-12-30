@@ -47,3 +47,26 @@ skipped or enabled again.
 - The history must last until the photo is closed. Saving and exporting must not clear it, and a project must not hold it.
 
 ([ADR-0061](../adrs/0061-undo-covers-each-finished-adjustment-until-the.md))
+
+## Drawing and color
+
+- The photo must be drawn with Cahun's own GPU code inside the toolkit's window, from floating-point values.
+- The window must show colors as sRGB, and must not change the image being edited to do so.
+- Text must use the operating system's own font. No font file may be bundled.
+
+([ADR-0063](../adrs/0063-the-window-is-built-with-iced-and-shows-srgb.md))
+
+## Menus and dialogs
+
+- Menus must be drawn inside the window, not in the system's menu bar.
+- Choosing a file to open or save must use the operating system's own dialog, which `cahun` opens for the window.
+
+([ADR-0065](../adrs/0065-menus-are-drawn-in-the-window-and-file-dialogs-use.md))
+
+## Keyboard
+
+- Common actions, undo and redo among them, must have keyboard shortcuts.
+- The user must be able to type an exact value for every numeric edit setting.
+- Other controls may need a pointer. Screen reader support is not required.
+
+([ADR-0066](../adrs/0066-common-actions-have-shortcuts-but-full-keyboard.md))
