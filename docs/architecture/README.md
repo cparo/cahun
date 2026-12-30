@@ -52,6 +52,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [White balance](editing.md#white-balance)
   - [Noise reduction](editing.md#noise-reduction)
   - [Edit chain](editing.md#edit-chain)
+  - [Skipped edits](editing.md#skipped-edits)
   - [Edit versions](editing.md#edit-versions)
   - [Removing released edits](editing.md#removing-released-edits)
   - [Starting chain](editing.md#starting-chain)
@@ -98,5 +99,10 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Pull request checks](tooling.md#pull-request-checks)
   - [Agent approval gates](tooling.md#agent-approval-gates)
   - [Agent pull requests](tooling.md#agent-pull-requests)
+- [Window](window.md)
+  - [Layout](window.md#layout)
+  - [Strip](window.md#strip)
+  - [Wipe](window.md#wipe)
+  - [Undo](window.md#undo)
 
 <!-- END GENERATED INDEX -->
