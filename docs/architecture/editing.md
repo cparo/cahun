@@ -75,6 +75,33 @@ stage's image. Order matters: the same edits in another order may give another r
 
 ([ADR-0025](../adrs/0025-editing-is-a-non-destructive-ordered-chain-of.md))
 
+## Edit versions
+
+Every edit, noise reduction and demosaicing must have a version number, kept in presets and projects. Cahun must
+render each with the version recorded.
+
+- The version must go up when a perceptible change in output is intended, or is accepted after being flagged. It must
+  not go up for a change that alters nothing perceptible.
+- Where [baselines](../../GLOSSARY.md) exist, output within the agreed tolerances counts as imperceptible and needs no review. Output
+  outside them needs a person's decision; accepting it gives the edit a new version and a new baseline.
+- Where none exist, a person must compare finished images at 100% zoom and decide on any change beyond rounding error.
+- A bug fix that changes output perceptibly must be a new version, never a change to the old one.
+- Output may change without a new version until the first release.
+
+([ADR-0057](../adrs/0057-each-edit-has-a-version-that-goes-up-when-its.md))
+
+## Removing released edits
+
+A released edit, setting or version may be removed when a person decides so for security, legal, bug or upkeep reasons.
+
+- Removal for upkeep must wait for a major release.
+- Each removal must be recorded in an ADR and the release notes.
+- Cahun must keep a list of what was removed and in which release, and report its use as no longer supported, naming the
+  current version if there is one ([Mistakes in presets](presets.md#mistakes-in-presets)).
+- Projects follow the same rule. A project must not be changed on disk until the user saves it.
+
+([ADR-0058](../adrs/0058-a-released-edit-setting-or-version-may-be-removed.md))
+
 ## Starting chain
 
 A photo opened without a preset must start with a chain of two edits: exposure at 0, then a tone curve. A photo cropped in

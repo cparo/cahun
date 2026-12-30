@@ -66,7 +66,9 @@ asking first, unless the plan or prompt says otherwise.
 A breaking change (a persisted format, parameter names, saved settings, behaviour) ships without a
 migration when everything it breaks is newer than the last release (the newest
 `docs/releases/vX.Y.Z.md`). Anything that shipped in a release keeps working: give that change a
-migration. Either way, the PR description calls out the breaking change.
+migration. The exception is removing a released edit, setting or version, which a person must approve
+(`docs/architecture/editing.md` "Removing released edits"). Either way, the PR description calls out the
+breaking change.
 
 ## Documentation Boundaries
 

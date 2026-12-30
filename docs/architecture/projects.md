@@ -14,6 +14,7 @@ a ZIP archive with the extension `.cahun`, containing:
 
 Opening a project must render it with the methods it records. A newer version of Cahun must not change how
 it looks unless the user asks. A project saved by a released version must keep working in later ones
-(CLAUDE.md "Breaking Changes").
+(CLAUDE.md "Breaking Changes"). The exception to both is something
+[removed](editing.md#removing-released-edits).
 
 ([ADR-0028](../adrs/0028-a-project-file-holds-the-sensor-values-with-the.md))
