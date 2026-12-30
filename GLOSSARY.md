@@ -122,6 +122,15 @@ _Avoid_: Raw data, pixel matrix, mosaic
 The image shown while editing, which may have fewer pixels than the finished one.
 _Avoid_: Thumbnail
 
+**Quick preview**:
+The approximate preview shown while a control moves.
+_Avoid_: Draft, live preview, proxy
+
+**Exact preview**:
+The preview that replaces the quick one after a control is released, showing the finished image as an export would hold it,
+reduced to the size shown.
+_Avoid_: Final render, full preview
+
 **Strip**:
 The row under the photo that shows every step in order, each with its name and a picture of the image after it.
 _Avoid_: Timeline, filmstrip, layers panel

@@ -7,14 +7,15 @@ chain. Its steps, such as dead-pixel handling, sensor denoising and white balanc
 that ends in demosaicing and turning the photo upright. The user can adjust their settings at any time but
 not reorder them. One method may do the work of several steps.
 
-The stage applies the black level, white balance and demosaicing in that order, without limiting any
-value. Then these steps follow in order: limiting each camera color to the
+The stage applies the black level, [noise reduction](#noise-reduction), white balance and demosaicing in that order,
+without limiting any value. Then these steps follow in order: limiting each camera color to the
 lowest level at which any of them is full after white balance, converting to linear RGB, brightening by the
 dynamic range push the file records, converting to the [working color space](#working-color-space), and turning the photo
 upright ([Orientation](compose.md#orientation)). Values outside 0 to 1 are kept until export
 ([ADR-0035](../adrs/0035-the-first-image-is-linear-srgb-with-limited.md),
 [ADR-0046](../adrs/0046-white-balance-is-a-temperature-and-a-tint-that.md),
-[ADR-0044](../adrs/0044-a-photo-opens-with-a-visible-tone-curve-and-the.md)).
+[ADR-0044](../adrs/0044-a-photo-opens-with-a-visible-tone-curve-and-the.md),
+[ADR-0069](../adrs/0069-white-balance-is-previewed-by-re-tinting-and-noise.md)).
 
 - The dynamic range push is calibration. It must be applied to every photo, and must not show in the exposure
   setting.
@@ -71,7 +72,7 @@ stage's image. Order matters: the same edits in another order may give another r
   list is ordered when the actions depend on each other's results, and may be unordered when they do not.
 - An edit the user adds must go at the end of the chain, whatever its kind ([ADR-0047](../adrs/0047-a-photo-opens-with-exposure-and-then-a-tone-curve.md)).
 - Rendered output along the chain may be kept and reused for speed. It must be identical to rendering the
-  whole chain again.
+  whole chain again, except in a [quick preview](preview.md#quick-and-exact-previews).
 
 ([ADR-0025](../adrs/0025-editing-is-a-non-destructive-ordered-chain-of.md))
 
