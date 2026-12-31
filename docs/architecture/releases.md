@@ -23,6 +23,17 @@ The only system released for is macOS on Apple silicon. Releases are not signed 
 certificate or notarized, and their notes must say how to allow the program to run
 ([ADR-0023](../adrs/0023-releases-are-an-unsigned-zip-for-apple-silicon.md)).
 
+## App bundle
+
+From the first release with a window, the zip must hold `Cahun.app` in place of the bare program. `cargo xtask dist` must
+assemble it, and sign it ad hoc, without a developer certificate. The command line must work through the program inside it.
+
+- Its identifier must be `io.github.cparo.cahun`, and that of the project file type `io.github.cparo.cahun.project`.
+- It must declare `.cahun` as Cahun's own file type, opened by Cahun by default.
+- It must offer Cahun for `.RAF` files under "Open With", without asking to be their default application.
+
+([ADR-0098](../adrs/0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md))
+
 ## Licence notices
 
 `THIRD-PARTY-NOTICES.txt` covers every crate reached from the binary crate along normal (not

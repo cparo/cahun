@@ -58,6 +58,10 @@ _Avoid_: Profile, recipe, template
 One file holding a photo's sensor values, metadata, sensor stage settings, edit chain, export settings and snapshots.
 _Avoid_: Sidecar, document, session
 
+**Opening panel**:
+What the window shows beside a raw file that has no project: a choice of preset, and a button to start a project.
+_Avoid_: Start dialog, import screen
+
 **Snapshot**:
 A named copy of a project's sensor stage settings, edit chain and export settings, kept in the project to return to later.
 _Avoid_: Version (which names an edit version), revision, checkpoint, history
