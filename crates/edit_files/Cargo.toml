@@ -1,6 +1,6 @@
 [package]
-name = "preset_files"
-description = "Saves and loads presets."
+name = "edit_files"
+description = "Reads and writes presets and projects."
 version.workspace = true
 publish = false
 edition.workspace = true

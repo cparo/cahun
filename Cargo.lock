@@ -32,6 +32,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
+name = "edit_files"
+version = "0.1.0"
+
+[[package]]
 name = "editor_core"
 version = "0.1.0"
 dependencies = [
@@ -63,10 +67,6 @@ name = "lexopt"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "803ec87c9cfb29b9d2633f20cba1f488db3fd53f2158b1024cbefb47ba05d413"
-
-[[package]]
-name = "preset_files"
-version = "0.1.0"
 
 [[package]]
 name = "proc-macro2"

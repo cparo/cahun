@@ -46,7 +46,16 @@ An export must hold only what is needed to show the picture correctly, plus the 
 field can be flagged yet, so only the color profile is written. Orientation is not needed, since photos are already
 [upright](compose.md#orientation).
 
-([ADR-0072](../adrs/0072-an-export-holds-only-the-metadata-flagged-for.md))
+The export panel must show which of the photo's metadata the export will include. While no field can be flagged, it must say
+that none is. Once fields can be flagged:
+
+- it must list every one that will be included;
+- a warning icon must mark each that probably identifies someone, such as a location, name, serial number or date, and each
+  that Cahun does not understand.
+
+Saving a project must not warn about the metadata it holds.
+
+([ADR-0072](../adrs/0072-an-export-holds-only-the-metadata-flagged-for.md), [ADR-0087](../adrs/0087-the-export-panel-shows-which-metadata-is-included.md))
 
 ## Existing files
 
@@ -60,7 +69,8 @@ field can be flagged yet, so only the color profile is written. Orientation is n
 
 ## Exporting from the window
 
-- Export must first show a panel of Cahun's own with the format and its settings, then the system's save dialog.
+- Export must first show a panel of Cahun's own with the format, its settings and the
+  [metadata to be included](#exported-metadata), then the system's save dialog.
 - The suggested name must be the opened file's name without its ending, then `-export` and the format's ending, such as
   `DSCF0001-export.jpg`, in the opened file's folder.
 - The export settings must belong to the open photo. They start from its preset or project, or else the defaults, and last

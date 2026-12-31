@@ -16,7 +16,7 @@ Each rule must have the test named with it by the time the code it governs is fi
 - **Be explicit about color.** Every image in the code must state its color space and whether its
   values are linear (proportional to light). *Test:* the types keep them apart, so the compiler rejects
   mixing them.
-- **Don't trust input files.** A damaged raw file or preset must give a clear error, never a crash or
+- **Don't trust input files.** A damaged raw file, preset or project must give a clear error, never a crash or
   runaway memory use. *Test:* feed in truncated and corrupted files.
 - **Stay responsive.** The window must never freeze while processing. While a control moves, the preview
   must update within 100 ms on a full X-E3 photo, on the reference machine (an Apple M4 Pro). It may be

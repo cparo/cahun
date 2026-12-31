@@ -5,7 +5,7 @@
 A preset is a TOML file holding the sensor stage settings, the [export settings](export.md#export-settings) and a chain of
 edits in order. It must leave out the positions of positioned edits
 ([Global and positioned edits](editing.md#global-and-positioned-edits)) and all [skipped edits](editing.md#skipped-edits).
-Only `preset_files` may read or write it, using the `toml` and `serde` crates; `editor_core` must not depend on either.
+Only `edit_files` may read or write it, using the `toml` and `serde` crates; `editor_core` must not depend on either.
 
 Every preset names the version of its format in `format_version`. A preset saved by a released version
 of Cahun must keep working in later ones (CLAUDE.md "Breaking Changes"), except where it uses something
