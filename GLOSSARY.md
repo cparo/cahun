@@ -148,5 +148,14 @@ The file format to offer first for a photo's exports, and each format's own sett
 _Avoid_: Output options, export preset
 
 **Baseline**:
-An approved output image that new output is compared with in tests.
+An approved output image that new output is compared with in tests. It belongs to one edit version, or covers the whole path from
+sensor values to export.
 _Avoid_: Golden image, reference image
+
+**Difference threshold**:
+How far new output may differ from one baseline before a person must decide on it.
+_Avoid_: Tolerance, limit
+
+**Flagged change**:
+A change in output that is above a baseline's difference threshold.
+_Avoid_: Failure, regression
