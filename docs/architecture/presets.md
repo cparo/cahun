@@ -33,7 +33,7 @@ stops = 0.33
 [[edit]]
 type = "tone curve"
 version = 1
-saturation = 0
+chroma = 1
 allow_falling = false
 # Input and output, in stops relative to white
 points = [
