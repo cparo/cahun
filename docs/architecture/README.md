@@ -54,6 +54,7 @@ The principles every crate and module follows are in [Design Principles](princip
 - [Editing](editing.md)
   - [Sensor stage](editing.md#sensor-stage)
   - [White balance](editing.md#white-balance)
+  - [Hot pixels](editing.md#hot-pixels)
   - [Noise reduction](editing.md#noise-reduction)
   - [Edit chain](editing.md#edit-chain)
   - [Skipped edits](editing.md#skipped-edits)

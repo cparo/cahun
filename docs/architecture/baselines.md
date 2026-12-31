@@ -22,10 +22,10 @@ three Oklab channels.
 
 ## Test images for baselines
 
-- Each version of an edit, of noise reduction and of demosaicing must have its own baselines. A few more must cover the
-  whole path from sensor values to the exported image.
+- Each version of an edit, of the hot pixel fix, of noise reduction and of demosaicing must have its own baselines. A few
+  more must cover the whole path from sensor values to the exported image.
 - An edit's baseline must start from a fixed image and hold the edit's direct output in Oklab, values above white included.
-  Noise reduction and demosaicing must start from sensor values. A whole-path baseline must hold the exported image.
+  The hot pixel fix, noise reduction and demosaicing must start from sensor values. A whole-path baseline must hold the exported image.
 - A test image should be 256 × 256 pixels and show one kind of feature that a change is likely to harm, such as a hard edge
   or the border of a clipped highlight. No side may be shorter than 176 pixels.
 - Test images are made by code, or are crops of real sensor values. A crop must hold no metadata and show no identifiable

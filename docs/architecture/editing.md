@@ -3,12 +3,12 @@
 ## Sensor stage
 
 `editor_core` must turn sensor values into an RGB image in a sensor stage that comes before the edit
-chain. Its steps, such as dead-pixel handling, sensor denoising and white balance, run in a fixed order
+chain. Its steps, such as fixing hot pixels, sensor denoising and white balance, run in a fixed order
 that ends in demosaicing and turning the photo upright. The user can adjust their settings at any time but
 not reorder them. One method may do the work of several steps.
 
-The stage applies the black level, [noise reduction](#noise-reduction), white balance and demosaicing in that order,
-without limiting any value. Then these steps follow in order: limiting each camera color to the
+The stage applies the black level, the [hot pixel fix](#hot-pixels), [noise reduction](#noise-reduction), white balance and
+demosaicing in that order, without limiting any value. Then these steps follow in order: limiting each camera color to the
 lowest level at which any of them is full after white balance, converting to linear RGB, brightening by the
 dynamic range push the file records, converting to the [working color space](#working-color-space), and turning the photo
 upright ([Orientation](compose.md#orientation)). Values outside 0 to 1 are kept until export
@@ -42,6 +42,22 @@ White balance must be a setting of the sensor stage, as a temperature from 2000 
 
 ([ADR-0046](../adrs/0046-white-balance-is-a-temperature-and-a-tint-that.md))
 
+## Hot pixels
+
+The sensor stage must find and replace hot pixels, which read far too bright whatever the light, right after the black
+level and before noise reduction.
+
+- A pixel is hot when it is far brighter than every pixel of its own color within 2 pixels, compared with the noise
+  measured from the photo, and no pixel touching its side is also raised above its own color nearby.
+- Hot pixels must be found from the photo alone, with no stored list of positions and no lens-cap frame.
+- A hot pixel must take the median of the pixels of its own color within 2 pixels. No other value may change.
+- Every pixel must be judged and replaced from the values before this step, never from values it has already changed.
+- Its only setting is a switch, "Fix hot pixels", which is on by default. Off must leave the values exactly as they were.
+- It covers the X-Trans layout only. Dead pixels are not looked for.
+- It must not be built before its patent research is done ([Patent policy](patents.md#patent-policy)).
+
+([ADR-0091](../adrs/0091-hot-pixels-are-found-in-each-photo-and-fixed.md))
+
 ## Noise reduction
 
 Noise reduction must be a step of the sensor stage that takes sensor values and gives sensor values, before
@@ -51,11 +67,11 @@ demosaicing. It must not be an edit in the edit chain.
   fall with distance, and with the difference from the center value compared with the noise there.
 - The noise level must follow brightness, as variance = a × signal + b, with a and b measured from the photo. The
   signal is the center pixel's own value, or 0 if that is negative. It must not be an average of nearby pixels.
-- It must read only the original sensor values, never values it has already changed.
+- It must read only the values the [hot pixel fix](#hot-pixels) gives, never values it has already changed.
 - Its only setting is the amount, from 0 to 1, which scales the noise level. At 1, differences are compared with
   2.5 times the noise.
-- The amount is 0 unless the user or a preset sets another. An amount of 0 must leave the sensor values
-  exactly as they were.
+- The amount is 0 unless the user or a preset sets another. An amount of 0 must leave those
+  values exactly as they were.
 - It covers the X-Trans layout only.
 
 ([ADR-0039](../adrs/0039-noise-reduction-is-a-sensor-stage-step-with-one.md),
@@ -88,8 +104,8 @@ edit that is not enabled were absent.
 
 ## Edit versions
 
-Every edit, noise reduction and demosaicing must have a version number, kept in presets and projects. Cahun must
-render each with the version recorded.
+Every edit, the hot pixel fix, noise reduction and demosaicing must have a version number, kept in presets and
+projects. Cahun must render each with the version recorded.
 
 - The version must go up when a perceptible change in output is intended, or is accepted after being flagged. It must
   not go up for a change that alters nothing perceptible.
