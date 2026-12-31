@@ -21,12 +21,11 @@ The algorithms approved for in-house use under this policy, each with its eviden
   ([ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md),
   [evidence](../research/noise-reduction-design-patents.md)). Patch averaging, block matching, wavelets and an
   extra pass for color blotches are not included.
-
-Approved for a local, throwaway prototype only, and not for use in Cahun:
-
-- À trous wavelet sharpening, with the same levels for luminance and color, and without a sensor noise
-  model, dyadic transform or edge-avoiding transform
-  ([ADR-0036](../adrs/0036-a-local-prototype-of-trous-wavelet-sharpening-may.md)).
+- Sharpening of Oklab lightness with à trous wavelets, under the three rules in
+  [Sharpening](editing.md#sharpening): approved by a person with open questions on four patents and one application
+  ([ADR-0090](../adrs/0090-cahun-may-include-trous-sharpening-under-three.md),
+  [evidence](../research/sharpening-design-patents.md)). A sensor noise model, and dyadic or edge-avoiding transforms,
+  are not included.
 
 ## Areas that need research
 
