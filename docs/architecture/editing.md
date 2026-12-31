@@ -93,13 +93,14 @@ render each with the version recorded.
 
 - The version must go up when a perceptible change in output is intended, or is accepted after being flagged. It must
   not go up for a change that alters nothing perceptible.
-- Where [baselines](../../GLOSSARY.md) exist, output within the agreed tolerances counts as imperceptible and needs no review. Output
-  outside them needs a person's decision; accepting it gives the edit a new version and a new baseline.
+- Where [baselines](../../GLOSSARY.md) exist, output within the difference threshold counts as imperceptible and needs no review. A
+  person decides on any other, and whether it makes a new version ([Flagged changes](baselines.md#flagged-changes)).
 - Where none exist, a person must compare finished images at 100% zoom and decide on any change beyond rounding error.
 - A bug fix that changes output perceptibly must be a new version, never a change to the old one.
 - Output may change without a new version until the first release.
 
-([ADR-0057](../adrs/0057-each-edit-has-a-version-that-goes-up-when-its.md))
+([ADR-0057](../adrs/0057-each-edit-has-a-version-that-goes-up-when-its.md),
+[ADR-0077](../adrs/0077-a-person-settles-each-flagged-rendering-change-in.md))
 
 ## Removing released edits
 

@@ -28,6 +28,10 @@ The principles every crate and module follows are in [Design Principles](princip
 
 <!-- BEGIN GENERATED INDEX: run `cargo xtask generate-architecture-index` -->
 
+- [Baselines](baselines.md)
+  - [Comparison with baselines](baselines.md#comparison-with-baselines)
+  - [Test images for baselines](baselines.md#test-images-for-baselines)
+  - [Flagged changes](baselines.md#flagged-changes)
 - [Safety and Quality Checks](checks.md)
   - [Mechanical checks](checks.md#mechanical-checks)
   - [Agent-followed checks](checks.md#agent-followed-checks)
