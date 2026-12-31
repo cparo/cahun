@@ -11,7 +11,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 | `editor_core` | core | The sensor stage and edit chain, and the processing that turns a raw image and a chain into a finished image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction. Also the types that describe a photo's metadata and sensor values |
 | `raw_import` | I/O | Reading camera raw files and their metadata |
 | `image_export` | I/O | Writing JPEG and TIFF files |
-| `preset_files` | I/O | Saving and loading presets |
+| `edit_files` | I/O | Reading and writing presets and projects ([ADR-0079](../adrs/0079-one-crate-reads-and-writes-both-presets-and.md)) |
 | `cahun` | binary | The program, for both editing in a window and applying a preset from the command line |
 | `xtask` | tooling | Repository tasks (see `docs/architecture/tooling.md` "Repository tasks (xtask)") |
 
@@ -43,6 +43,9 @@ crates by default. CLAUDE.md "Dependency Policy" says what an exception needs.
 ([ADR-0033](../adrs/0033-tiff-files-are-written-with-the-tiff-crate.md)).
 It must write JPEG files with `jpeg-encoder`
 ([ADR-0037](../adrs/0037-jpeg-files-are-written-with-the-jpeg-encoder-crate.md)).
+
+`edit_files` must read and write ZIP archives with `rawzip` ([ADR-0080](../adrs/0080-projects-are-read-and-written-as-zip-archives-with.md)). `cahun` must get the local date and time
+with `jiff`, with only the features needed to read the system's time zone ([ADR-0088](../adrs/0088-the-local-date-and-time-come-from-jiff.md)). Each crate is added with the first code that needs it.
 
 The window must be drawn with `iced` 0.14, in a UI crate named `editor_ui`, the only crate that may depend on it. The
 crate is added with the window's first code

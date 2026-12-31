@@ -110,7 +110,8 @@ A released edit, setting or version may be removed when a person decides so for 
 - Each removal must be recorded in an ADR and the release notes.
 - Cahun must keep a list of what was removed and in which release, and report its use as no longer supported, naming the
   current version if there is one ([Mistakes in presets](presets.md#mistakes-in-presets)).
-- Projects follow the same rule. A project must not be changed on disk until the user saves it.
+- Projects follow the same rule. The state as it was loaded must be kept in a snapshot
+  ([Mistakes in projects](projects.md#mistakes-in-projects)).
 
 ([ADR-0058](../adrs/0058-a-released-edit-setting-or-version-may-be-removed.md))
 

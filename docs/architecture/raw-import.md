@@ -8,9 +8,10 @@ preview image embedded in the file. A field it does not understand must be liste
 dropped.
 
 The types are defined in `editor_core`, as a list of fields that each have a place, a name and a value.
-Bytes that no header accounts for must be listed as unknown, unless they are zero. Damaged metadata must
+Each field must also keep the identifier the file uses for it, and its value whole, since a [project](projects.md#project-layout)
+stores both. Bytes that no header accounts for must be listed as unknown, unless they are zero. Damaged metadata must
 fail the whole read, never give a partial list
-([ADR-0032](../adrs/0032-photo-metadata-is-a-list-of-named-fields-defined.md)).
+([ADR-0032](../adrs/0032-photo-metadata-is-a-list-of-named-fields-defined.md), [ADR-0081](../adrs/0081-a-project-puts-what-never-changes-first-and-keeps.md)).
 
 `cahun` must display one file's metadata, and only when the user asks for it
 ([ADR-0021](../adrs/0021-raw-import-reads-and-displays-metadata-from-the.md)).

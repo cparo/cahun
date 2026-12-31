@@ -55,8 +55,12 @@ edits without their positions.
 _Avoid_: Profile, recipe, template
 
 **Project**:
-One file holding a photo's sensor values, metadata, sensor stage settings, edit chain and export settings.
+One file holding a photo's sensor values, metadata, sensor stage settings, edit chain, export settings and snapshots.
 _Avoid_: Sidecar, document, session
+
+**Snapshot**:
+A named copy of a project's sensor stage settings, edit chain and export settings, kept in the project to return to later.
+_Avoid_: Version (which names an edit version), revision, checkpoint, history
 
 **Sensor stage**:
 The fixed series of adjustable steps, ending in demosaicing, that turns sensor values into the upright

@@ -45,6 +45,7 @@ skipped or enabled again.
 - Undo and redo must cover the sensor stage as well as the chain, and select the step they change.
 - Selecting a step, zooming and moving the wipe must not be undo steps.
 - The history must last until the photo is closed. Saving and exporting must not clear it, and a project must not hold it.
+- [Restoring a snapshot](projects.md#snapshots) must be one undo step.
 
 ([ADR-0061](../adrs/0061-undo-covers-each-finished-adjustment-until-the.md))
 
@@ -58,6 +59,7 @@ skipped or enabled again.
 
 ## Menus and dialogs
 
+- The interface is in English only. Its text needs no preparation for translation ([ADR-0089](../adrs/0089-the-interface-is-in-english-only.md)).
 - Menus must be drawn inside the window, not in the system's menu bar.
 - Choosing a file to open or save must use the operating system's own dialog, which `cahun` opens for the window.
 

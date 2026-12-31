@@ -21,7 +21,7 @@ pub const CRATES: &[(&str, Kind)] = &[
     ("editor_core", Kind::Core),
     ("raw_import", Kind::Io),
     ("image_export", Kind::Io),
-    ("preset_files", Kind::Io),
+    ("edit_files", Kind::Io),
     ("cahun", Kind::Binary),
     ("xtask", Kind::Tooling),
 ];
