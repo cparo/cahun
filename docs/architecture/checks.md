@@ -8,13 +8,15 @@ is a link, so `cargo xtask check` fails when its target disappears
 Triggers: **Harness** is a Claude Code hook, run on the agent's tool calls. **Git hook** is the
 local `pre-commit` hook. **CI** is GitHub Actions. **Agent** means it runs only if the agent
 follows CLAUDE.md or a skill. Deterministic: **Yes**; **Yes\*** means the code is
-deterministic but an input changes over time (runner images, the advisory database); **No**.
+deterministic but an input changes over time (runner images, the advisory database, a
+site's answers); **No**.
 
 ## Mechanical checks
 
 | Check | Where | Trigger | Deterministic |
 |---|---|---|---|
 | Commit guard: blocks `git commit` until the git hook is installed, and blocks `--no-verify`, `-n` and `core.hooksPath` redirection | [settings](../../.claude/settings.json), [guard](../../.claude/hooks/guard_git_commit.py) | Harness, before every agent Bash call | Yes |
+| Google Patents pacing: spaces out fetches, and blocks them after a refusal or where robots.txt disallows them; [rule](patents.md#google-patents-requests) | [settings](../../.claude/settings.json), [hook](../../.claude/hooks/pace_google_patents.py) | Harness, before and after every agent WebFetch call | Yes\* |
 | Commit gate: `cargo xtask check`, then `cargo fmt --check`, then clippy with `-D warnings` | [main.rs](../../crates/xtask/src/main.rs), installed by [hooks.rs](../../crates/xtask/src/hooks.rs) | Git hook, once installed; CI | Yes |
 | Line budget per kind of document | [budget.rs](../../crates/xtask/src/budget.rs) | Commit gate | Yes |
 | Architecture heading citations and relative Markdown links resolve | [citations.rs](../../crates/xtask/src/citations.rs) | Commit gate | Yes |
