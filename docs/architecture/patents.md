@@ -9,7 +9,10 @@ human through the `flag-risk` skill (tag `patent`) ([ADR-0005](../adrs/0005-expi
 
 The `patent-research` skill gathers the evidence, and records it in `docs/research/`. Each
 candidate patent's legal status is read from Google Patents by the agent, with its source and
-date; a human checks only the candidates whose lookup fails ([ADR-0010](../adrs/0010-the-agent-reads-patent-status-from-google-patents.md)).
+date; a human checks only the candidates whose lookup fails. A lookup that Google Patents refuses is
+deferred and tried again later, not passed to a human
+([ADR-0010](../adrs/0010-the-agent-reads-patent-status-from-google-patents.md),
+[ADR-0099](../adrs/0099-requests-to-google-patents-are-paced-by-a-hook-and.md)).
 
 The algorithms approved for in-house use under this policy, each with its evidence:
 
@@ -30,6 +33,21 @@ The algorithms approved for in-house use under this policy, each with its eviden
   from viewing conditions ([Tone curve](editing.md#tone-curve)): approved by a person with an open question on one patent
   ([ADR-0092](../adrs/0092-chroma-follows-the-tone-curve-s-slope-with-patent.md),
   [evidence](../research/tone-curve-saturation-patents.md)).
+
+## Google Patents requests
+
+Agents fetch Google Patents only with WebFetch, which a Claude Code hook paces for every agent and
+worktree of a clone together ([ADR-0099](../adrs/0099-requests-to-google-patents-are-paced-by-a-hook-and.md)):
+
+- Requests start at least 15 seconds apart. A fetch that would wait more than 2 minutes is turned away.
+- HTTP 429, HTTP 503 or a redirect to Google's robot check is a refusal, and stops every fetch from the
+  site. The robot check is never followed.
+- The stop lasts as long as the `Retry-After` header says. Without one it lasts 15 minutes, doubling
+  each time the site refuses again, up to 24 hours.
+- One trial fetch then goes out alone. Any answer other than a refusal ends the stop and resets the
+  doubling.
+- Only addresses that the site's `robots.txt` allows are fetched. That leaves out its search, so agents
+  search with WebSearch.
 
 ## Areas that need research
 

@@ -20,14 +20,21 @@ You gather the evidence for the first stage of a patent check under
    not already have. Record in **Open uncertainties** anything left unsearched, and why. Give each
    candidate its number, assignee, priority or filing date, estimated term end, the design element
    it touches, and a link. Patents whose term has clearly ended go in the "Expired by term" list.
-4. Fill **Status** from Google Patents. For each candidate, fetch
-   `https://patents.google.com/patent/<number>/en` and read its "Legal status" and "Anticipated
-   expiration". The lookup succeeds only when the page loads, shows the same publication number,
-   and shows a legal status that maps clearly to a Status value: "Active" to **In force**,
+4. Fill **Status**. Where the brief gives an earlier note's status for a patent, copy it with its
+   original **Checked** entry and a link to that note, and do not fetch the page. For each other
+   candidate, fetch `https://patents.google.com/patent/<number>/en` once, asking in that one fetch
+   for the publication number, "Legal status", "Anticipated expiration", assignee, priority and
+   filing dates, and the full text of every independent claim. Send one Google Patents fetch at a
+   time, most relevant candidates first, and save each result to the note before the next. For a
+   patent in force, put the claims under **Claim analysis**, unjudged. The lookup succeeds only when
+   the page loads, shows the same publication number, and shows a legal status that maps clearly to a Status value: "Active" to **In force**,
    "Expired - Fee Related" to **Lapsed (fees)**, "Expired - Lifetime" to **Expired (term)**,
    "Abandoned" to **Abandoned**. Then write the Status, and in **Checked** put
-   "agent (Google Patents), <date>". Otherwise leave Status blank and put in **Checked** why:
-   fetch refused, page not found, number mismatch, or status absent, pending or ambiguous. Never
+   "agent (Google Patents), <date>". When the site
+   refuses (HTTP 429 or 503, a redirect to `google.com/sorry`, or a hook message that it is refusing
+   requests), stop fetching from it, leave Status blank in every row not yet read, and put
+   "deferred, <date>, <time the hook gave>" in **Checked**. Otherwise leave Status blank and put in
+   **Checked** why: page not found, number mismatch, or status absent, pending or ambiguous. Never
    guess a status from dates alone.
 5. Fill **Search log** with every query and status fetch, including those refused, so the search
    can be repeated.
@@ -42,5 +49,6 @@ conclusion.
 Write only the note. The step is done when every element of the design has a prior-art entry or
 an open uncertainty, its candidate search is covered or recorded as unfinished, and
 every candidate row has either a Status from Google Patents or a reason in **Checked**. Report the
-path, the candidate count, how many statuses you resolved, which candidates need a human, the
-searches that failed, anything you assumed, and any source you cite but could not read in full.
+path, the candidate count, how many statuses you resolved, how many are deferred and until when,
+which candidates need a human, the searches that failed, anything you assumed, and any source you cite
+but could not read in full.

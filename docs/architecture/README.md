@@ -78,6 +78,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Dependency licences](licensing.md#dependency-licences)
 - [Patents](patents.md)
   - [Patent policy](patents.md#patent-policy)
+  - [Google Patents requests](patents.md#google-patents-requests)
   - [Areas that need research](patents.md#areas-that-need-research)
 - [Presets](presets.md)
   - [Preset file format](presets.md#preset-file-format)
