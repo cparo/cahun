@@ -33,7 +33,7 @@ ADR-0048).
 | T4 | **No claim found** that recites it. One nearby description (see Prior art) | Low: one query |
 | T5 | **No claim found** that recites it. Three leads were read and screened out | Low: one query |
 
-All statuses are unchecked, so each verdict treats its patent as possibly in force. No verdict is
+Only rows 8 and 9 have a checked status (in force). Each other verdict treats its patent as possibly in force. No verdict is
 "Reads".
 
 ## Prior art
@@ -104,8 +104,8 @@ saturation or slope step, and the row is here because the description touches T3
 | 5 | US 10,255,879 B2 | Dolby | 2011-03-15 / 2012-03-15 (PCT), filed 2018-02-22 | 2032-03-15 | T3, description only | [USPTO](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10255879) |  | fetch refused |
 | 6 | US 9,024,961 B2 | Dolby | 2011-12-19 / 2012-12-18 | 2033-07-08 (202 days adj.) | T3, description only | [USPTO](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/9024961) |  | fetch refused |
 | 7 | US 9,532,022 B2 | Dolby | continuation, filed 2015-03-19 | 2032-12-18 | T3, description only | [USPTO](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/9532022) |  | fetch refused |
-| 8 | US 11,158,032 B2 | Dolby | 2017-03-20 / 2018-03-19 (PCT) | 2038-06-30 (103 days adj.) | T2; T3 in description | [USPTO](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11158032) |  | fetch refused |
-| 9 | EP 3 566 203 B1 | Dolby | 2017-03-20 / 2018-03-19 | 2038-03-19 | T2 (claims 3, 5); T3 in description | [EPO](https://data.epo.org/publication-server/rest/v1.2/patents/EP3566203NWB1/document.html) |  | fetch refused |
+| 8 | US 11,158,032 B2 | Dolby | 2017-03-20 / 2018-03-19 (PCT) | 2038-06-30 (103 days adj.) | T2; T3 in description | [USPTO](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11158032) | **In force** | Chris Paro, 2026-12-31 |
+| 9 | EP 3 566 203 B1 | Dolby | 2017-03-20 / 2018-03-19 | 2038-03-19 | T2 (claims 3, 5); T3 in description | [EPO](https://data.epo.org/publication-server/rest/v1.2/patents/EP3566203NWB1/document.html) | **In force** | Chris Paro, 2026-12-31 |
 | 10 | US 9,961,237 B2 | Dolby | 2015-01-19 / 2016-01-14 (PCT) | 2036-01-14 | T2 | [USPTO](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/9961237) |  | fetch refused |
 | 11 | US 11,024,017 B2 | InterDigital | 2017-11-30 / 2018-11-30 | 2038-11-30 | Saturation control with tone mapping; no slope claim | [USPTO](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11024017) |  | fetch refused |
 | 12 | US 11,989,855 B2 | InterDigital | 2017-11-30 / 2018-11-30 (PCT) | 2038-11-30 | Saturation control with tone mapping; no slope claim | [USPTO](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11989855) |  | fetch refused |
@@ -181,7 +181,7 @@ Source: EPO publication server, full English claims of the B1 text. Independent 
   top of the mapping unit of claims 1-7.
 - Prior art before 2011-03-15: as for US 9,224,363.
 
-### 8. US 11,158,032 B2: Does not read (status not checked)
+### 8. US 11,158,032 B2: Does not read (in force)
 
 Source: USPTO page images, all 19 claims read. Independent claims: 1 and 18 (methods); 16 and 17
 are a system and a program product for claim 1.
@@ -201,7 +201,7 @@ slope or a fade near black. The description does show the slope of the tone curv
 saturation factor that is reduced in low luminance (FIG. 1D), but does not compute the factor from
 the slope.
 
-### 9. EP 3 566 203 B1: Unclear for T2 (status not checked)
+### 9. EP 3 566 203 B1: Unclear for T2 (in force)
 
 Source: EPO publication server, full English claims of the B1 text. Independent claims: 1 and 5 (methods); 14 and 15 are a
 system and a program product for claims 1-13. Claim 1 needs "an ICtCp color space": **no such
@@ -482,7 +482,7 @@ tried); uspto.report (403, three pages); USPTO PDF for 10,863,201 (aborted).
 
 ## Open uncertainties
 
-- **Statuses.** All 15 candidates need a person to check legal status, and for the EP patents, the
+- **Statuses.** Rows 8 and 9 were checked by a person on 2026-12-31; for row 9, not country by country. Before that: All 15 candidates need a person to check legal status, and for the EP patents, the
   countries where they are in force.
 - **EP 3 566 203 claim 5 (T2) needs a person's judgment.** Is a curve the user draws an
   "optical-to-optical transfer function"? Is scaling Oklab L, a and b by one ratio the same step as
