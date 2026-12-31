@@ -105,6 +105,10 @@ _Avoid_: Grid, overlay
 An edit that sets the output lightness for each input lightness, both in stops relative to white.
 _Avoid_: Levels, gamma
 
+**Chroma**:
+How far a color is from neutral gray, whatever its lightness.
+_Avoid_: Saturation (which is relative to lightness), colorfulness
+
 **Saturation**:
 How strong a color is compared with its lightness.
 _Avoid_: Vibrance, chroma (which is not relative to lightness)
