@@ -21,6 +21,7 @@ format_version = 1
 
 [sensor_stage]
 white_balance = "as shot"       # or { temperature = 5600, tint = 8 }
+fix_hot_pixels = { version = 1, enabled = true }
 noise_reduction = { version = 1, amount = 0.4 }
 demosaicing = { method = "markesteijn", version = 1 }
 
@@ -106,7 +107,7 @@ Where a valid preset holds something that does not suit the photo, the rest must
 standard error or in the window. The command line must still succeed.
 
 - A demosaicing method for another sensor layout is replaced by the default for the photo's layout.
-- Noise reduction that does not cover the photo's layout is left out.
+- Noise reduction, or a hot pixel fix, that does not cover the photo's layout is left out.
 
 ([ADR-0054](../adrs/0054-a-preset-lists-the-sensor-stage-settings-and-then.md), [ADR-0055](../adrs/0055-a-mistake-in-a-preset-stops-the-command-line-and.md))
 

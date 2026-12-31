@@ -114,3 +114,4 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0088](0088-the-local-date-and-time-come-from-jiff.md) | The local date and time come from jiff | Accepted | [In-house and third-party code](../architecture/crates.md#in-house-and-third-party-code) |
 | [ADR-0089](0089-the-interface-is-in-english-only.md) | The interface is in English only | Accepted | [Menus and dialogs](../architecture/window.md#menus-and-dialogs) |
 | [ADR-0090](0090-cahun-may-include-trous-sharpening-under-three.md) | Cahun may include à trous sharpening under three rules, with patent questions left open | Accepted | [Sharpening](../architecture/editing.md#sharpening) |
+| [ADR-0091](0091-hot-pixels-are-found-in-each-photo-and-fixed.md) | Hot pixels are found in each photo and fixed before noise reduction | Accepted | [Hot pixels](../architecture/editing.md#hot-pixels) |
