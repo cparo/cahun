@@ -220,8 +220,11 @@ lightness alone where it is close to 0 or below.
   at the detail limit.
 - The settings are amount, detail size, noise threshold and detail limit. An amount of 0 must leave the image
   exactly as it was.
-- It must not be built before a person approves its patent risk
-  ([Patent policy](patents.md#patent-policy)).
+- The threshold and the limit must be applied by a formula at each pixel, never through a stored table of results.
+- The threshold must come only from the user's setting and fixed numbers, never from noise measured in the photo or
+  from the noise reduction step.
+- The reduced image of the quick preview must never be compared or combined with the full-size image to sharpen it.
 
 ([ADR-0038](../adrs/0038-sharpening-uses-trous-wavelets-on-luminance-only.md),
-[ADR-0045](../adrs/0045-sharpening-works-on-oklab-lightness.md))
+[ADR-0045](../adrs/0045-sharpening-works-on-oklab-lightness.md),
+[ADR-0090](../adrs/0090-cahun-may-include-trous-sharpening-under-three.md))
