@@ -33,7 +33,7 @@ stops = 0.33
 [[edit]]
 type = "tone curve"
 version = 1
-saturation = 0
+chroma = 1
 allow_falling = false
 # Input and output, in stops relative to white
 points = [
@@ -93,13 +93,15 @@ removed edit, setting, method or version, a wrong type, a value out of range, or
 - All mistakes that can be found must be listed at once, each with its line, what is wrong and what is allowed. An unknown
   name or version must be said to come perhaps from a newer Cahun.
 - The command line must create no image and fail.
-- The window must ask whether to skip every faulty edit, ignore the preset and use the starting chain, or cancel opening the
-  photo. Skipping a faulty sensor stage setting uses its default. Where a newer version of a removed one exists, using it must be a
-  fourth choice.
-- For invalid TOML, a newer `format_version` or a file over the limits, only ignoring and canceling may be offered.
+- The window must ask whether to skip every faulty edit or not use the preset. Skipping a faulty sensor stage setting uses its
+  default. Where a newer version of a removed one exists, using it must be a third choice.
+- Not using a preset must return to the previous choice in the [opening panel](window.md#opening-panel), or to "None" when the
+  photo is just being opened. In an open project it must change nothing.
+- For invalid TOML, a newer `format_version` or a file over the limits, the preset must not be used, and the error must say why.
 - Reading a preset must never change its file.
 
-([ADR-0055](../adrs/0055-a-mistake-in-a-preset-stops-the-command-line-and.md), [ADR-0058](../adrs/0058-a-released-edit-setting-or-version-may-be-removed.md))
+([ADR-0055](../adrs/0055-a-mistake-in-a-preset-stops-the-command-line-and.md), [ADR-0058](../adrs/0058-a-released-edit-setting-or-version-may-be-removed.md),
+[ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md))
 
 ## Fallbacks
 
@@ -110,6 +112,22 @@ standard error or in the window. The command line must still succeed.
 - Noise reduction, or a hot pixel fix, that does not cover the photo's layout is left out.
 
 ([ADR-0054](../adrs/0054-a-preset-lists-the-sensor-stage-settings-and-then.md), [ADR-0055](../adrs/0055-a-mistake-in-a-preset-stops-the-command-line-and.md))
+
+## Presets folder
+
+On macOS the presets folder is `~/Library/Application Support/Cahun/Presets`. "Save Preset…" must suggest it, and "Show Presets
+Folder" must open it in the Finder. A preset kept anywhere else must work the same.
+
+([ADR-0095](../adrs/0095-presets-are-listed-from-one-folder.md))
+
+## Applying a preset to an open project
+
+"Apply Preset…" in the File menu must replace the open project's sensor stage settings, whole edit chain and export settings.
+
+- It must be one undo step, without confirmation. Undoing it must leave the export settings as the preset set them.
+- When the preset has no compose edit, the project's own compose edit must be kept, at the end of the preset's chain.
+
+([ADR-0096](../adrs/0096-applying-a-preset-to-an-open-project-is-one-undo.md))
 
 ## Presets on the command line
 

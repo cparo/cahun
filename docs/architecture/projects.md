@@ -40,17 +40,15 @@ Only `edit_files` may read or write a project. It must hold these entries, in th
 
 ## Starting a project
 
-Opening a raw file in the window must first show it, developed with its [starting chain](editing.md#starting-chain), and
-then ask whether to start a project.
+A raw file opens without a project, and the [opening panel](window.md#opening-panel) must offer to start one.
 
-- **Yes:** the project must be saved at once. Its name must be the raw file's, such as `DSCF0001.cahun`, in the same folder.
-- **That project already exists:** the question must also offer to carry on with it. A new one must take the next free name,
-  such as `DSCF0001-2.cahun`.
+- **Start project:** the project must be saved at once, with the preset chosen in the panel applied. Its name must be the raw
+  file's, such as `DSCF0001.cahun`, in the same folder.
+- **That project already exists:** the panel must also offer to carry on with it, with its own edits and not the chosen preset.
+  A new one must take the next free name, such as `DSCF0001-2.cahun`.
 - **The folder cannot be written to:** the system's save dialog must ask where to put it.
-- **No:** the user can look at the photo and export it as shown, but not edit it. A "Start project" button must stay in view,
-  and trying to edit must ask again.
 
-([ADR-0082](../adrs/0082-the-window-asks-to-start-a-project-and-then-saves.md))
+([ADR-0082](../adrs/0082-the-window-asks-to-start-a-project-and-then-saves.md), [ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md))
 
 ## Saving
 

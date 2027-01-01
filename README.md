@@ -33,7 +33,7 @@ One-time setup per clone:
    installs itself on first build. If `cargo` is not found, run `. ~/.cargo/env`.
 2. Install the git hooks: `cargo xtask install-hooks`. Every commit then runs
    `cargo xtask precommit`.
-3. Make sure `python3` is available. It runs the Claude Code commit guard in `.claude/hooks/`.
+3. Make sure `python3` is available. It runs the Claude Code hooks in `.claude/hooks/`.
 4. Optional, matching CI: `cargo install cargo-deny --locked`, then `cargo deny check`.
 
 Then `cargo build` and `cargo test`. CLAUDE.md lists the other commands.

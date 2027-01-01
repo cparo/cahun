@@ -150,7 +150,7 @@ The user can adjust, move or remove them like any other.
 - Projects and presets must store the curve's own settings, so that a later change to the starting curve does
   not alter them.
 
-The curves are provisional, with a saturation setting of 0. Inputs and outputs are in stops relative to white:
+The curves are provisional, with a chroma setting of 1. Inputs and outputs are in stops relative to white:
 
 | White at (X-E3 setting) | Point | Left handle | Right handle |
 |---|---|---|---|
@@ -165,7 +165,8 @@ The curves are provisional, with a saturation setting of 0. Inputs and outputs a
 
 ([ADR-0044](../adrs/0044-a-photo-opens-with-a-visible-tone-curve-and-the.md),
 [ADR-0047](../adrs/0047-a-photo-opens-with-exposure-and-then-a-tone-curve.md),
-[ADR-0049](../adrs/0049-the-starting-tone-curve-is-chosen-by-how-far-above.md))
+[ADR-0049](../adrs/0049-the-starting-tone-curve-is-chosen-by-how-far-above.md),
+[ADR-0092](../adrs/0092-chroma-follows-the-tone-curve-s-slope-with-patent.md))
 
 ## Exposure
 
@@ -185,15 +186,15 @@ white, from -12 to +4. For Oklab lightness L, that is 3 × log2(L).
 - The curve may fall only when its option for falling curves is on. The option is off by default, and must not turn off
   while the curve falls. A preset with a falling curve and the option off must be rejected. A falling dark end must stop
   rising at +4 stops.
-- The curve must act on lightness, and keep hue and saturation (chroma relative to lightness), except as the next
-  rule says.
-- The saturation setting, from 0 to 1 with a default of 0, must multiply saturation by 1 + setting × (slope - 1), with the
-  slope limited to between -4 and 4. A negative result gives the opposite hue.
+- The curve must act on lightness and keep hue. Chroma must follow its slope, as the next rule says.
+- The chroma setting, from 0 to 1 with a default of 1, must multiply chroma by 1 + setting × (slope - 1). This slope is
+  of output against input as plain Oklab lightness: the curve's slope in stops, limited to between -4 and 4, times output
+  lightness over input lightness. A negative result gives the opposite hue.
 - Where lightness is close to 0 or below, the curve must change gradually to altering lightness alone.
-- The saturation setting must not be built before its patent research is done
-  ([Patent policy](patents.md#patent-policy)).
+- A curve must never be derived from a display or from viewing conditions.
 
-([ADR-0048](../adrs/0048-the-tone-curve-is-a-bezier-curve-in-stops-with-a.md))
+([ADR-0048](../adrs/0048-the-tone-curve-is-a-bezier-curve-in-stops-with-a.md),
+[ADR-0092](../adrs/0092-chroma-follows-the-tone-curve-s-slope-with-patent.md))
 
 ## Working color space
 

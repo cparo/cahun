@@ -29,7 +29,8 @@ from Google Patents by the agent; a human fills in any row where that lookup fai
 
 Status values: **In force**, **Lapsed (fees)**, **Expired (term)**, **Abandoned**, **Invalidated**,
 **Not found**. **Checked** names who settled the status and when ("agent (Google Patents),
-<date>" or a person's name and date), or, while Status is blank, why the lookup failed.
+<date>" or a person's name and date), or, while Status is blank, "deferred" with the date and the time
+to try again if Google Patents refused, or else why the lookup failed.
 
 Expired by term (filing date + 20 years, plus any printed term adjustment, is in the past), listed
 for completeness and needing no check:
@@ -38,8 +39,8 @@ for completeness and needing no check:
 
 ## Claim analysis
 
-For each candidate marked **In force**: the independent claims, each element quoted, matched to
-the design or named as missing.
+For each candidate marked **In force**: its independent claims with their source, each element
+quoted, matched to the design or named as missing.
 
 ## Search log
 

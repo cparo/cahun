@@ -52,6 +52,10 @@ crate is added with the window's first code
 ([ADR-0063](../adrs/0063-the-window-is-built-with-iced-and-shows-srgb.md)). `cahun` must open file dialogs with `rfd`,
 without its default features ([ADR-0065](../adrs/0065-menus-are-drawn-in-the-window-and-file-dialogs-use.md)).
 
+Opening files from the Finder and holding back Cmd+Q must be in a platform crate named `macos_platform`, added with the
+first code that needs it. It may use `unsafe` in one module only, and only for these two, through `objc2` 0.6,
+`objc2-foundation` 0.3, `objc2-app-kit` 0.3 and `block2` 0.6 ([ADR-0098](../adrs/0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md)).
+
 `raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading
 the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and-raw-file-reading-are-built-in.md)).
 
