@@ -23,6 +23,9 @@ pub enum RawError {
     /// The file comes from a camera whose sensor values cannot be used yet.
     #[error("only raw files of the Fujifilm X-E3 are supported so far")]
     CameraNotSupported,
+    /// The file says that its photo is mirrored, which no supported camera does.
+    #[error("the photo is recorded as a mirror image, which is not supported")]
+    Mirrored,
     /// The file is far bigger than any raw file.
     #[error("the file is too large to be a raw file")]
     TooLarge,

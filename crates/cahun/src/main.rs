@@ -17,6 +17,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use arguments::Command;
+use editor_core::color::{encode_srgb, fit_to_srgb};
 
 fn main() -> Result<()> {
     match arguments::parse(lexopt::Parser::from_env())? {
@@ -39,7 +40,7 @@ fn main() -> Result<()> {
 fn develop(raw: &Path, output: &Path) -> Result<()> {
     let sensor = raw_import::read_sensor_values(raw)
         .with_context(|| format!("cannot develop {}", raw.display()))?;
-    let image = editor_core::color::encode_srgb(editor_core::develop::develop(&sensor));
+    let image = encode_srgb(fit_to_srgb(editor_core::develop::develop(&sensor)));
     image_export::write_tiff(output, &image)
         .with_context(|| format!("cannot create {}", output.display()))
 }

@@ -48,7 +48,8 @@ adjust yet: the image has the white balance the camera chose, and about the brig
 - The image has less contrast and weaker colors than the camera's own JPEG, which includes a film
   simulation, and bright areas turn white sooner. Fine detail is softer, and noise is not reduced.
 - The image covers the whole sensor, whatever aspect ratio the camera was set to.
-- A photo taken with the camera turned on its side comes out lying on its side.
+- A photo taken with the camera turned on its side comes out upright.
+- Colors too strong for sRGB are made weaker until they fit, keeping their hue and lightness.
 
 ## Viewing a photo's metadata
 
