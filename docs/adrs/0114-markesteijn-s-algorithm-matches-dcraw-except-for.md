@@ -1,7 +1,7 @@
 # ADR-0114 — Markesteijn's algorithm matches dcraw except for precision, limits, borders and blocks
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #104
 - **Architecture:** [Sensor stage](../architecture/editing.md#sensor-stage)
@@ -46,3 +46,5 @@ Cahun follows the description in full for three passes, except for these differe
 - On a diagonal edge between two strong colors, little is gained over averaging.
 - The description shows the published method choosing between lines, which the claim analysis did not know. The
   [research note](../research/x-trans-demosaicing-method.md#what-this-changes-for-the-claim-analysis) lists what needs another look.
+- After the claims of three patents were read again against the description, the developer confirmed on 2027-01-01 that the patent
+  uncertainty accepted in ADR-0030 stays accepted, US 8,340,407 included.
