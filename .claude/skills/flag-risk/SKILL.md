@@ -1,6 +1,6 @@
 ---
 name: flag-risk
-description: Stop and put a risky decision to a human before acting. Use when about to do anything CLAUDE.md "When to Stop and Ask a Human" lists, such as a new or upgraded third-party crate, patent-exposed codec, security trade-off, personal data, platform- or format-specific code outside its boundary, persisted-format or rendering change, relaxed domain constraint, or real photo added to the repository, unless the developer already named that action.
+description: Stop and put a risky decision to a human before acting. Use when about to do anything CLAUDE.md "When to Stop and Ask a Human" lists, such as a new or upgraded third-party crate, patent-exposed codec, security trade-off, personal data, platform- or format-specific code outside its boundary, persisted-format change, flagged rendering change, relaxed domain constraint, or real photo added to the repository, unless the developer already named that action.
 ---
 
 # Flag a risk
@@ -16,7 +16,9 @@ The risky action waits until a human answers. Work that does not depend on the a
    - **Trigger:** which rule it hits.
    - **Options:** at least two, including not doing it. For a dependency, the crate *and* building
      it, with the default for that area from CLAUDE.md "Dependency Policy" marked, plus licence,
-     transitive dependency count, and maintenance state.
+     transitive dependency count, and maintenance state. For a flagged rendering change, the four
+     outcomes in `docs/architecture/baselines.md` "Flagged changes", asked for each baseline, with
+     the images and numbers that `cargo xtask review-baselines` writes.
    - **Recommendation:** your pick and the trade-off it accepts.
 4. **Ask.**
    - A human is in the session: put the brief to them with `AskUserQuestion`, the recommended

@@ -1,5 +1,6 @@
 //! `cargo xtask pr-check`: a pull request description must name every changed file of
-//! `crates/xtask` and every existing test it modifies or removes. The rule is in
+//! `crates/xtask`, every existing test it modifies or removes, and every baseline and threshold it
+//! changes (`pr_baselines`). The rule is in
 //! docs/architecture/tooling.md "Pull request checks".
 //!
 //! The description is untrusted input (any pull request author writes it): it is only searched
@@ -12,6 +13,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::json::{self, Value};
 use crate::markdown;
+use crate::pr_baselines;
 use crate::repo::Problem;
 
 /// The directory whose every change must be named.
@@ -22,6 +24,9 @@ pub const XTASK_SECTION: &str = "xtask changes";
 
 /// The description section naming modified or removed existing tests.
 pub const TEST_SECTION: &str = "Test changes";
+
+/// What a problem with the description as a whole is reported against.
+pub const DESCRIPTION: &str = "pull request description";
 
 /// The line that starts a Rust file's unit test module (CLAUDE.md, "Testing").
 const TEST_MODULE: &str = "#[cfg(test)]";
@@ -126,13 +131,18 @@ impl History for Git<'_> {
 
 /// One file's change between two revisions.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Change {
+pub enum Change {
+    /// Only the new revision has it.
     Added(String),
+    /// Both revisions have it, with other contents.
     Modified(String),
+    /// Only the old revision has it.
     Deleted(String),
     /// Renamed or copied, possibly with edits.
     Renamed {
+        /// Its old path.
         from: String,
+        /// Its new path.
         to: String,
     },
 }
@@ -276,7 +286,7 @@ fn section(body: &str, title: &str) -> Option<String> {
 }
 
 /// Whether `text` names `path` as a whole path, not as part of a longer one.
-fn names(text: &str, path: &str) -> bool {
+pub fn names(text: &str, path: &str) -> bool {
     let is_path_char = |c: char| c.is_alphanumeric() || "_-/.".contains(c);
     text.match_indices(path).any(|(at, _)| {
         let before = text[..at].chars().next_back();
@@ -290,13 +300,12 @@ fn names(text: &str, path: &str) -> bool {
 
 /// Reports every flagged path the description's section `title` does not name.
 fn check_section(body: &str, title: &str, paths: &[String], what: &str) -> Vec<Problem> {
-    const WHERE: &str = "pull request description";
     if paths.is_empty() {
         return Vec::new();
     }
     let Some(text) = section(body, title) else {
         return vec![Problem::in_file(
-            WHERE,
+            DESCRIPTION,
             format!(
                 "has no `## {title}` section, needed to name {} {what}: {}",
                 paths.len(),
@@ -311,8 +320,8 @@ fn check_section(body: &str, title: &str, paths: &[String], what: &str) -> Vec<P
         .collect()
 }
 
-/// Checks that the pull request's description names every changed xtask file and every
-/// existing test the pull request modifies or removes.
+/// Checks that the pull request's description names every changed xtask file, every existing test
+/// the pull request modifies or removes, and every baseline and threshold it changes.
 pub fn check(history: &dyn History, pr: &PullRequest) -> Result<Vec<Problem>> {
     for rev in [&pr.base, &pr.head] {
         if rev.starts_with('-') {
@@ -334,6 +343,9 @@ pub fn check(history: &dyn History, pr: &PullRequest) -> Result<Vec<Problem>> {
         &changed_tests(history, &base, &pr.head, &changes)?,
         "existing test(s) modified or removed",
     ));
+    problems.extend(pr_baselines::check(
+        history, &base, &pr.head, &changes, &body,
+    )?);
     Ok(problems)
 }
 

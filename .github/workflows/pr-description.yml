@@ -1,4 +1,5 @@
-# The pull request description names changed xtask files and modified or removed tests.
+# The pull request description names changed xtask files, modified or removed tests, and changed
+# baselines and thresholds.
 # See docs/architecture/tooling.md "Pull request checks".
 #
 # The description is untrusted input: it is read by xtask from the event file, never through a

@@ -17,6 +17,7 @@ mod markdown;
 mod metadata;
 mod notices;
 mod onboarding;
+mod pr_baselines;
 mod pr_check;
 mod project;
 mod repo;
@@ -49,9 +50,17 @@ Commands:
                                  List the onboarding markers left, by issue
   pr-check --event <file> | --base <rev> --body-file <file>
                                  Check that a pull request description names every changed
-                                 crates/xtask file and every existing test modified or removed.
+                                 crates/xtask file, every existing test modified or removed,
+                                 and every baseline and threshold changed.
                                  --event reads a GitHub pull_request event (CI); --base compares
                                  HEAD's commits since <rev> against a description in a file
+  review-baselines               Compare rendered output with its baselines, and write the old and
+                                 new image of each flagged change, with their numbers, to
+                                 target/flagged-changes/. Fails when any is flagged: an agent must
+                                 then stop and ask a person about each
+  settle-baseline <name> <outcome>
+                                 Write down what a person decided on one flagged change: reject,
+                                 new-threshold, new-baseline or new-both
 ";
 
 fn main() -> ExitCode {
@@ -171,6 +180,18 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
             }
             Ok(exit_code(problems.is_empty()))
         }
+        "review-baselines" => {
+            no_arguments(rest)?;
+            flagged_changes(&root, &["review"])
+        }
+        "settle-baseline" => {
+            let [name, outcome] = rest else {
+                bail!(
+                    "settle-baseline takes the name of one baseline and the outcome a person chose"
+                );
+            };
+            flagged_changes(&root, &["settle", name, outcome])
+        }
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             Ok(ExitCode::SUCCESS)
@@ -180,6 +201,19 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
             Ok(ExitCode::FAILURE)
         }
     }
+}
+
+/// Runs the program of the baselines crate that shows and settles flagged changes, which `xtask` may
+/// not use as a library (docs/architecture/tooling.md "Repository tasks (xtask)").
+fn flagged_changes(root: &Path, args: &[&str]) -> Result<ExitCode> {
+    let (package, program) = (project::BASELINES_CRATE, project::BASELINES_PROGRAM);
+    let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["run", "--quiet", "-p", package, "--example", program, "--"])
+        .args(args)
+        .current_dir(root)
+        .status()
+        .with_context(|| format!("running the program {program} of {package}"))?;
+    Ok(exit_code(status.success()))
 }
 
 fn no_arguments(rest: &[String]) -> Result<()> {

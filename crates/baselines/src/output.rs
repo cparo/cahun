@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use editor_core::color::{encode_srgb, fit_to_srgb};
 use editor_core::export::{ExportFormat, ExportSettings};
-use editor_core::image::{Image, Oklab};
+use editor_core::image::{EncodedSrgb, Image, Oklab};
 
 use crate::error::BaselineError;
 
@@ -74,7 +74,34 @@ impl Output {
         // A file that stays behind in the temporary folder does no harm.
         let _ = std::fs::remove_file(&path);
         written?;
-        read_tiff(&bytes?)
+        Self::from_tiff(&bytes?)
+    }
+
+    /// The values of a TIFF file that `image_export` wrote.
+    pub(crate) fn from_tiff(file: &[u8]) -> Result<Self, BaselineError> {
+        read_tiff(file)
+    }
+
+    /// The whole image as a screen can show it. Oklab colors outside sRGB lose chroma until they fit, and
+    /// lightness above white becomes white, as on export. Values that are not numbers become black.
+    pub(crate) fn for_viewing(&self) -> Result<Image<EncodedSrgb>, BaselineError> {
+        let pixels = self.pixels.iter();
+        let image = match self.kind {
+            Kind::Oklab => {
+                let pixels = pixels.map(|pixel| {
+                    let pixel = pixel.map(f32::from_bits);
+                    let is_shown = pixel.iter().all(|number| number.is_finite());
+                    if is_shown { pixel } else { [0.0; 3] }
+                });
+                let image = Image::new(self.width, pixels.collect());
+                image.map(|image| encode_srgb(fit_to_srgb(image)))
+            }
+            Kind::Exported => {
+                let pixels = pixels.map(|pixel| pixel.map(|value| value as f32 / 65_535.0));
+                Image::new(self.width, pixels.collect())
+            }
+        };
+        image.ok_or(BaselineError::IncompleteImage)
     }
 
     /// The number of pixels in a row.
@@ -220,6 +247,39 @@ mod tests {
                 "{color:?}"
             );
             assert!(b.abs() < 1e-3, "{color:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_for_viewing_fits_oklab_and_keeps_exported_values() -> Result<(), Box<dyn Error>> {
+        // Above white, not a number, and far outside sRGB.
+        let colors = [[3.0, 0.1, 0.0], [f32::NAN, 0.0, 0.0], [0.6, 0.4, 0.0]];
+        let image = Image::new(3, colors.to_vec()).ok_or("no image")?;
+        let shown = Output::from_oklab(&image).for_viewing()?;
+        let &[white, black, color] = shown.pixels() else {
+            return Err("not three pixels".into());
+        };
+        assert!(white.iter().all(|value| *value > 0.999_999), "{white:?}");
+        assert_eq!(black, [0.0; 3]);
+        let [lightness, a, b] = oklab_from_encoded(color.map(f64::from));
+        assert!((lightness - 0.6).abs() < 1e-3 && a > 0.15 && a < 0.4 && b.abs() < 1e-3);
+
+        let exported = Output {
+            kind: Kind::Exported,
+            width: 2,
+            pixels: vec![[0, 1, 2], [300, 65_534, 65_535]],
+        };
+        for (shown, stored) in exported
+            .for_viewing()?
+            .pixels()
+            .iter()
+            .zip(&exported.pixels)
+        {
+            assert_eq!(
+                &shown.map(|value| (value * 65_535.0).round() as u32),
+                stored
+            );
         }
         Ok(())
     }

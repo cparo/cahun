@@ -26,9 +26,10 @@ site's answers); **No**.
 | Crate tiers, dependency rules and where `unsafe` may be | [crate_rules.rs](../../crates/xtask/src/crate_rules.rs), [project.rs](../../crates/xtask/src/project.rs) | Commit gate | Yes |
 | Workspace lints `missing_docs`, `clippy::unwrap_used`, `clippy::expect_used` | [Cargo.toml](../../Cargo.toml) | Commit gate (as errors); any build | Yes |
 | Gate, tests and the guard's `--self-test` on every system | [ci.yml](../../.github/workflows/ci.yml) `gate` | CI on push to `main` and pull requests | Yes\* |
+| Rendered output stays within each baseline's threshold; [rule](baselines.md#comparison-with-baselines) | [baselines.rs](../../crates/baselines/tests/baselines.rs) | `cargo test`, in CI too | Yes |
 | Build and tests on the MSRV | [ci.yml](../../.github/workflows/ci.yml) `msrv` | CI on push to `main` and pull requests | Yes |
 | Licence allowlist, advisories, yanked crates, wildcard versions, sources | [deny.toml](../../deny.toml), [ci.yml](../../.github/workflows/ci.yml) `deny` | CI on push to `main` and pull requests | Yes\* |
-| Description names changed xtask files and modified or removed existing tests | [pr_check.rs](../../crates/xtask/src/pr_check.rs), [pr-description.yml](../../.github/workflows/pr-description.yml); [rule](tooling.md#pull-request-checks) | CI on every pull request event, including edits | Yes |
+| Description names changed xtask files, modified or removed existing tests, and changed baselines and thresholds | [pr_check.rs](../../crates/xtask/src/pr_check.rs), [pr_baselines.rs](../../crates/xtask/src/pr_baselines.rs), [pr-description.yml](../../.github/workflows/pr-description.yml); [rule](tooling.md#pull-request-checks) | CI on every pull request event, including edits | Yes |
 | Release: tag matches the version, notes exist and are filled in, tests per system, every archive present | [release.yml](../../.github/workflows/release.yml) | CI on a `v*` tag | Yes |
 | Pull request and passing checks required on `main` | GitHub ruleset "Protect main"; [rule](tooling.md#repository-settings) | Every push to `main` and merge | Yes |
 | Actions pinned to commit SHAs; read-only token by default | [workflows](../../.github/workflows/ci.yml), [ADR-0004](../adrs/0004-github-actions-are-pinned-to-commit-shas-and.md) | Every workflow run | Yes |
@@ -44,14 +45,14 @@ check that catches part of it, if any.
 
 | Check | Where | Trigger | Deterministic | Backstop |
 |---|---|---|---|---|
-| Stop and ask before a risky change the developer has not already named (third-party crate, patent, security, personal data, real photos, platform boundary, persisted format, rendered output, domain constraints, messaging people, release, shared settings); [rule](tooling.md#agent-approval-gates) | [CLAUDE.md](../../CLAUDE.md#when-to-stop-and-ask-a-human), [flag-risk](../../.claude/skills/flag-risk/SKILL.md) | Agent | No | Licences and sources (`deny`); platform boundary (crate rules) |
+| Stop and ask before a risky change the developer has not already named (third-party crate, patent, security, personal data, real photos, platform boundary, persisted format, flagged rendering changes, domain constraints, messaging people, release, shared settings); [rule](tooling.md#agent-approval-gates) | [CLAUDE.md](../../CLAUDE.md#when-to-stop-and-ask-a-human), [flag-risk](../../.claude/skills/flag-risk/SKILL.md) | Agent | No | Licences and sources (`deny`); platform boundary (crate rules); flagged changes (the baselines test) |
 | Buy/build decision and an ADR for every third-party crate added, upgraded or replaced, except those pre-approved | [CLAUDE.md](../../CLAUDE.md#dependency-policy), [new-adr](../../.claude/skills/new-adr/SKILL.md) | Agent | No | None |
 | Exact pins for binaries, caret for libraries | [CLAUDE.md](../../CLAUDE.md#dependency-policy) | Agent | No | Wildcards only (`deny`) |
 | Design decisions that constrain later work or reject a real alternative recorded as ADRs; ADRs append-only; architecture states rules only | [CLAUDE.md](../../CLAUDE.md#documentation-boundaries) | Agent | No | ADR structure (`adr.rs`) |
 | Patent research before an in-house algorithm in an area that needs it | [patent-research](../../.claude/skills/patent-research/SKILL.md), [patents.md](patents.md#patent-policy) | Agent; human fallback for statuses it cannot read | No | None |
 | A migration for a breaking change to anything released | [CLAUDE.md](../../CLAUDE.md#breaking-changes) | Agent | No | None |
 | Changes go to `main` through a pull request that the agent opens and a person merges | [CLAUDE.md](../../CLAUDE.md#finishing-a-change); [rule](tooling.md#agent-pull-requests) | Agent | No | [Repository settings](tooling.md#repository-settings) require the pull request and its checks, but not who merges |
-| Description lists docs impact and breaking changes | [CLAUDE.md](../../CLAUDE.md#documentation-boundaries) | Agent | No | xtask and test changes only (`pr-check`) |
+| Description lists docs impact and breaking changes | [CLAUDE.md](../../CLAUDE.md#documentation-boundaries) | Agent | No | xtask, test and baseline changes only (`pr-check`) |
 | `// SAFETY:` comment on each `unsafe` block; ask before writing `unsafe` | [CLAUDE.md](../../CLAUDE.md#memory-safety-and-unsafe) | Agent | No | Where `unsafe` may be (crate rules) |
 | `thiserror` in libraries, `anyhow` in binaries, no `unwrap` in tests | [CLAUDE.md](../../CLAUDE.md#error-handling) | Agent | No | `unwrap`/`expect` lints |
 | No third-party type in a crate's public interface | [crates.md](crates.md#dependency-rules) | Agent | No | None |

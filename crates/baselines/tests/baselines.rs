@@ -37,7 +37,7 @@ fn test_compare_all_flags_nothing() -> Result<(), Box<dyn Error>> {
     }
     assert!(
         failed.is_empty(),
-        "{} flagged. A person must decide on each:\n{}",
+        "{} flagged. Run `cargo xtask review-baselines`, then stop: a person must decide on each:\n{}",
         failed.len(),
         failed.join("\n")
     );

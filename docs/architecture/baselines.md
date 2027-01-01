@@ -1,7 +1,6 @@
 # Baselines
 
-The comparison runs with `cargo test`. Until the review of [flagged changes](#flagged-changes) is built too (#108), which must be
-before the first release, [Edit versions](editing.md#edit-versions) says who judges a change.
+The comparison runs with `cargo test`. A person settles each [flagged change](#flagged-changes).
 
 ## Comparison with baselines
 
@@ -32,7 +31,7 @@ The `baselines` crate holds all of it:
 | The allowance for each other system | `src/comparison.rs` |
 
 - On a system with an allowance, and when anything is flagged, the test must print every baseline's difference.
-- `cargo run -p baselines --example write_baselines -- <name>...` replaces the named baselines.
+- Only the command that settles [flagged changes](#flagged-changes) may write a baseline.
 
 ([ADR-0121](../adrs/0121-baselines-are-kept-uncompressed-in-a-test-support.md))
 
@@ -107,11 +106,18 @@ person picks one outcome for each baseline:
 | Accept, with a new baseline | New | Carried over | New |
 | Accept, with both | New | Raised to the accepted difference | New |
 
+- `cargo xtask review-baselines` must write the whole old and new image of each flagged baseline side by side in one TIFF file,
+  with their numbers beside it, to `target/flagged-changes/`. It must say how it shows colors outside sRGB.
+- `cargo xtask settle-baseline <name> <outcome>` must carry out the person's choice for one baseline, where the outcome is
+  `reject`, `new-threshold`, `new-baseline` or `new-both`. It must not propose an outcome or have a default.
+- It must accept only a flagged change that the last review showed exactly as it is now, and only on macOS on Apple silicon.
+- The first baseline of a new test image goes the same way, with its threshold at 0.
 - A released version must keep its own code, baselines and thresholds when a new version is made.
 - An agent needs no approval for a rendering change that is not flagged.
 - A flagged change to processing that has no version, such as color conversion, is decided case by case. If it is accepted
   as visible, the release notes must list it.
 - A pull request's description must name every baseline and threshold it changes, with the person's decision.
-  `cargo xtask pr-check` must fail if one is missing.
+  `cargo xtask pr-check` must fail if one is missing ([Pull request checks](tooling.md#pull-request-checks)).
 
-([ADR-0077](../adrs/0077-a-person-settles-each-flagged-rendering-change-in.md))
+([ADR-0077](../adrs/0077-a-person-settles-each-flagged-rendering-change-in.md),
+[ADR-0123](../adrs/0123-flagged-changes-are-settled-one-at-a-time-as-they.md))

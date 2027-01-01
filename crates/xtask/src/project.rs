@@ -28,6 +28,18 @@ pub const CRATES: &[(&str, Kind)] = &[
     ("xtask", Kind::Tooling),
 ];
 
+/// The crate with the baselines of rendered output (docs/architecture/baselines.md).
+pub const BASELINES_CRATE: &str = "baselines";
+
+/// Its example program that shows and settles flagged changes.
+pub const BASELINES_PROGRAM: &str = "flagged_changes";
+
+/// The folder of the baselines, each in a file `<name>.baseline`.
+pub const BASELINES_DIR: &str = "crates/baselines/approved/";
+
+/// The list of difference thresholds: a name, a space and a number on each line.
+pub const THRESHOLDS_FILE: &str = "crates/baselines/thresholds.txt";
+
 /// Every crate of [`Kind::Platform`]. Only these crates may hold platform-specific code.
 pub const PLATFORMS: &[Platform] = &[];
 

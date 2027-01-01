@@ -29,6 +29,9 @@ use crate::{scenes, sensor_scenes, store};
 /// judgments.
 const THRESHOLDS: &str = include_str!("../thresholds.txt");
 
+/// Where that list is.
+pub(crate) const THRESHOLDS_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/thresholds.txt");
+
 /// A test image, what is done to it, and the name of the baseline that holds the approved result.
 #[derive(Debug, Clone, Copy)]
 pub struct Case {
@@ -291,18 +294,6 @@ impl Case {
         store::read(&std::fs::read(self.path())?).ok_or(BaselineError::Damaged)
     }
 
-    /// Makes what the code renders now the baseline.
-    ///
-    /// Patent condition (ADR-0103): no baseline may be added or replaced without a person's approval. This
-    /// must be run only for what a person has approved or is about to judge in a pull request.
-    ///
-    /// # Errors
-    ///
-    /// When the output cannot be rendered or the file cannot be written.
-    pub fn write_baseline(&self) -> Result<(), BaselineError> {
-        Ok(std::fs::write(self.path(), store::write(&self.render()?))?)
-    }
-
     /// The baseline's own difference threshold.
     ///
     /// # Errors
@@ -336,7 +327,7 @@ fn threshold_lines(list: &str) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// The threshold that this list has for a name.
-fn threshold_in(list: &str, name: &str) -> Result<f64, BaselineError> {
+pub(crate) fn threshold_in(list: &str, name: &str) -> Result<f64, BaselineError> {
     let mut found = threshold_lines(list).filter(|(listed, _)| *listed == name);
     let (Some((_, number)), None) = (found.next(), found.next()) else {
         let message = format!("\"{name}\" must be in it once");
