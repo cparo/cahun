@@ -1,7 +1,7 @@
 # ADR-0117 — A light's temperature and tint follow Krystek's blackbody formula
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #103
 - **Architecture:** [White balance](../architecture/editing.md#white-balance)
