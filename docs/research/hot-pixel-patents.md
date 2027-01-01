@@ -21,10 +21,10 @@ A verdict compares text. It is not an opinion on infringement or validity. Descr
 tables are short and often date from the first draft's search summaries, which can be wrong. The candidate
 search is **not complete**.
 
-> **Outcome, for noise reduction only.** C2, C13 and C72 led to changes in its design, and it stays approved
-> ([ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md)). The hot pixel fix itself is not
-> approved yet ([#91](https://github.com/cparo/cahun/issues/91)). The sections below describe both designs as they
-> were before the changes.
+> **Outcome.** Both designs were changed, and a person approved them with the remaining uncertainty: noise reduction in
+> [ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md) (C2, C13 and C72), and the hot pixel fix in
+> [ADR-0102](../adrs/0102-cahun-may-include-the-hot-pixel-fix-with-the.md) (C37, C42, C72, C89 and C91). The
+> sections below describe both designs as they were before the changes.
 
 ## Planned design
 
