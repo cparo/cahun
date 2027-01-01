@@ -271,7 +271,9 @@ The claim analysis in the [patent research](x-trans-demosaicing-patents.md#claim
 
 ## What this changes for the claim analysis
 
-Noted while the code was written, without reading any claim again. **No verdict has been changed.** Someone should look at these:
+Noted while the code was written. The claims of rows 3, 7 and 43 were then read again, on 2027-01-01, against this description.
+**Their verdicts did not change**, but their reasons did: see [Patent status of X-Trans demosaicing](x-trans-demosaicing-patents.md).
+Row 44 was not read again. What was noted:
 
 - **Row 3 (US 9,288,454, "Does not read").** Its table says that the design never determines a direction before interpolating,
   and compares no absolute differences. The method does both in part: section 3 chooses between two lines by sums of absolute
