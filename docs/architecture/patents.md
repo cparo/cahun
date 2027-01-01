@@ -26,6 +26,11 @@ The algorithms approved for in-house use under this policy, each with its eviden
   evidence on [the design](../research/noise-reduction-design-patents.md) and
   [three later patents](../research/hot-pixel-patents.md)). Patch averaging, block matching, wavelets and an
   extra pass for color blotches are not included.
+- Finding hot pixels in the photo itself and replacing them with a same-color median, under the rules in
+  [Hot pixels](editing.md#hot-pixels): approved by a person with open questions on five patents
+  ([ADR-0102](../adrs/0102-cahun-may-include-the-hot-pixel-fix-with-the.md),
+  [evidence](../research/hot-pixel-patents.md)). The pending US application related to EP 4,241,438 must be read
+  again before the first release that includes it (#95).
 - Sharpening of Oklab lightness with à trous wavelets, under the three rules in
   [Sharpening](editing.md#sharpening): approved by a person with open questions on four patents and one application
   ([ADR-0090](../adrs/0090-cahun-may-include-trous-sharpening-under-three.md),

@@ -47,18 +47,24 @@ White balance must be a setting of the sensor stage, as a temperature from 2000 
 The sensor stage must find and replace hot pixels, which read far too bright whatever the light, right after the black
 level and before noise reduction.
 
-- A pixel is hot when it is far brighter than every pixel of its own color within 2 pixels, compared with the noise
-  measured as for [noise reduction](#noise-reduction), and no pixel touching its side is also raised above its own
-  color nearby.
+- A pixel must first pass a check that protects detail: no pixel of another color touching its side may also be raised above
+  its own color nearby. A pixel that fails it must never be tested for being hot.
+- A pixel that passes is hot when it is far brighter than every pixel of its own color within 2 pixels, compared with the
+  noise expected at the brightest of them. That noise must never be taken from the pixel being tested.
+- The noise must be measured as for [noise reduction](#noise-reduction). One rule, one noise curve and one window must serve
+  all colors, with no stored pattern of places for each color.
+- When the noise cannot be measured, the step must be skipped and the image still made. The command line must print a
+  warning, and the window must show a note beside the switch. One warning must cover both steps when noise reduction is skipped too.
 - Hot pixels must be found from the photo alone, with no stored list of positions and no lens-cap frame.
-- A hot pixel must take the median of the pixels of its own color within 2 pixels. No other value may change.
+- A hot pixel must take the median of the other pixels of its own color within 2 pixels, never a value from a gradient. No other
+  value may change.
 - Every pixel must be judged and replaced from the values before this step, never from values it has already changed.
 - Its only setting is a switch, "Fix hot pixels", which is on by default. Off must leave the values exactly as they were.
 - It covers the X-Trans layout only. Dead pixels are not looked for.
-- It must not be built before its patent research is done ([Patent policy](patents.md#patent-policy)).
 
 ([ADR-0091](../adrs/0091-hot-pixels-are-found-in-each-photo-and-fixed.md),
-[ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md))
+[ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md),
+[ADR-0102](../adrs/0102-cahun-may-include-the-hot-pixel-fix-with-the.md))
 
 ## Noise reduction
 
