@@ -13,6 +13,61 @@ beside the photo. A step is the sensor stage or one edit.
 
 ([ADR-0059](../adrs/0059-the-window-shows-the-edit-chain-as-a-strip-of.md))
 
+## Opening a photo
+
+The window must hold one photo at a time, from a raw file or a project. Opening another must close the first. A photo can be
+opened with "Open…" in the File menu, by dropping a file on the window, with `cahun FILE`, or [from the Finder](#files-opened-from-the-finder).
+
+- With no photo open, the window must show only an "Open…" button and the words "or drop a raw file or project here". It must
+  not keep a list of recent files.
+- The new file must be read and checked before the open photo is closed. If it cannot be opened, the open photo and its undo
+  history must stay as they were.
+- An error must appear in the middle of the window, name the file, say in plain words what is wrong, and stay until dismissed.
+- When several files are opened together, only the first may be opened, and a warning must name the others.
+- `cahun FILE` must take no preset.
+
+([ADR-0093](../adrs/0093-the-window-holds-one-photo-and-opens-files-four.md))
+
+## Opening panel
+
+While a raw file has no project, the opening panel must take the place of the controls beside the photo. It must hold:
+
+- A preset selector: "None" for the [starting chain](editing.md#starting-chain), each preset in the
+  [presets folder](presets.md#presets-folder) by name, and "Choose a file…". The photo must be redrawn as soon as one is chosen.
+- A "Start project" button and, if the raw file already has a project, one to carry on with it
+  ([Starting a project](projects.md#starting-a-project)).
+
+The user must be able to zoom, use the wipe and export without a project, but not edit.
+
+The selector must start at the last preset used, and the photo must be shown with it from the start. "None" counts as a choice.
+
+- Starting a project and exporting a raw file must remember the selector's choice, and
+  [applying a preset](presets.md#applying-a-preset-to-an-open-project) must remember that preset. Trying presets in the
+  selector, or opening a project, must not.
+- The choice must be kept after quitting, in a settings file on this computer that holds only the preset's file name, or its
+  full path if it is outside the presets folder.
+- If that preset has gone, the selector must show "None", with a warning that says why.
+
+([ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md))
+
+## Closing and quitting
+
+- "Close Photo" (Cmd+W) must return to the window with no photo open. With none open, it must close the window.
+- Closing the window, by any means, must quit Cahun. So must Cmd+Q.
+- Closing a photo, opening another and quitting must first wait for the last [save](projects.md#saving) and any running export.
+  While an export runs, "Finishing the export…" must be shown, with a button to cancel it.
+- After a failed save, each of them must first ask as
+  [Protecting the saved project](projects.md#protecting-the-saved-project) requires.
+
+([ADR-0097](../adrs/0097-closing-and-quitting-wait-for-saves-and-exports.md))
+
+## Files opened from the Finder
+
+`macos_platform` must receive the files that macOS asks Cahun to open, and pass their paths to the window. They are untrusted,
+and must go through the same checks as a file chosen with "Open…".
+
+([ADR-0098](../adrs/0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md))
+
 ## Strip
 
 The strip must show the sensor stage first, then every edit in the order it is applied, from left to right.
@@ -45,7 +100,8 @@ skipped or enabled again.
 - Undo and redo must cover the sensor stage as well as the chain, and select the step they change.
 - Selecting a step, zooming and moving the wipe must not be undo steps.
 - The history must last until the photo is closed. Saving and exporting must not clear it, and a project must not hold it.
-- [Restoring a snapshot](projects.md#snapshots) must be one undo step.
+- [Restoring a snapshot](projects.md#snapshots) must be one undo step, and so must
+  [applying a preset](presets.md#applying-a-preset-to-an-open-project).
 
 ([ADR-0061](../adrs/0061-undo-covers-each-finished-adjustment-until-the.md))
 

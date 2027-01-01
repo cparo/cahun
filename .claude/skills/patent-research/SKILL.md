@@ -18,10 +18,15 @@ a human checks only those it could not. The implementation waits until step 5 is
    constant and option, as it will be built. Pick the note path
    `docs/research/<topic>-patents.md`.
 2. **List candidates and read their status.** Dispatch the `patent-candidates` agent with the
-   design and the note path. Done when the note's **Candidates** table is complete, and each row
-   has a **Status** from Google Patents or, in **Checked**, the reason the lookup failed.
-3. **Human fallback.** Only if some **Status** is blank: show those candidates (number, assignee,
-   element it touches, link, why the lookup failed) and ask the human to check each one's status
+   design, the note path, and the statuses earlier notes already hold:
+   `rg '^\|.*patents\.google\.com.*\*\*(In force|Lapsed|Expired|Abandoned|Invalidated)' docs/research`.
+   Done when the note's **Candidates** table is complete, and each row has a **Status** or, in
+   **Checked**, "deferred" or the reason the lookup failed.
+   - **Deferred rows** are ones Google Patents refused. Dispatch the agent again for only those rows
+     once the time the hook gave has passed. If you cannot wait, report the time and leave the
+     research unfinished; give the rows to a human only if they ask for them.
+3. **Human fallback.** Only if some **Status** is blank and not deferred: show those candidates
+   (number, assignee, element it touches, link, why the lookup failed) and ask the human to check each one's status
    in Google Patents or USPTO Patent Center. Record the answers in **Status**, with who checked and
    the date in **Checked**. Done when every row has a status. With none blank, skip this step.
 4. **Read claims.** If any candidate is **In force**, dispatch the `patent-claims` agent with the
@@ -33,3 +38,7 @@ a human checks only those it could not. The implementation waits until step 5 is
    - Any **Reads** or **Unclear**: raise it with `flag-risk` (tag `patent`). Options include
      designing around the claim, waiting for expiry, a platform SDK, or accepting a prior-art
      position. Then record the answer with `new-adr`.
+
+A hook paces every WebFetch to Google Patents and stops them all after a refusal
+(`docs/architecture/patents.md` "Google Patents requests"). Never fetch the site another way, such as
+`curl` or a browser.

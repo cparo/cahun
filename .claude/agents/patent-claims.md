@@ -11,8 +11,12 @@ You do the claim analysis for the second stage of a patent check under
 
 For every candidate with status **In force**:
 
-1. Fetch the granted claims from the patent's own text (USPTO, Google Patents or EPO publication
-   server), and note the source in **Search log**.
+1. Use the independent claims stage 1 saved under **Claim analysis**. Only if they are missing or
+   look incomplete, fetch the granted claims from the patent's own text (USPTO, Google Patents or EPO
+   publication server), and note the source in **Search log**. Send one Google Patents fetch at a
+   time. When that site refuses (HTTP 429 or 503, a redirect to `google.com/sorry`, or a hook
+   message that it is refusing requests), stop fetching from it, and use another of these sources or record the claims as "deferred"
+   with the time the hook gave.
 2. In **Claim analysis**, take each independent claim element by element: quote the element, then
    name the part of **Planned design** that meets it, or state that the design has no such
    element.
@@ -28,4 +32,4 @@ This is a demonstration aid, not legal advice: a verdict compares text, and is n
 opinion on infringement or validity.
 
 Edit only the note. The step is done when every in-force candidate has a verdict backed by its
-claims. Report each verdict in one line.
+claims, or is recorded as deferred. Report each verdict in one line, and any deferred ones.

@@ -115,3 +115,11 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0089](0089-the-interface-is-in-english-only.md) | The interface is in English only | Accepted | [Menus and dialogs](../architecture/window.md#menus-and-dialogs) |
 | [ADR-0090](0090-cahun-may-include-trous-sharpening-under-three.md) | Cahun may include à trous sharpening under three rules, with patent questions left open | Accepted | [Sharpening](../architecture/editing.md#sharpening) |
 | [ADR-0091](0091-hot-pixels-are-found-in-each-photo-and-fixed.md) | Hot pixels are found in each photo and fixed before noise reduction | Accepted | [Hot pixels](../architecture/editing.md#hot-pixels) |
+| [ADR-0092](0092-chroma-follows-the-tone-curve-s-slope-with-patent.md) | Chroma follows the tone curve's slope, with patent questions left open | Accepted | [Tone curve](../architecture/editing.md#tone-curve) |
+| [ADR-0093](0093-the-window-holds-one-photo-and-opens-files-four.md) | The window holds one photo and opens files four ways | Accepted | [Opening a photo](../architecture/window.md#opening-a-photo) |
+| [ADR-0094](0094-an-opening-panel-offers-the-last-used-preset-and-a.md) | An opening panel offers the last-used preset and a project | Accepted | [Opening panel](../architecture/window.md#opening-panel) |
+| [ADR-0095](0095-presets-are-listed-from-one-folder.md) | Presets are listed from one folder | Accepted | [Presets folder](../architecture/presets.md#presets-folder) |
+| [ADR-0096](0096-applying-a-preset-to-an-open-project-is-one-undo.md) | Applying a preset to an open project is one undo step | Accepted | [Applying a preset to an open project](../architecture/presets.md#applying-a-preset-to-an-open-project) |
+| [ADR-0097](0097-closing-and-quitting-wait-for-saves-and-exports.md) | Closing and quitting wait for saves and exports | Accepted | [Closing and quitting](../architecture/window.md#closing-and-quitting) |
+| [ADR-0098](0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md) | Cahun.app and a small macOS crate connect Cahun to the Finder | Accepted | [App bundle](../architecture/releases.md#app-bundle) |
+| [ADR-0099](0099-requests-to-google-patents-are-paced-by-a-hook-and.md) | Requests to Google Patents are paced by a hook and stop when it refuses | Accepted | [Google Patents requests](../architecture/patents.md#google-patents-requests) |
