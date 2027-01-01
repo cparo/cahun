@@ -132,3 +132,6 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0106](0106-sharpening-settings-start-from-the-prototype-s.md) | Sharpening settings start from the prototype's ranges and defaults | Accepted | [Sharpening](../architecture/editing.md#sharpening) |
 | [ADR-0107](0107-the-first-controls-wait-for-projects.md) | The first controls wait for projects | Accepted | [Starting a project](../architecture/projects.md#starting-a-project) |
 | [ADR-0108](0108-the-last-preset-used-is-kept-in-a-toml-settings.md) | The last preset used is kept in a TOML settings file | Accepted | [Settings file](../architecture/window.md#settings-file) |
+| [ADR-0109](0109-a-project-keeps-the-frame-as-the-user-placed-it.md) | A project keeps the frame as the user placed it | Accepted | [Placed frame](../architecture/compose.md#placed-frame) |
+| [ADR-0110](0110-compose-is-in-use-while-its-step-is-selected-and.md) | Compose is in use while its step is selected, and straightening is a mode | Accepted | [Composing in the window](../architecture/compose.md#composing-in-the-window) |
+| [ADR-0111](0111-a-ratio-from-a-preset-takes-effect-once-the-user.md) | A ratio from a preset takes effect once the user accepts a frame | Accepted | [Compose in starting chains and presets](../architecture/compose.md#compose-in-starting-chains-and-presets) |

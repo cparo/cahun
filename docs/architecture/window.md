@@ -99,8 +99,8 @@ selected step, and right of it the finished image.
 
 - Both sides must use the finished image's angle and frame, so that they line up.
 - It must start in the center for each photo, and keep its position when another step is selected.
-- It must be hidden when both sides would be the same, and while compose or the white balance picker is in use. The finished
-  image is then shown alone, except as [compose](compose.md#compose-overlays) requires.
+- It must be hidden when both sides would be the same, and while [compose](compose.md#composing-in-the-window) or the white
+  balance picker is in use. The finished image is then shown alone, except as [compose](compose.md#compose-overlays) requires.
 
 ([ADR-0060](../adrs/0060-a-wipe-compares-the-image-at-the-selected-step.md))
 
