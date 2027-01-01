@@ -1,0 +1,508 @@
+//! What a preset may hold, and reading one.
+//!
+//! An edit of a new kind gets a row in [`EDITS`].
+
+use std::fs::File;
+use std::io::Read;
+use std::ops::Range;
+use std::path::Path;
+
+use editor_core::EditError;
+use editor_core::develop::{SensorStage, WhiteBalanceSetting};
+use editor_core::edit::{Edit, EditChain, EditKind};
+use editor_core::exposure::Exposure;
+use toml::Spanned;
+use toml::de::{DeTable, DeValue};
+
+use crate::error::PresetError;
+use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
+
+/// The largest preset that is read.
+const MAX_FILE_BYTES: u64 = 1 << 20;
+
+/// The most edits a preset may have.
+const MAX_EDITS: usize = 1000;
+
+/// The version of the layout that this module reads.
+const FORMAT_VERSION: u32 = 1;
+
+/// A look to use on any photo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Preset {
+    /// The settings of the sensor stage.
+    pub sensor_stage: SensorStage,
+    /// The edits after it, all enabled.
+    pub chain: EditChain,
+}
+
+/// How one kind of edit is written.
+struct EditFormat {
+    /// Its `type`.
+    name: &'static str,
+    /// The versions this Cahun has.
+    versions: &'static [u32],
+    /// Reads the settings of one of those versions.
+    read: fn(&mut Table<'_>, &mut Mistakes, u32) -> Result<EditKind, EditError>,
+}
+
+/// Every kind of edit.
+const EDITS: &[EditFormat] = &[EditFormat {
+    name: "exposure",
+    versions: Exposure::VERSIONS,
+    read: |table, mistakes, version| {
+        let stops = table.number(mistakes, "stops", &Exposure::STOPS);
+        Exposure::new(version, stops).map(EditKind::Exposure)
+    },
+}];
+
+/// Reads the preset at `path`, which is never changed.
+///
+/// # Errors
+///
+/// When the file cannot be read, is over 1 MiB or 1,000 edits, or has mistakes, all of which are listed.
+pub fn read_preset(path: &Path) -> Result<Preset, PresetError> {
+    // Checked before opening, which would wait forever on a named pipe.
+    if !std::fs::metadata(path)
+        .map_err(PresetError::Read)?
+        .is_file()
+    {
+        return Err(PresetError::NotAFile);
+    }
+    let mut contents = Vec::new();
+    File::open(path)
+        .map_err(PresetError::Read)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut contents)
+        .map_err(PresetError::Read)?;
+    parse(&contents)
+}
+
+/// Reads a preset with these contents.
+fn parse(contents: &[u8]) -> Result<Preset, PresetError> {
+    if contents.len() as u64 > MAX_FILE_BYTES {
+        return Err(PresetError::TooLarge);
+    }
+    let mut mistakes = Mistakes::new(contents);
+    let text = match std::str::from_utf8(contents) {
+        Ok(text) => text,
+        Err(error) => {
+            let problem = "this is not text in UTF-8, which a preset must be";
+            mistakes.add(error.valid_up_to(), problem.to_owned());
+            return Err(PresetError::Mistakes(mistakes.into_sorted()));
+        }
+    };
+    // Edits written in the usual way are counted before the work of parsing them.
+    let blocks = text
+        .lines()
+        .filter(|l| l.trim_start().starts_with("[[edit]]"));
+    if blocks.count() > MAX_EDITS {
+        return Err(PresetError::TooManyEdits);
+    }
+    let (file, errors) = DeTable::parse_recoverable(text);
+    if !errors.is_empty() {
+        add_toml_errors(&mut mistakes, &errors);
+        return Err(PresetError::Mistakes(mistakes.into_sorted()));
+    }
+    let preset = read_file(&file, &mut mistakes)?;
+    if mistakes.count() > 0 {
+        return Err(PresetError::Mistakes(mistakes.into_sorted()));
+    }
+    Ok(preset)
+}
+
+/// Notes what is not valid TOML: the first error on each line, as it often causes the others there.
+fn add_toml_errors(mistakes: &mut Mistakes, errors: &[toml::de::Error]) {
+    let mut placed: Vec<(usize, &str)> = errors
+        .iter()
+        .filter_map(|error| Some((error.span()?.start, error.message())))
+        .collect();
+    placed.sort_by_key(|(at, _)| *at);
+    if placed.is_empty() {
+        // The parser gives every error but a follow-up one a place.
+        placed.push((0, "the file cannot be read"));
+    }
+    let mut last_line = None;
+    for (at, message) in placed {
+        let line = mistakes.line(at);
+        if last_line != Some(line) {
+            mistakes.add(at, format!("not valid TOML: {message}"));
+            last_line = Some(line);
+        }
+    }
+}
+
+/// Reads the whole file, noting its mistakes.
+fn read_file(file: &Spanned<DeTable<'_>>, mistakes: &mut Mistakes) -> Result<Preset, PresetError> {
+    let mut table = Table::new(file.get_ref(), 0..0, "");
+    let mut preset = Preset {
+        sensor_stage: SensorStage::default(),
+        chain: EditChain::default(),
+    };
+    if !read_format_version(&mut table, mistakes) {
+        // The rest may mean something else there.
+        return Ok(preset);
+    }
+    if let Some(value) = table.get("sensor_stage") {
+        match value.get_ref() {
+            DeValue::Table(entries) => {
+                preset.sensor_stage = read_sensor_stage(entries, value.span(), mistakes);
+            }
+            _ => table.add_wrong(mistakes, "sensor_stage", value, "a [sensor_stage] table"),
+        }
+    }
+    if let Some(value) = table.get("edit") {
+        match value.get_ref() {
+            DeValue::Array(edits) if edits.len() > MAX_EDITS => {
+                return Err(PresetError::TooManyEdits);
+            }
+            DeValue::Array(edits) => {
+                let edits = (1..).zip(edits.iter());
+                let read = edits.filter_map(|(number, edit)| read_edit(number, edit, mistakes));
+                preset.chain.edits = read.collect();
+            }
+            _ => table.add_wrong(mistakes, "edit", value, "one [[edit]] block for each edit"),
+        }
+    }
+    table.finish(mistakes);
+    Ok(preset)
+}
+
+/// Checks the version of the layout. Gives whether the rest of the file can be read: not if its layout is
+/// newer.
+fn read_format_version(table: &mut Table<'_>, mistakes: &mut Mistakes) -> bool {
+    const NAME: &str = "format_version";
+    let allowed = FORMAT_VERSION.to_string();
+    let Some(value) = table.get(NAME) else {
+        table.add_missing(mistakes, NAME, &allowed);
+        return true;
+    };
+    match to_whole_number(value.get_ref()) {
+        Some(number) if number == f64::from(FORMAT_VERSION) => true,
+        Some(number) if number > f64::from(FORMAT_VERSION) => {
+            table.add_unknown(mistakes, NAME, value, &allowed);
+            false
+        }
+        _ => {
+            table.add_wrong(mistakes, NAME, value, &allowed);
+            true
+        }
+    }
+}
+
+/// Reads the `[sensor_stage]` table.
+fn read_sensor_stage(
+    entries: &DeTable<'_>,
+    span: Range<usize>,
+    mistakes: &mut Mistakes,
+) -> SensorStage {
+    let mut table = Table::new(entries, span, "sensor stage");
+    let white_balance = table.choice(
+        mistakes,
+        "white_balance",
+        &[("as shot", WhiteBalanceSetting::AsShot)],
+        WhiteBalanceSetting::default(),
+    );
+    table.finish(mistakes);
+    SensorStage { white_balance }
+}
+
+/// Reads one `[[edit]]` block, the `number`th. `None` if a mistake leaves no edit to go on with.
+fn read_edit(number: usize, value: &Spanned<DeValue<'_>>, mistakes: &mut Mistakes) -> Option<Edit> {
+    let place = format!("edit {number}");
+    let DeValue::Table(entries) = value.get_ref() else {
+        let shown = describe(value.get_ref());
+        let problem = format!("{place} is {shown}, but must be an [[edit]] block");
+        mistakes.add(value.span().start, problem);
+        return None;
+    };
+    let mut table = Table::new(entries, value.span(), place.as_str());
+    let allowed = quoted_list(EDITS.iter().map(|format| format.name), "or");
+    let Some(kind) = table.get("type") else {
+        table.add_missing(mistakes, "type", &allowed);
+        return None;
+    };
+    let Some(name) = kind.get_ref().as_str() else {
+        table.add_wrong(mistakes, "type", kind, &allowed);
+        return None;
+    };
+    let Some(format) = EDITS.iter().find(|format| format.name == name) else {
+        table.add_unknown(mistakes, "type", kind, &allowed);
+        return None;
+    };
+    table.rename(format!("{place} ({name})"));
+    let version = table.version(mistakes, format.versions)?;
+    let before = mistakes.count();
+    let read = (format.read)(&mut table, mistakes, version);
+    // Settings that are right one by one can still be wrong together. If one was wrong by itself, its
+    // default stands in for it here, and may not suit the others.
+    if let Err(error) = &read
+        && mistakes.count() == before
+    {
+        table.add_mistake(mistakes, &error.to_string());
+    }
+    table.finish(mistakes);
+    read.ok().map(Edit::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use test_files::folder::TemporaryFolder;
+
+    use super::*;
+
+    /// The problems found in a preset, or an error if it has none or cannot be read at all.
+    fn mistakes(contents: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        match parse(contents.as_bytes()) {
+            Err(PresetError::Mistakes(found)) => {
+                assert!(!found.is_empty());
+                Ok(found.iter().map(ToString::to_string).collect())
+            }
+            other => Err(format!("{other:?}").into()),
+        }
+    }
+
+    /// The stops of every edit of a preset.
+    fn stops(contents: &str) -> Result<Vec<f32>, PresetError> {
+        let preset = parse(contents.as_bytes())?;
+        let edits = preset.chain.edits.iter();
+        Ok(edits
+            .map(|edit| match &edit.kind {
+                EditKind::Exposure(exposure) => exposure.stops(),
+            })
+            .collect())
+    }
+
+    #[test]
+    fn test_parse_reads_edits_in_order() -> Result<(), Box<dyn Error>> {
+        let preset = parse(
+            b"format_version = 1 # the layout\n\n[sensor_stage]\nwhite_balance = \"as shot\"\n\n\
+              [[edit]]\ntype = \"exposure\"\nversion = 1\nstops = 0.33\n\n\
+              [[edit]]\ntype = \"exposure\"\nversion = 1\nstops = -5\n",
+        )?;
+        let exposure = |stops| Exposure::new(1, stops).map(|e| Edit::new(EditKind::Exposure(e)));
+        let expected = Preset {
+            sensor_stage: SensorStage {
+                white_balance: WhiteBalanceSetting::AsShot,
+            },
+            chain: EditChain {
+                edits: vec![exposure(0.33)?, exposure(-5.0)?],
+            },
+        };
+        assert_eq!(preset, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_needs_only_the_format_version_and_types() -> Result<(), Box<dyn Error>> {
+        assert_eq!(stops("format_version = 1")?, []);
+        let edit = "format_version = 1\n[[edit]]\ntype = \"exposure\"";
+        assert_eq!(stops(edit)?, [0.0]);
+        assert_eq!(stops(&format!("{edit}\n[sensor_stage]"))?, [0.0]);
+        assert_eq!(
+            mistakes("[[edit]]\nstops = 1")?,
+            [
+                "line 1: \"format_version\" is missing, and must be 1",
+                "line 1: edit 1: \"type\" is missing, and must be \"exposure\"",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_takes_1_and_1_0_alike() -> Result<(), Box<dyn Error>> {
+        let preset = |one: &str| {
+            parse(
+                format!(
+                    "format_version = {one}\n[[edit]]\ntype = \"exposure\"\nversion = {one}\nstops = {one}"
+                )
+                .as_bytes(),
+            )
+        };
+        assert_eq!(preset("1")?, preset("1.0")?);
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_lists_every_mistake_with_its_line() -> Result<(), Box<dyn Error>> {
+        let found = mistakes(
+            "format_version = 0\r\n\
+             look = \"soft\"\r\n\
+             [sensor_stage]\r\n\
+             white_balance = 5600\r\n\
+             sharpness = 2\r\n\
+             [[edit]]\r\n\
+             type = \"exposure\"\r\n\
+             version = 1.5\r\n\
+             stops = 5.5\r\n\
+             stpos = 1\r\n\
+             \r\n\
+             [[edit]]\r\n\
+             type = \"exposure\"\r\n\
+             version = 2\r\n\
+             new_setting = 9\r\n\
+             [[edit]]\r\n\
+             type = \"bloom\"\r\n\
+             radius = 9\r\n\
+             [[edit]]\r\n\
+             type = \"exposure\"\r\n\
+             stops = \"1\"\r\n",
+        )?;
+        assert_eq!(
+            found,
+            [
+                "line 1: \"format_version\" is 0, but must be 1",
+                "line 2: \"look\" is unknown, perhaps from a newer Cahun; the names allowed here are \
+                 \"format_version\", \"sensor_stage\" and \"edit\"",
+                "line 4: sensor stage: \"white_balance\" is 5600, but must be \"as shot\"",
+                "line 5: sensor stage: \"sharpness\" is unknown, perhaps from a newer Cahun; the names \
+                 allowed here are \"white_balance\"",
+                "line 8: edit 1 (exposure): \"version\" is 1.5, but must be 1",
+                "line 9: edit 1 (exposure): \"stops\" is 5.5, but must be a number from -5 to 5",
+                "line 10: edit 1 (exposure): \"stpos\" is unknown, perhaps from a newer Cahun; the \
+                 names allowed here are \"type\", \"version\" and \"stops\"",
+                "line 14: edit 2 (exposure): \"version\" is 2, which is unknown, perhaps from a newer \
+                 Cahun; it must be 1",
+                "line 17: edit 3: \"type\" is \"bloom\", which is unknown, perhaps from a newer Cahun; \
+                 it must be \"exposure\"",
+                "line 21: edit 4 (exposure): \"stops\" is \"1\", but must be a number from -5 to 5",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_nothing_of_a_newer_format() -> Result<(), Box<dyn Error>> {
+        assert_eq!(
+            mistakes("edit = 3\nformat_version = 2")?,
+            [
+                "line 2: \"format_version\" is 2, which is unknown, perhaps from a newer Cahun; it must \
+                 be 1"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_rejects_entries_of_the_wrong_kind() -> Result<(), Box<dyn Error>> {
+        for (entry, expected) in [
+            (
+                "edit = 1",
+                "\"edit\" is 1, but must be one [[edit]] block for each edit",
+            ),
+            (
+                "[edit]",
+                "\"edit\" is a table, but must be one [[edit]] block for each edit",
+            ),
+            ("edit = [3]", "edit 1 is 3, but must be an [[edit]] block"),
+            (
+                "sensor_stage = []",
+                "\"sensor_stage\" is a list, but must be a [sensor_stage] table",
+            ),
+            (
+                "[[edit]]\ntype = 1",
+                "edit 1: \"type\" is 1, but must be \"exposure\"",
+            ),
+        ] {
+            let found = mistakes(&format!("format_version = 1\n{entry}"))?;
+            let line = 1 + entry.lines().count();
+            assert_eq!(found, [format!("line {line}: {expected}")], "{entry}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_lists_every_line_that_is_not_toml() -> Result<(), Box<dyn Error>> {
+        let found = mistakes("format_version = 1\na = 1 2\nstops = 9\nb =\nformat_version = 1\n")?;
+        let lines: Vec<&str> = found.iter().filter_map(|m| m.split(':').next()).collect();
+        assert_eq!(lines, ["line 2", "line 4", "line 5"], "{found:?}");
+        assert!(found.iter().all(|m| m.contains(": not valid TOML: ")));
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_survives_damaged_files() {
+        let whole: &[u8] = b"format_version = 1\n[sensor_stage]\nwhite_balance = \"as shot\"\n\
+            [[edit]]\ntype = \"exposure\"\nversion = 1\nstops = 0.33\n";
+        assert!(parse(whole).is_ok());
+        for length in 0..whole.len() {
+            // What is left can be a whole preset.
+            let _ = parse(&whole[..length]);
+            for byte in [0, b'[', b'"', b'=', b'9', 0xff] {
+                let mut damaged = whole.to_vec();
+                damaged[length] = byte;
+                let _ = parse(&damaged);
+            }
+        }
+        for damaged in [&whole[..3], &whole[..25], &whole[..65], b"\xff\xfe", b""] {
+            assert!(matches!(parse(damaged), Err(PresetError::Mistakes(_))));
+        }
+    }
+
+    #[test]
+    fn test_parse_survives_deep_nesting() {
+        let depth = MAX_FILE_BYTES as usize / 2 - 10;
+        for contents in [
+            format!("a = {}", "[".repeat(depth)),
+            format!("a = {}{}", "[".repeat(depth), "]".repeat(depth)),
+            "a={".repeat(depth / 2),
+            format!("{}a = 1", "a.".repeat(depth)),
+            format!("[{}a]", "a.".repeat(depth)),
+            format!("[[edit]]\n{}a = 1", "a.".repeat(depth)),
+        ] {
+            let result = parse(contents.as_bytes());
+            assert!(matches!(result, Err(PresetError::Mistakes(_))));
+        }
+    }
+
+    #[test]
+    fn test_parse_limits_the_size_and_the_number_of_edits() -> Result<(), Box<dyn Error>> {
+        let sized = |bytes: u64| {
+            let start = "format_version = 1\n#";
+            format!("{start}{}", "x".repeat(bytes as usize - start.len()))
+        };
+        assert!(parse(sized(MAX_FILE_BYTES).as_bytes()).is_ok());
+        let result = parse(sized(MAX_FILE_BYTES + 1).as_bytes());
+        assert!(matches!(result, Err(PresetError::TooLarge)));
+
+        let blocks = |count| {
+            let edits = "[[edit]]\ntype = \"exposure\"\n".repeat(count);
+            format!("format_version = 1\n{edits}")
+        };
+        assert_eq!(stops(&blocks(MAX_EDITS))?.len(), MAX_EDITS);
+        // Refused before parsing, so that what is wrong with the rest does not matter.
+        let result = parse(format!("{}=", blocks(MAX_EDITS + 1)).as_bytes());
+        assert!(matches!(result, Err(PresetError::TooManyEdits)));
+        let inline = format!(
+            "format_version = 1\nedit = [{}]",
+            "{},".repeat(MAX_EDITS + 1)
+        );
+        let result = parse(inline.as_bytes());
+        assert!(matches!(result, Err(PresetError::TooManyEdits)));
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_preset_leaves_the_file_unchanged() -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        for contents in ["format_version = 1 # mine\n", "format_version = 9", "="] {
+            // Any name will do.
+            let path = folder.path().join("soft light");
+            std::fs::write(&path, contents)?;
+            assert_eq!(read_preset(&path).is_ok(), contents.contains("= 1"));
+            assert_eq!(std::fs::read(&path)?, contents.as_bytes());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_preset_rejects_what_is_not_a_file() -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let result = read_preset(folder.path());
+        assert!(matches!(result, Err(PresetError::NotAFile)));
+        let result = read_preset(&folder.path().join("missing.toml"));
+        assert!(matches!(result, Err(PresetError::Read(_))));
+        Ok(())
+    }
+}

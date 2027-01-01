@@ -10,3 +10,11 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+editor_core = { path = "../editor_core" }
+thiserror = "2"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "std"] }
+
+[dev-dependencies]
+test_files = { path = "../test_files" }

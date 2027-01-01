@@ -1,6 +1,24 @@
-//! The errors of describing sensor values.
+//! The errors of describing sensor values and edits.
 
 use thiserror::Error;
+
+use crate::setting::NumberSetting;
+
+/// Why an edit cannot be made with this version or these settings.
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+pub enum EditError {
+    /// This Cahun has no such version of the edit.
+    #[error("this edit has no version {0}")]
+    UnknownVersion(u32),
+    /// A setting is outside its range.
+    #[error("{value} is not {allowed}")]
+    OutOfRange {
+        /// The value it was given.
+        value: f32,
+        /// What the setting may be.
+        allowed: NumberSetting,
+    },
+}
 
 /// Why sensor values, or the description of them, cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]

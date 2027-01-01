@@ -1,5 +1,6 @@
 //! What the command line asks for.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
@@ -14,6 +15,7 @@ Commands:
   metadata FILE         Show everything a raw file records about a photo, on standard error
 
 Options:
+  --preset PRESET       For develop: apply the edits in this preset, a .toml file
   -h, --help            Show this help
 ";
 
@@ -24,6 +26,8 @@ pub enum Command {
     Develop {
         /// The raw file.
         raw: PathBuf,
+        /// The preset to apply, if any.
+        preset: Option<PathBuf>,
         /// The TIFF file to create.
         output: PathBuf,
     },
@@ -38,15 +42,26 @@ pub enum Command {
 /// Reads the command line.
 pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
     let mut words = Vec::new();
+    let mut preset: Option<PathBuf> = None;
     while let Some(argument) = parser.next()? {
         match argument {
             Short('h') | Long("help") => return Ok(Command::Help),
+            Long("preset") => {
+                let path = parser.value()?;
+                if preset.replace(path.into()).is_some() {
+                    bail!("only one --preset can be applied");
+                }
+            }
             Value(word) => words.push(word),
             other => return Err(other.unexpected().into()),
         }
     }
     let mut words = words.into_iter();
-    let Some(command) = words.next() else {
+    let command = words.next();
+    if preset.is_some() && command.as_deref() != Some(OsStr::new("develop")) {
+        bail!("--preset can only be used with `cahun develop`");
+    }
+    let Some(command) = command else {
         return Ok(Command::Edit);
     };
     let files: Vec<PathBuf> = words.map(PathBuf::from).collect();
@@ -61,7 +76,11 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
             if !is_tiff {
                 bail!("the name of the image to create must end in .tif or .tiff");
             }
-            Ok(Command::Develop { raw, output })
+            Ok(Command::Develop {
+                raw,
+                preset,
+                output,
+            })
         }
         Some("metadata") => match <[PathBuf; 1]>::try_from(files) {
             Ok([path]) => Ok(Command::Metadata(path)),
@@ -101,11 +120,42 @@ mod tests {
         for output in ["b.tif", "c d/b.TIFF"] {
             let expected = Command::Develop {
                 raw: "a.RAF".into(),
+                preset: None,
                 output: output.into(),
             };
             assert_eq!(parse_words(&["develop", "a.RAF", output])?, expected);
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_a_preset() -> Result<(), Box<dyn Error>> {
+        let expected = Command::Develop {
+            raw: "a.RAF".into(),
+            preset: Some("soft.toml".into()),
+            output: "b.tif".into(),
+        };
+        for words in [
+            ["develop", "--preset", "soft.toml", "a.RAF", "b.tif"],
+            ["develop", "a.RAF", "b.tif", "--preset", "soft.toml"],
+        ] {
+            assert_eq!(parse_words(&words)?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_rejects_mistakes_in_presets() {
+        for words in [
+            &["develop", "a.RAF", "b.tif", "--preset"][..],
+            &[
+                "develop", "--preset", "a", "--preset", "b", "a.RAF", "b.tif",
+            ],
+            &["metadata", "--preset", "a", "a.RAF"],
+            &["--preset", "a"],
+        ] {
+            assert!(parse_words(words).is_err(), "{words:?}");
+        }
     }
 
     #[test]

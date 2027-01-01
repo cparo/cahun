@@ -13,6 +13,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 | `image_export` | I/O | Writing JPEG and TIFF files |
 | `edit_files` | I/O | Reading and writing presets, projects and the [settings file](window.md#settings-file) ([ADR-0079](../adrs/0079-one-crate-reads-and-writes-both-presets-and.md)) |
 | `cahun` | binary | The program, for both editing in a window and applying a preset from the command line |
+| `test_files` | test support | Made-up raw files, and temporary folders, for the tests of other crates |
 | `xtask` | tooling | Repository tasks (see `docs/architecture/tooling.md` "Repository tasks (xtask)") |
 
 `cahun` is the only program; its window and its command line must apply edits through the same
