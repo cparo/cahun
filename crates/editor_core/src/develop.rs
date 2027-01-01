@@ -1,8 +1,11 @@
 //! The sensor stage: the steps from sensor values to an upright color image that edits can work on.
 
+use std::fmt;
+
 use crate::color::to_oklab;
-use crate::demosaic::average_same_color;
+use crate::demosaic::{Average, Mosaic};
 use crate::image::{Image, LinearCamera, Oklab};
+use crate::markesteijn::markesteijn;
 use crate::sensor::{SensorValues, TILE, WhiteBalance};
 
 /// The settings of the sensor stage.
@@ -10,6 +13,9 @@ use crate::sensor::{SensorValues, TILE, WhiteBalance};
 pub struct SensorStage {
     /// Which light is made neutral.
     pub white_balance: WhiteBalanceSetting,
+    /// How the two colors that each pixel did not record are found. `None` takes the default for the
+    /// sensor's filter layout.
+    pub demosaicing: Option<Demosaicing>,
 }
 
 /// How the white balance is chosen.
@@ -20,21 +26,63 @@ pub enum WhiteBalanceSetting {
     AsShot,
 }
 
-/// Turns sensor values into a color image with these settings.
+/// A way to find the two colors that each pixel did not record. Each version of a method is one of
+/// its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Demosaicing {
+    /// Version 1 of Markesteijn's algorithm, for sensors with the X-Trans layout.
+    Markesteijn1,
+}
+
+/// Something in the settings that did not suit the photo, and what was done instead. Its text is for
+/// the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Warning {
+    /// This demosaicing method is for another filter layout, so the photo's default was used.
+    OtherLayout(Demosaicing),
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OtherLayout(Demosaicing::Markesteijn1) => f.write_str(
+                "the demosaicing method \"markesteijn\" is only for X-Trans sensors, so the default for \
+                 this photo's sensor was used",
+            ),
+        }
+    }
+}
+
+/// What the sensor stage gives.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Developed {
+    /// The upright image, for edits to work on.
+    pub image: Image<Oklab>,
+    /// What to tell the user, in the order of the stage's steps.
+    pub warnings: Vec<Warning>,
+}
+
+/// Turns sensor values into a color image with these settings. A setting that does not suit the photo
+/// is replaced, with a warning.
 ///
 /// Highlights are limited to the lowest level at which any of the camera's colors is full, so that
 /// blown ones come out neutral. After that the image is brightened by the dynamic range push, so it
 /// can hold values brighter than white. It is turned upright.
-pub fn develop(sensor: &SensorValues, settings: &SensorStage) -> Image<Oklab> {
+pub fn develop(sensor: &SensorValues, settings: &SensorStage) -> Developed {
     let calibration = sensor.calibration();
     let white_balance = match settings.white_balance {
         WhiteBalanceSetting::AsShot => calibration.white_balance,
     };
-    let camera = limit_highlights(demosaic(sensor, &white_balance), &white_balance);
+    let mut warnings = Vec::new();
+    let camera = demosaic(sensor, &white_balance, settings.demosaicing, &mut warnings);
+    let camera = limit_highlights(camera, &white_balance);
     let image = calibration.colors.to_linear_srgb(camera);
     let gain = calibration.dynamic_range_push.exp2();
     let brightened = image.map(|pixel| pixel.map(|value| value * gain));
-    to_oklab(brightened).turned(calibration.turn)
+    Developed {
+        image: to_oklab(brightened).turned(calibration.turn),
+        warnings,
+    }
 }
 
 /// How much to amplify red, green and blue for this white balance, where green stays as it is. It is
@@ -43,15 +91,26 @@ fn amplification(levels: &WhiteBalance) -> [f32; 3] {
     [levels.red, levels.green, levels.blue].map(|level| level / levels.green)
 }
 
-/// Balances the sensor values, then finds the missing colors.
-fn demosaic(sensor: &SensorValues, white_balance: &WhiteBalance) -> Image<LinearCamera> {
-    let crop = sensor.crop();
-    let pixels = average_same_color(
-        &balance(sensor, white_balance),
-        crop,
-        &sensor.calibration().layout,
-    );
-    Image::from_complete_rows(crop.width, pixels)
+/// Balances the sensor values, then finds the missing colors with this method, or with the default for
+/// the filter layout if there is none or it does not suit the layout.
+fn demosaic(
+    sensor: &SensorValues,
+    white_balance: &WhiteBalance,
+    method: Option<Demosaicing>,
+    warnings: &mut Vec<Warning>,
+) -> Image<LinearCamera> {
+    let calibration = sensor.calibration();
+    let mosaic = Mosaic {
+        values: &balance(sensor, white_balance),
+        crop: sensor.crop(),
+        layout: &calibration.layout,
+    };
+    // Markesteijn's algorithm is the default wherever it works, and so far the only method to ask for.
+    let pixels = markesteijn(&mosaic, &calibration.colors.to_xyz()).unwrap_or_else(|| {
+        warnings.extend(method.map(Warning::OtherLayout));
+        Average::new(mosaic.layout).all(&mosaic)
+    });
+    Image::from_complete_rows(mosaic.crop.width, pixels)
 }
 
 /// The values inside the crop with the black level subtracted, scaled so that a full green pixel is
@@ -105,7 +164,7 @@ mod tests {
     use super::*;
     use crate::color::srgb_from_oklab;
     use crate::sensor::tests::calibration;
-    use crate::sensor::{Calibration, Crop, Turn};
+    use crate::sensor::{Calibration, Crop, FilterColor, FilterLayout, Turn};
 
     const CROP: Crop = Crop {
         top: 4,
@@ -116,7 +175,7 @@ mod tests {
 
     /// Develops with the default settings.
     fn develop(sensor: &SensorValues) -> Image<Oklab> {
-        super::develop(sensor, &SensorStage::default())
+        super::develop(sensor, &SensorStage::default()).image
     }
 
     /// A sensor where each filter color recorded one value everywhere, and 0 outside the crop.
@@ -224,6 +283,33 @@ mod tests {
         let lying = developed(Turn::None)?;
         for turn in [Turn::Clockwise, Turn::Half, Turn::Counterclockwise] {
             assert_eq!(developed(turn)?, lying.clone().turned(turn), "{turn:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_warns_about_a_method_for_another_layout() -> Result<(), Box<dyn Error>> {
+        let colors = [FilterColor::Red, FilterColor::Green, FilterColor::Blue];
+        let diagonal = std::array::from_fn(|r| std::array::from_fn(|c| colors[(r + c) % 3]));
+        let other = Calibration {
+            layout: FilterLayout::new(diagonal)?,
+            ..calibration()?
+        };
+        let chosen = SensorStage {
+            demosaicing: Some(Demosaicing::Markesteijn1),
+            ..SensorStage::default()
+        };
+        for (calibration, warnings) in [
+            (calibration()?, vec![]),
+            (other, vec![Warning::OtherLayout(Demosaicing::Markesteijn1)]),
+        ] {
+            let sensor = sensor(calibration, [5000, 1800, 1000])?;
+            let developed = super::develop(&sensor, &chosen);
+            assert_eq!(developed.warnings, warnings);
+            let default = super::develop(&sensor, &SensorStage::default());
+            assert_eq!(default.warnings, []);
+            assert_eq!(developed.image, default.image);
+            assert_all(&developed.image, [0.75, 0.1, 0.0]);
         }
         Ok(())
     }

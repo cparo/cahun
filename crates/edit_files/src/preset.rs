@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use editor_core::EditError;
-use editor_core::develop::{SensorStage, WhiteBalanceSetting};
+use editor_core::develop::{Demosaicing, SensorStage, WhiteBalanceSetting};
 use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::exposure::Exposure;
 use editor_core::tone_curve::ToneCurve;
@@ -65,6 +65,10 @@ const EDITS: &[EditFormat] = &[
         },
     },
 ];
+
+/// Every demosaicing method: its name, and each of its versions.
+const DEMOSAICING: &[(&str, &[(u32, Demosaicing)])] =
+    &[("markesteijn", &[(1, Demosaicing::Markesteijn1)])];
 
 /// Reads the preset at `path`, which is never changed.
 ///
@@ -213,8 +217,51 @@ fn read_sensor_stage(
         &[("as shot", WhiteBalanceSetting::AsShot)],
         WhiteBalanceSetting::default(),
     );
+    let demosaicing = table.get("demosaicing").and_then(|value| {
+        if let DeValue::Table(entries) = value.get_ref() {
+            read_demosaicing(entries, value.span(), mistakes)
+        } else {
+            let allowed =
+                "a method and its version, as in { method = \"markesteijn\", version = 1 }";
+            table.add_wrong(mistakes, "demosaicing", value, allowed);
+            None
+        }
+    });
     table.finish(mistakes);
-    SensorStage { white_balance }
+    SensorStage {
+        white_balance,
+        demosaicing,
+    }
+}
+
+/// Reads the demosaicing method. `None` if there is none, which leaves the choice to the photo's filter
+/// layout.
+fn read_demosaicing(
+    entries: &DeTable<'_>,
+    span: Range<usize>,
+    mistakes: &mut Mistakes,
+) -> Option<Demosaicing> {
+    let mut table = Table::new(entries, span, "sensor stage: demosaicing");
+    let methods: Vec<_> = DEMOSAICING
+        .iter()
+        .map(|(name, v)| (*name, Some(*v)))
+        .collect();
+    let before = mistakes.count();
+    let versions = table.choice(mistakes, "method", &methods, None);
+    if mistakes.count() > before {
+        // What else belongs to an unknown method cannot be known.
+        return None;
+    }
+    // Without a method, a version is of no use, but it must still be one that exists.
+    let known = versions.unwrap_or(DEMOSAICING[0].1);
+    let numbers: Vec<u32> = known.iter().map(|(number, _)| *number).collect();
+    let version = table.version(mistakes, &numbers)?;
+    table.finish(mistakes);
+    versions?;
+    known
+        .iter()
+        .find(|(number, _)| *number == version)
+        .map(|(_, method)| *method)
 }
 
 /// Reads one `[[edit]]` block, the `number`th. `None` if a mistake leaves no edit to go on with.
@@ -334,6 +381,7 @@ mod tests {
         let expected = Preset {
             sensor_stage: SensorStage {
                 white_balance: WhiteBalanceSetting::AsShot,
+                demosaicing: None,
             },
             chain: EditChain {
                 edits: vec![exposure(0.33)?, exposure(-5.0)?],
@@ -406,7 +454,7 @@ mod tests {
                  \"format_version\", \"sensor_stage\" and \"edit\"",
                 "line 4: sensor stage: \"white_balance\" is 5600, but must be \"as shot\"",
                 "line 5: sensor stage: \"sharpness\" is unknown, perhaps from a newer Cahun; the names \
-                 allowed here are \"white_balance\"",
+                 allowed here are \"white_balance\" and \"demosaicing\"",
                 "line 8: edit 1 (exposure): \"version\" is 1.5, but must be 1",
                 "line 9: edit 1 (exposure): \"stops\" is 5.5, but must be a number from -5 to 5",
                 "line 10: edit 1 (exposure): \"stpos\" is unknown, perhaps from a newer Cahun; the \
@@ -418,6 +466,65 @@ mod tests {
                 "line 21: edit 4 (exposure): \"stops\" is \"1\", but must be a number from -5 to 5",
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_the_demosaicing_method() -> Result<(), Box<dyn Error>> {
+        for (written, expected) in [
+            ("", None),
+            ("demosaicing = {}", None),
+            ("demosaicing = { version = 1 }", None),
+            (
+                "demosaicing = { method = \"markesteijn\", version = 1 }",
+                Some(Demosaicing::Markesteijn1),
+            ),
+            (
+                "demosaicing = { method = \"markesteijn\" }",
+                Some(Demosaicing::Markesteijn1),
+            ),
+        ] {
+            let preset =
+                parse(format!("format_version = 1\n[sensor_stage]\n{written}").as_bytes())?;
+            assert_eq!(preset.sensor_stage.demosaicing, expected, "{written}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_lists_mistakes_in_the_demosaicing_method() -> Result<(), Box<dyn Error>> {
+        for (written, expected) in [
+            (
+                "\"markesteijn\"",
+                "sensor stage: \"demosaicing\" is \"markesteijn\", but must be a method and its version, \
+                 as in { method = \"markesteijn\", version = 1 }",
+            ),
+            (
+                "{ method = \"average\", version = 3, passes = 1 }",
+                "sensor stage: demosaicing: \"method\" is \"average\", which is unknown, perhaps from a \
+                 newer Cahun; it must be \"markesteijn\"",
+            ),
+            (
+                "{ method = \"markesteijn\", version = 2, passes = 1 }",
+                "sensor stage: demosaicing: \"version\" is 2, which is unknown, perhaps from a newer \
+                 Cahun; it must be 1",
+            ),
+            (
+                "{ version = 2 }",
+                "sensor stage: demosaicing: \"version\" is 2, which is unknown, perhaps from a newer \
+                 Cahun; it must be 1",
+            ),
+            (
+                "{ method = \"markesteijn\", passes = 1 }",
+                "sensor stage: demosaicing: \"passes\" is unknown, perhaps from a newer Cahun; the names \
+                 allowed here are \"method\" and \"version\"",
+            ),
+        ] {
+            let found = mistakes(&format!(
+                "format_version = 1\n[sensor_stage]\ndemosaicing = {written}"
+            ))?;
+            assert_eq!(found, [format!("line 3: {expected}")], "{written}");
+        }
         Ok(())
     }
 

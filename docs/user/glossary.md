@@ -7,6 +7,11 @@ The photographic terms used in this guide, in alphabetical order.
 How far a color is from a neutral gray, whatever its brightness.
 [Read more](https://en.wikipedia.org/wiki/Colorfulness).
 
+### Demosaicing
+
+Working out the full color of every pixel from a sensor whose pixels each record only red, green or blue.
+[Read more](https://en.wikipedia.org/wiki/Demosaicing).
+
 ### Digital darkroom
 
 Software for developing and finishing photographs, as a [darkroom](https://en.wikipedia.org/wiki/Darkroom)

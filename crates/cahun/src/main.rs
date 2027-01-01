@@ -25,7 +25,11 @@ fn main() -> Result<()> {
             raw,
             preset,
             output,
-        } => develop::develop(&raw, preset.as_deref(), &output)?,
+        } => {
+            for warning in develop::develop(&raw, preset.as_deref(), &output)? {
+                eprintln!("Warning: {warning}");
+            }
+        }
         Command::Edit => println!("Cahun has no window yet. `cahun --help` lists what it can do."),
         Command::Help => print!("{}", arguments::HELP),
         Command::Metadata(path) => {

@@ -56,8 +56,8 @@ target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001.tif
 - Without a preset, the photo gets a [tone curve](#tone-curve) that follows the brightness of the camera's own JPEG. There
   are two, and Cahun picks one by how much the raw file holds above white, which on the X-E3 depends on
   the dynamic range setting: one for 100%, and one for 200% and 400%.
-- Colors differ somewhat from the camera's JPEG, which includes a film simulation. Fine detail is softer, and
-  noise is not reduced.
+- Colors differ somewhat from the camera's JPEG, which includes a film simulation. Noise is not reduced, and the
+  image is not sharpened. High-contrast edges can have thin colored fringes that the lens causes and the camera's JPEG corrects.
 - The image covers the whole sensor, whatever aspect ratio the camera was set to.
 - A photo taken with the camera turned on its side comes out upright.
 - Colors too strong for sRGB are made weaker until they fit, keeping their hue and lightness.
@@ -73,6 +73,7 @@ format_version = 1
 
 [sensor_stage]
 white_balance = "as shot"
+demosaicing = { method = "markesteijn", version = 1 }
 
 [[edit]]
 type = "exposure"
@@ -81,8 +82,11 @@ stops = 0.33
 ```
 
 - **format_version** is required, and is always `1` for now.
-- **[sensor_stage]** holds settings used before any edit, and can be left out. Its one setting so far is
-  **white_balance**, which can only be `"as shot"`: the white balance the camera chose.
+- **[sensor_stage]** holds settings used before any edit. It can be left out, and so can each of its settings:
+  - **white_balance** can only be `"as shot"`: the white balance the camera chose.
+  - **demosaicing** is the [demosaicing](glossary.md#demosaicing) method and its version. The only method is
+    `"markesteijn"`, in version 1, which is for Fujifilm's X-Trans sensors. If left out, Cahun picks the method that suits
+    the photo's sensor.
 - Each **[[edit]]** block is one edit. They are applied from top to bottom, and there can be up to 1,000.
   - **type** is required, and says which edit it is. It can be
     [`"exposure"`](#exposure) or [`"tone curve"`](#tone-curve).
@@ -93,6 +97,9 @@ stops = 0.33
 
 If a preset has mistakes, Cahun lists them with their line numbers and creates no image. A name or version it
 does not know may come from a newer version of Cahun. A preset can be at most 1 MiB in size.
+
+If a setting is right but does not suit the photo, such as a demosaicing method for another sensor, Cahun uses a default
+instead. It still creates the image, and shows a line that starts with `Warning:`.
 
 ### Exposure
 

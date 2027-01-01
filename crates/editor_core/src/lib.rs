@@ -14,7 +14,10 @@
 //! - `starting_curve`: the tone curves that photos open with.
 //! - `bezier`: the segments that a tone curve is made of.
 //! - [`setting`]: what an edit setting may be.
-//! - `demosaic`: finding the two colors that each pixel did not record.
+//! - `demosaic`: the sensor values to demosaic, and averaging them to find the colors not recorded.
+//! - `markesteijn`: Markesteijn's algorithm, which finds them for X-Trans sensors.
+//! - `x_trans`: the pattern of those sensors, and the pixels the algorithm mixes at each place in it.
+//! - `homogeneity`: choosing between the algorithm's versions of an image by how smooth they are.
 //! - [`image`]: color images, whose type states their color space.
 //! - [`color`]: color spaces and the conversions between them.
 //! - `error`: why sensor values or edit settings can be unusable.
@@ -28,11 +31,14 @@ pub mod develop;
 pub mod edit;
 mod error;
 pub mod exposure;
+mod homogeneity;
 pub mod image;
+mod markesteijn;
 pub mod metadata;
 pub mod sensor;
 pub mod setting;
 mod starting_curve;
 pub mod tone_curve;
+mod x_trans;
 
 pub use error::{CurveError, EditError, SensorError};
