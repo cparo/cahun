@@ -79,6 +79,7 @@ The principles every crate and module follows are in [Design Principles](princip
 - [Patents](patents.md)
   - [Patent policy](patents.md#patent-policy)
   - [Google Patents requests](patents.md#google-patents-requests)
+  - [Patent claims](patents.md#patent-claims)
   - [Areas that need research](patents.md#areas-that-need-research)
 - [Presets](presets.md)
   - [Preset file format](presets.md#preset-file-format)

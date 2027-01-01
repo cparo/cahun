@@ -49,6 +49,14 @@ worktree of a clone together ([ADR-0099](../adrs/0099-requests-to-google-patents
 - Only addresses that the site's `robots.txt` allows are fetched. That leaves out its search, so agents
   search with WebSearch.
 
+## Patent claims
+
+- A verdict on a US patent must rest on the exact words of its independent claims, read from the patent's PDF. What
+  WebFetch returns from a page is a paraphrase.
+- The skill's `fetch_claims.py` downloads the PDFs one at a time, from the USPTO or from the PDF address on the patent's
+  Google Patents page, and saves the claims as recognized text. It needs macOS. It stops when a site answers HTTP 429 or 503.
+- A verdict that rests on a paraphrase, such as for a patent in another language, must say so.
+
 ## Areas that need research
 
 Before one of these is implemented in-house, the `patent-research` skill must gather its evidence:

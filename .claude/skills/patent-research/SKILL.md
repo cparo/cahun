@@ -29,8 +29,16 @@ a human checks only those it could not. The implementation waits until step 5 is
    (number, assignee, element it touches, link, why the lookup failed) and ask the human to check each one's status
    in Google Patents or USPTO Patent Center. Record the answers in **Status**, with who checked and
    the date in **Checked**. Done when every row has a status. With none blank, skip this step.
-4. **Read claims.** If any candidate is **In force**, dispatch the `patent-claims` agent with the
-   note path. Done when each in-force candidate has a verdict. With none in force, skip to step 5.
+4. **Read claims.** With no candidate **In force**, skip to step 5. Otherwise:
+   - **Get the exact claims** of every US patent in force, in the background, into a temporary folder:
+     `python3 -I .claude/skills/patent-research/fetch_claims.py <folder> <number>...`
+     Where the USPTO cuts a file off, ask the `web-fetch` agent for the "Download PDF" address on the
+     patent's Google Patents page, copied character for character, and run it again with
+     `<number>=<address>`. Without macOS, skip this: the next agent opens the PDFs itself.
+   - **Dispatch the `patent-claims` agent** with the note path, that folder, and any patent whose claims
+     are missing from it. Done when each in-force candidate has a verdict or is recorded as deferred.
+   - **Check the nearest verdicts yourself.** For each **Reads**, and the closest of the rest, compare the
+     quotes in the note with the claims file.
 5. **Decide and record.**
    - Every in-force candidate **Does not read**, or none is in force: record the evidence with
      `new-adr`, stating who settled each status (the agent from Google Patents, or the human who
@@ -40,5 +48,5 @@ a human checks only those it could not. The implementation waits until step 5 is
      position. Then record the answer with `new-adr`.
 
 A hook paces every WebFetch to Google Patents and stops them all after a refusal
-(`docs/architecture/patents.md` "Google Patents requests"). Never fetch the site another way, such as
-`curl` or a browser.
+(`docs/architecture/patents.md` "Google Patents requests"). Never fetch its pages another way, such
+as `curl` or a browser. Only one agent at a time should use the site.

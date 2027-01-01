@@ -123,3 +123,4 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0097](0097-closing-and-quitting-wait-for-saves-and-exports.md) | Closing and quitting wait for saves and exports | Accepted | [Closing and quitting](../architecture/window.md#closing-and-quitting) |
 | [ADR-0098](0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md) | Cahun.app and a small macOS crate connect Cahun to the Finder | Accepted | [App bundle](../architecture/releases.md#app-bundle) |
 | [ADR-0099](0099-requests-to-google-patents-are-paced-by-a-hook-and.md) | Requests to Google Patents are paced by a hook and stop when it refuses | Accepted | [Google Patents requests](../architecture/patents.md#google-patents-requests) |
+| [ADR-0100](0100-patent-claims-are-read-from-each-patent-s-pdf.md) | Patent claims are read from each patent's PDF | Accepted | [Patent claims](../architecture/patents.md#patent-claims) |
