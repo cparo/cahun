@@ -127,3 +127,6 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0101](0101-noise-reduction-stays-approved-with-noise-measured.md) | Noise reduction stays approved, with noise measured from spread, no cutoff and no use of ISO | Accepted | [Noise reduction](../architecture/editing.md#noise-reduction) |
 | [ADR-0102](0102-cahun-may-include-the-hot-pixel-fix-with-the.md) | Cahun may include the hot pixel fix, with the detail check first and noise taken from neighbors | Accepted | [Hot pixels](../architecture/editing.md#hot-pixels) |
 | [ADR-0103](0103-cahun-builds-its-own-ms-ssim-for-tests-only.md) | Cahun builds its own MS-SSIM, for tests only | Accepted | [Comparison with baselines](../architecture/baselines.md#comparison-with-baselines) |
+| [ADR-0104](0104-one-step-of-tint-is-1-3000-in-cie-1960-uv.md) | One step of tint is 1/3000 in CIE 1960 uv | Accepted | [White balance](../architecture/editing.md#white-balance) |
+| [ADR-0105](0105-markesteijn-s-algorithm-runs-with-three-passes.md) | Markesteijn's algorithm runs with three passes | Accepted | [Sensor stage](../architecture/editing.md#sensor-stage) |
+| [ADR-0106](0106-sharpening-settings-start-from-the-prototype-s.md) | Sharpening settings start from the prototype's ranges and defaults | Accepted | [Sharpening](../architecture/editing.md#sharpening) |

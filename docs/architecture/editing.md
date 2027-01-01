@@ -25,7 +25,9 @@ Only the sensor stage may depend on the sensor's color filter layout.
 
 X-Trans files must be demosaiced with Markesteijn's algorithm as published, with a distance-weighted
 average of same-color pixels at the image borders. A departure from the published algorithm must be
-recorded in an ADR ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md)).
+recorded in an ADR. It must run with three passes, for previews and exports alike
+([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md),
+[ADR-0105](../adrs/0105-markesteijn-s-algorithm-runs-with-three-passes.md)).
 
 ([ADR-0027](../adrs/0027-processing-has-a-fixed-sensor-stage-before-the.md))
 
@@ -39,8 +41,11 @@ White balance must be a setting of the sensor stage, as a temperature from 2000 
 - A preset must hold "as shot" unless the user set numbers.
 - The window must offer a picker that averages a small area and sets the temperature and tint that make it neutral.
   Only the numbers may be stored, never the place.
+- One step of tint must be 1/3000 in CIE 1960 uv, measured from the blackbody curve at right angles to it. A positive tint
+  must stand for greener light, and so shift the picture toward magenta.
 
-([ADR-0046](../adrs/0046-white-balance-is-a-temperature-and-a-tint-that.md))
+([ADR-0046](../adrs/0046-white-balance-is-a-temperature-and-a-tint-that.md),
+[ADR-0104](../adrs/0104-one-step-of-tint-is-1-3000-in-cie-1960-uv.md))
 
 ## Hot pixels
 
@@ -249,8 +254,10 @@ lightness alone where it is close to 0 or below.
 
 - Detail below the noise threshold must not change, and the amount added to stronger detail must level off
   at the detail limit.
-- The settings are amount, detail size, noise threshold and detail limit. An amount of 0 must leave the image
-  exactly as it was.
+- The settings are amount (0 to 8, default 1.75), detail size (0 to 3, default 0.5), noise threshold (0 to 8, default 2)
+  and detail limit (0.5 to 20, default 8). An amount of 0 must leave the image exactly as it was.
+- Detail size must be the scale the sharpening peaks at, counted from 0 for the finest. The threshold and the limit must be
+  in hundredths of Oklab lightness at the finest scale.
 - The threshold and the limit must be applied by a formula at each pixel, never through a stored table of results.
 - The threshold must come only from the user's setting and fixed numbers, never from noise measured in the photo or
   from the noise reduction step.
@@ -258,4 +265,5 @@ lightness alone where it is close to 0 or below.
 
 ([ADR-0038](../adrs/0038-sharpening-uses-trous-wavelets-on-luminance-only.md),
 [ADR-0045](../adrs/0045-sharpening-works-on-oklab-lightness.md),
-[ADR-0090](../adrs/0090-cahun-may-include-trous-sharpening-under-three.md))
+[ADR-0090](../adrs/0090-cahun-may-include-trous-sharpening-under-three.md),
+[ADR-0106](../adrs/0106-sharpening-settings-start-from-the-prototype-s.md))
