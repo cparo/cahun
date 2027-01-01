@@ -30,6 +30,8 @@ The principles every crate and module follows are in [Design Principles](princip
 
 - [Baselines](baselines.md)
   - [Comparison with baselines](baselines.md#comparison-with-baselines)
+  - [How MS-SSIM is computed](baselines.md#how-ms-ssim-is-computed)
+  - [Limits on the comparison](baselines.md#limits-on-the-comparison)
   - [Test images for baselines](baselines.md#test-images-for-baselines)
   - [Flagged changes](baselines.md#flagged-changes)
 - [Safety and Quality Checks](checks.md)

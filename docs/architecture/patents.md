@@ -40,6 +40,9 @@ The algorithms approved for in-house use under this policy, each with its eviden
   from viewing conditions ([Tone curve](editing.md#tone-curve)): approved by a person with an open question on one patent
   ([ADR-0092](../adrs/0092-chroma-follows-the-tone-curve-s-slope-with-patent.md),
   [evidence](../research/tone-curve-saturation-patents.md)).
+- MS-SSIM on Oklab channels, for comparing output with baselines in tests and developer tools only, under the rules in
+  [Limits on the comparison](baselines.md#limits-on-the-comparison): approved by a person with an unfinished search
+  ([ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md), [evidence](../research/ms-ssim-patents.md)).
 
 ## Google Patents requests
 
