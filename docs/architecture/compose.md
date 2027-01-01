@@ -26,6 +26,19 @@ Cropping and straightening must be one positioned edit, compose. Its settings ar
 
 ([ADR-0051](../adrs/0051-cropping-and-straightening-are-one-edit-compose.md))
 
+## Placed frame
+
+A project must store a compose edit's angle, and its frame as the user last placed it: the center and the size, in pixels of the
+whole upright photo.
+
+- The visible frame must be calculated from the placed frame and the angle, in the same way each time. That calculation belongs to
+  the edit's [version](editing.md#edit-versions).
+- Moving or resizing the frame must make the frame then visible the placed one. Shrinking or shifting it to fit an angle must not.
+- Turning the image around a pivot must move the placed frame's center over the photo, so that the frame stays still on screen.
+- An edit whose frame the user has not placed must be stored without a center and size.
+
+([ADR-0109](../adrs/0109-a-project-keeps-the-frame-as-the-user-placed-it.md))
+
 ## Angle
 
 The angle must run from -180° to +180°, positive clockwise, in steps of 0.1°, and accept finer values typed in.
@@ -34,8 +47,8 @@ The angle must run from -180° to +180°, positive clockwise, in steps of 0.1°,
 - Any other angle must be resampled once, from the image the edit receives, with bicubic interpolation
   (Catmull-Rom) in linear RGB ([Working color space](editing.md#working-color-space)).
 - Buttons must turn the photo by 90° left or right, and turn the frame with it.
-- A protractor must turn the image by dragging: outside its ring to turn the image around the pivot, inside the ring
-  to move the pivot. The frame must stay still on screen meanwhile, except where it must shrink or shift to stay
+- While [straightening](#composing-in-the-window) is on, a protractor must turn the image by dragging: outside its ring to
+  turn the image around the pivot, inside the ring to move the pivot. The frame must stay still on screen meanwhile, except where it must shrink or shift to stay
   inside the photo. The pivot must not be stored.
 
 ([ADR-0051](../adrs/0051-cropping-and-straightening-are-one-edit-compose.md))
@@ -62,8 +75,11 @@ button must swap landscape and portrait.
 - An as-shot compose edit from a preset must be applied without asking for input.
 - With any other ratio, the photo must keep its as-shot frame until the user places the new one. The window must
   highlight the edit, and the command line must say that it was skipped.
+- Selecting an edit that waits must show the largest centered frame of its ratio as a proposal. It must take effect only when
+  the user changes it or presses "Use This Frame". Until then the edit must stay highlighted.
 
-([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md))
+([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md),
+[ADR-0111](../adrs/0111-a-ratio-from-a-preset-takes-effect-once-the-user.md))
 
 ## Guides
 
@@ -81,6 +97,20 @@ the compose edit, kept in projects and presets. They must never change the image
   A true spiral keeps its proportions, and must be as large as fits inside the frame.
 
 ([ADR-0053](../adrs/0053-a-compose-edit-keeps-its-guide-and-the-default-is.md))
+
+## Composing in the window
+
+Compose is in use while a compose edit is the selected step of an open project. There must be no separate step to apply or
+cancel it.
+
+- A "Straighten" button must turn straightening on and off. It is off at first. The protractor must be shown only while it is on.
+- While it is off, dragging inside the frame must move the frame, and dragging an edge or a corner must resize it.
+- Choosing another ratio must keep the frame's center and about its area, changing them only as much as needed to stay inside the
+  photo.
+- Selecting compose must fit the whole image in the window, with what lies outside the frame. Leaving it must bring back the
+  earlier zoom and position. Meanwhile the other zoom levels must work, with scrolling to move around.
+
+([ADR-0110](../adrs/0110-compose-is-in-use-while-its-step-is-selected-and.md))
 
 ## Compose overlays
 
