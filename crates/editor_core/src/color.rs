@@ -7,7 +7,7 @@ use crate::image::{EncodedSrgb, Image, LinearCamera, LinearSrgb, Oklab};
 type Matrix = [[f64; 3]; 3];
 
 /// Linear sRGB to CIE XYZ, both with D65 white (IEC 61966-2-1).
-const SRGB_TO_XYZ: Matrix = [
+pub const SRGB_TO_XYZ: [[f64; 3]; 3] = [
     [0.4124, 0.3576, 0.1805],
     [0.2126, 0.7152, 0.0722],
     [0.0193, 0.1192, 0.9505],

@@ -34,11 +34,13 @@ The export settings are the format to offer first and the settings of each forma
 ## Exported color
 
 - Every exported file must be sRGB and embed an sRGB color profile. `image_export` must build that color profile from the
-  published ICC and sRGB standards, without a bundled file or a crate.
+  published ICC and sRGB standards, without a bundled file or a crate. It must be ICC version 4.4, give sRGB's tone encoding
+  as a formula, and be the same in every file.
 - A color outside sRGB must have its chroma lowered only until it just fits, as
   [Working color space](editing.md#working-color-space) requires.
 
-([ADR-0071](../adrs/0071-exports-are-srgb-with-a-color-profile-that-cahun.md))
+([ADR-0071](../adrs/0071-exports-are-srgb-with-a-color-profile-that-cahun.md),
+[ADR-0115](../adrs/0115-the-color-profile-is-icc-version-4-4-with-srgb-s.md))
 
 ## Exported metadata
 
@@ -64,6 +66,8 @@ Saving a project must not warn about the metadata it holds.
 - An export must never replace the raw file or project that is open, even when reached through a link or another name.
 - The new file must be complete before it takes the old one's place. A failed export must leave the old file as it was, and
   no incomplete file.
+- `image_export` must write each file under a temporary name in the same folder, and give it its own name only once it is
+  complete.
 
 ([ADR-0074](../adrs/0074-only-the-window-may-replace-a-file-and-only-after.md))
 

@@ -13,7 +13,8 @@
 //! - [`tone_curve`]: the tone curve edit.
 //! - `starting_curve`: the tone curves that photos open with.
 //! - `bezier`: the segments that a tone curve is made of.
-//! - [`setting`]: what an edit setting may be.
+//! - [`export`]: the export settings.
+//! - [`setting`]: what a setting may be.
 //! - `demosaic`: finding the two colors that each pixel did not record.
 //! - [`image`]: color images, whose type states their color space.
 //! - [`color`]: color spaces and the conversions between them.
@@ -27,6 +28,7 @@ mod demosaic;
 pub mod develop;
 pub mod edit;
 mod error;
+pub mod export;
 pub mod exposure;
 pub mod image;
 pub mod metadata;

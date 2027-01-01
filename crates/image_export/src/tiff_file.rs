@@ -3,9 +3,11 @@
 use std::io::{Seek, Write};
 
 use editor_core::image::{EncodedSrgb, Image};
-use tiff::TiffError;
 use tiff::encoder::{TiffEncoder, colortype::RGB16};
+use tiff::tags::{Tag, Type};
+use tiff::{Directory, TiffError};
 
+use crate::color_profile;
 use crate::error::ExportError;
 
 /// Writes `image` to `out` as a TIFF file with 16 bits for each color.
@@ -14,6 +16,15 @@ pub fn write(out: impl Write + Seek, image: &Image<EncodedSrgb>) -> Result<(), E
     let (width, height) = (size(image.width())?, size(image.height())?);
     let mut encoder = TiffEncoder::new(out).map_err(failed)?;
     let mut file = encoder.new_image::<RGB16>(width, height).map_err(failed)?;
+    // Written as bytes without a meaning, as the ICC standard asks. The library's usual way would call them
+    // small numbers.
+    let profile = file
+        .encoder()
+        .write_entry_bytes(Type::UNDEFINED, &color_profile::srgb())
+        .map_err(failed)?;
+    let mut tags = Directory::empty();
+    tags.extend([(Tag::IccProfile, profile)]);
+    file.encoder().extend_from(&tags);
     // One strip at a time, so that the rounded copy of the image stays small.
     let mut values = image.pixels().iter().flatten().map(|value| round(*value));
     let mut strip: Vec<u16> = Vec::new();
@@ -76,6 +87,43 @@ mod tests {
             .map(|at| (at % 65536) as u16)
             .collect();
         assert!(values == expected);
+        Ok(())
+    }
+
+    #[test]
+    fn test_write_holds_the_color_profile_and_no_other_metadata() -> Result<(), Box<dyn Error>> {
+        let image = Image::new(1, vec![[0.5; 3]]).ok_or("no image")?;
+        let mut file = Cursor::new(Vec::new());
+        write(&mut file, &image)?;
+        file.set_position(0);
+        let mut decoder = Decoder::new(file)?;
+        let entry = decoder.find_tag(Tag::IccProfile)?.ok_or("no profile")?;
+        assert_eq!(entry.into_u8_vec()?, color_profile::srgb());
+        let tags: Vec<Tag> = decoder
+            .image_ifd()
+            .directory()
+            .iter()
+            .map(|(tag, _)| tag)
+            .collect();
+        // Everything but the color profile says how the pixels are stored.
+        let expected = [
+            Tag::ImageWidth,
+            Tag::ImageLength,
+            Tag::BitsPerSample,
+            Tag::Compression,
+            Tag::PhotometricInterpretation,
+            Tag::StripOffsets,
+            Tag::SamplesPerPixel,
+            Tag::RowsPerStrip,
+            Tag::StripByteCounts,
+            Tag::XResolution,
+            Tag::YResolution,
+            Tag::ResolutionUnit,
+            Tag::Predictor,
+            Tag::SampleFormat,
+            Tag::IccProfile,
+        ];
+        assert_eq!(tags, expected);
         Ok(())
     }
 

@@ -4,12 +4,14 @@
 
 use std::fs::File;
 use std::io::Read;
-use std::ops::Range;
 use std::path::Path;
 
 use editor_core::EditError;
 use editor_core::develop::{SensorStage, WhiteBalanceSetting};
 use editor_core::edit::{Edit, EditChain, EditKind};
+use editor_core::export::{
+    ChromaSubsampling, ExportFormat, ExportSettings, JpegQuality, JpegSettings,
+};
 use editor_core::exposure::Exposure;
 use editor_core::tone_curve::ToneCurve;
 use toml::Spanned;
@@ -35,6 +37,8 @@ pub struct Preset {
     pub sensor_stage: SensorStage,
     /// The edits after it, all enabled.
     pub chain: EditChain,
+    /// How to export the photo.
+    pub export: ExportSettings,
 }
 
 /// How one kind of edit is written.
@@ -148,19 +152,17 @@ fn read_file(file: &Spanned<DeTable<'_>>, mistakes: &mut Mistakes) -> Result<Pre
     let mut preset = Preset {
         sensor_stage: SensorStage::default(),
         chain: EditChain::default(),
+        export: ExportSettings::default(),
     };
     if !read_format_version(&mut table, mistakes) {
         // The rest may mean something else there.
         return Ok(preset);
     }
-    if let Some(value) = table.get("sensor_stage") {
-        match value.get_ref() {
-            DeValue::Table(entries) => {
-                preset.sensor_stage = read_sensor_stage(entries, value.span(), mistakes);
-            }
-            _ => table.add_wrong(mistakes, "sensor_stage", value, "a [sensor_stage] table"),
-        }
-    }
+    preset.sensor_stage = read_table(&mut table, mistakes, "sensor_stage", read_sensor_stage);
+    preset.export.format = read_table(&mut table, mistakes, "export", read_export_format);
+    preset.export.jpeg = read_table(&mut table, mistakes, "jpeg_export", read_jpeg_settings);
+    // It has no settings yet, but what does not belong there is still a mistake.
+    read_table(&mut table, mistakes, "tiff_export", |_, _| ());
     if let Some(value) = table.get("edit") {
         match value.get_ref() {
             DeValue::Array(edits) if edits.len() > MAX_EDITS => {
@@ -200,21 +202,60 @@ fn read_format_version(table: &mut Table<'_>, mistakes: &mut Mistakes) -> bool {
     }
 }
 
-/// Reads the `[sensor_stage]` table.
-fn read_sensor_stage(
-    entries: &DeTable<'_>,
-    span: Range<usize>,
+/// Reads the table with this name, or gives the defaults if there is none.
+fn read_table<T: Default>(
+    file: &mut Table<'_>,
     mistakes: &mut Mistakes,
-) -> SensorStage {
-    let mut table = Table::new(entries, span, "sensor stage");
+    name: &'static str,
+    read: fn(&mut Table<'_>, &mut Mistakes) -> T,
+) -> T {
+    let Some(value) = file.get(name) else {
+        return T::default();
+    };
+    let DeValue::Table(entries) = value.get_ref() else {
+        file.add_wrong(mistakes, name, value, &format!("a [{name}] table"));
+        return T::default();
+    };
+    let mut table = Table::new(entries, value.span(), name.replace('_', " "));
+    let settings = read(&mut table, mistakes);
+    table.finish(mistakes);
+    settings
+}
+
+/// Reads the `[sensor_stage]` table.
+fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorStage {
     let white_balance = table.choice(
         mistakes,
         "white_balance",
         &[("as shot", WhiteBalanceSetting::AsShot)],
         WhiteBalanceSetting::default(),
     );
-    table.finish(mistakes);
     SensorStage { white_balance }
+}
+
+/// Reads the `[export]` table.
+fn read_export_format(table: &mut Table<'_>, mistakes: &mut Mistakes) -> ExportFormat {
+    table.choice(
+        mistakes,
+        "format",
+        &[("jpeg", ExportFormat::Jpeg), ("tiff", ExportFormat::Tiff)],
+        ExportFormat::default(),
+    )
+}
+
+/// Reads the `[jpeg_export]` table.
+fn read_jpeg_settings(table: &mut Table<'_>, mistakes: &mut Mistakes) -> JpegSettings {
+    let quality = table.whole_number(mistakes, "quality", &JpegQuality::SETTING);
+    JpegSettings {
+        // Always in range, as it was just checked.
+        quality: JpegQuality::new(quality).unwrap_or_default(),
+        chroma_subsampling: table.choice(
+            mistakes,
+            "chroma_subsampling",
+            &ChromaSubsampling::ALL.map(|choice| (choice.name(), choice)),
+            ChromaSubsampling::default(),
+        ),
+    }
 }
 
 /// Reads one `[[edit]]` block, the `number`th. `None` if a mistake leaves no edit to go on with.
@@ -338,6 +379,7 @@ mod tests {
             chain: EditChain {
                 edits: vec![exposure(0.33)?, exposure(-5.0)?],
             },
+            export: ExportSettings::default(),
         };
         assert_eq!(preset, expected);
         Ok(())
@@ -403,7 +445,8 @@ mod tests {
             [
                 "line 1: \"format_version\" is 0, but must be 1",
                 "line 2: \"look\" is unknown, perhaps from a newer Cahun; the names allowed here are \
-                 \"format_version\", \"sensor_stage\" and \"edit\"",
+                 \"format_version\", \"sensor_stage\", \"export\", \"jpeg_export\", \"tiff_export\" and \
+                 \"edit\"",
                 "line 4: sensor stage: \"white_balance\" is 5600, but must be \"as shot\"",
                 "line 5: sensor stage: \"sharpness\" is unknown, perhaps from a newer Cahun; the names \
                  allowed here are \"white_balance\"",
@@ -416,6 +459,66 @@ mod tests {
                 "line 17: edit 3: \"type\" is \"bloom\", which is unknown, perhaps from a newer Cahun; \
                  it must be \"exposure\" or \"tone curve\"",
                 "line 21: edit 4 (exposure): \"stops\" is \"1\", but must be a number from -5 to 5",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_the_export_settings() -> Result<(), Box<dyn Error>> {
+        let export = |tables: &str| {
+            parse(format!("format_version = 1\n{tables}").as_bytes()).map(|preset| preset.export)
+        };
+        let jpeg = |quality, chroma_subsampling| -> Result<JpegSettings, Box<dyn Error>> {
+            Ok(JpegSettings {
+                quality: JpegQuality::new(quality).ok_or("out of range")?,
+                chroma_subsampling,
+            })
+        };
+        assert_eq!(export("")?, ExportSettings::default());
+        let empty = "[export]\n[jpeg_export]\n[tiff_export]";
+        assert_eq!(export(empty)?, ExportSettings::default());
+        // A format's settings are kept although another is offered first.
+        let tiff = "[export]\nformat = \"tiff\"\n[jpeg_export]\nquality = 1\n[tiff_export]";
+        let expected = ExportSettings {
+            format: ExportFormat::Tiff,
+            jpeg: jpeg(1, ChromaSubsampling::Ratio444)?,
+        };
+        assert_eq!(export(tiff)?, expected);
+        assert_eq!(
+            export("[export]\nformat = \"jpeg\"")?.format,
+            ExportFormat::Jpeg
+        );
+        for (text, choice) in [
+            ("4:4:4", ChromaSubsampling::Ratio444),
+            ("4:2:2", ChromaSubsampling::Ratio422),
+            ("4:2:0", ChromaSubsampling::Ratio420),
+            ("4:1:1", ChromaSubsampling::Ratio411),
+        ] {
+            let table = format!("[jpeg_export]\nchroma_subsampling = \"{text}\"");
+            assert_eq!(export(&table)?.jpeg, jpeg(95, choice)?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_lists_mistakes_in_the_export_settings() -> Result<(), Box<dyn Error>> {
+        let found = mistakes(
+            "format_version = 1\n[export]\nformat = \"webp\"\n[jpeg_export]\nquality = 101\n\
+             chroma_subsampling = \"4:4:0\"\nprogressive = true\n[tiff_export]\nquality = 95",
+        )?;
+        assert_eq!(
+            found,
+            [
+                "line 3: export: \"format\" is \"webp\", which is unknown, perhaps from a newer \
+                 Cahun; it must be \"jpeg\" or \"tiff\"",
+                "line 5: jpeg export: \"quality\" is 101, but must be a whole number from 1 to 100",
+                "line 6: jpeg export: \"chroma_subsampling\" is \"4:4:0\", which is unknown, perhaps \
+                 from a newer Cahun; it must be \"4:4:4\", \"4:2:2\", \"4:2:0\" or \"4:1:1\"",
+                "line 7: jpeg export: \"progressive\" is unknown, perhaps from a newer Cahun; the \
+                 names allowed here are \"quality\" and \"chroma_subsampling\"",
+                "line 9: tiff export: \"quality\" is unknown, perhaps from a newer Cahun; nothing is \
+                 allowed here yet",
             ]
         );
         Ok(())
@@ -448,6 +551,10 @@ mod tests {
             (
                 "sensor_stage = []",
                 "\"sensor_stage\" is a list, but must be a [sensor_stage] table",
+            ),
+            (
+                "jpeg_export = 95",
+                "\"jpeg_export\" is 95, but must be a [jpeg_export] table",
             ),
             (
                 "[[edit]]\ntype = 1",
