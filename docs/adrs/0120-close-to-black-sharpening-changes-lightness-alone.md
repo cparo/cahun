@@ -1,7 +1,7 @@
 # ADR-0120 — Close to black, sharpening changes lightness alone, and it never reverses a hue
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #107
 - **Architecture:** [Sharpening](../architecture/editing.md#sharpening)
