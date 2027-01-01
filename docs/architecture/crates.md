@@ -42,7 +42,7 @@ crates by default. CLAUDE.md "Dependency Policy" says what an exception needs.
 
 `image_export` must write TIFF files with `tiff`, without its default features
 ([ADR-0033](../adrs/0033-tiff-files-are-written-with-the-tiff-crate.md)).
-It must write JPEG files with `jpeg-encoder`
+It must write JPEG files with `jpeg-encoder`, without its `simd` feature
 ([ADR-0037](../adrs/0037-jpeg-files-are-written-with-the-jpeg-encoder-crate.md)).
 
 `edit_files` must read and write ZIP archives with `rawzip` ([ADR-0080](../adrs/0080-projects-are-read-and-written-as-zip-archives-with.md)). `cahun` must get the local date and time

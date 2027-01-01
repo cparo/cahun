@@ -13,5 +13,10 @@ workspace = true
 
 [dependencies]
 editor_core = { path = "../editor_core" }
+# Without its `simd` feature, the crate forbids unsafe code.
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 thiserror = "2"
 tiff = { version = "0.11.3", default-features = false }
+
+[dev-dependencies]
+test_files = { path = "../test_files" }

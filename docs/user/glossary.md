@@ -7,6 +7,17 @@ The photographic terms used in this guide, in alphabetical order.
 How far a color is from a neutral gray, whatever its brightness.
 [Read more](https://en.wikipedia.org/wiki/Colorfulness).
 
+### Chroma subsampling
+
+Storing color in a JPEG file with less detail than brightness, which the eye notices little. 4:2:2 gives every 2 pixels
+side by side one color, 4:2:0 every square of 4, and 4:1:1 every 4 in a row.
+[Read more](https://en.wikipedia.org/wiki/Chroma_subsampling).
+
+### Color profile
+
+A description, inside an image file, of what its color numbers mean, so that every program shows the same colors.
+[Read more](https://en.wikipedia.org/wiki/ICC_profile).
+
 ### Demosaicing
 
 Working out the full color of every pixel from a sensor whose pixels each record only red, green or blue.
@@ -16,6 +27,11 @@ Working out the full color of every pixel from a sensor whose pixels each record
 
 Software for developing and finishing photographs, as a [darkroom](https://en.wikipedia.org/wiki/Darkroom)
 is for film.
+
+### JPEG
+
+An image file format that makes small files by leaving out detail that is hard to see.
+[Read more](https://en.wikipedia.org/wiki/JPEG).
 
 ### Raw file
 

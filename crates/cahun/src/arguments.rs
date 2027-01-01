@@ -3,21 +3,45 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use editor_core::export::{ChromaSubsampling, ExportFormat, ExportSettings, JpegQuality};
 use lexopt::prelude::{Long, Short, Value};
 
 /// What `--help` prints.
-pub const HELP: &str = "\
+pub fn help() -> String {
+    let quality = JpegQuality::SETTING;
+    let ratios = ratios();
+    let ratio = ChromaSubsampling::default().name();
+    format!(
+        "\
 Usage: cahun [COMMAND]
 
 Commands:
-  develop FILE OUTPUT   Turn a raw file into a 16-bit TIFF image; OUTPUT must end in .tif or .tiff
+  develop FILE OUTPUT   Turn a raw file into an image: a JPEG if OUTPUT ends in .jpg or .jpeg,
+                        or a 16-bit TIFF if it ends in .tif or .tiff
   metadata FILE         Show everything a raw file records about a photo, on standard error
 
-Options:
-  --preset PRESET       For develop: apply the edits in this preset, a .toml file
+Options for develop:
+  --preset PRESET       Apply the edits and export settings in this preset, a .toml file
+
+Options for develop with a JPEG, used instead of the preset's settings:
+  --quality NUMBER      How close to the image the file is: {quality} (default {default})
+  --chroma-subsampling RATIO
+                        How much detail colors keep: {ratios} (default {ratio})
+
+Other options:
   -h, --help            Show this help
-";
+",
+        default = quality.default
+    )
+}
+
+/// The choices for `--chroma-subsampling`, for a message.
+fn ratios() -> String {
+    ChromaSubsampling::ALL
+        .map(ChromaSubsampling::name)
+        .join(", ")
+}
 
 /// What to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,8 +52,10 @@ pub enum Command {
         raw: PathBuf,
         /// The preset to apply, if any.
         preset: Option<PathBuf>,
-        /// The TIFF file to create.
+        /// The image file to create.
         output: PathBuf,
+        /// What was said about that file.
+        export: ExportOptions,
     },
     /// Open the editor.
     Edit,
@@ -39,10 +65,36 @@ pub enum Command {
     Metadata(PathBuf),
 }
 
+/// What the command line says about the image file to create.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExportOptions {
+    /// The format, from the file's name.
+    pub format: ExportFormat,
+    /// The JPEG quality, if it was given.
+    pub quality: Option<JpegQuality>,
+    /// The JPEG chroma subsampling, if it was given.
+    pub chroma_subsampling: Option<ChromaSubsampling>,
+}
+
+impl ExportOptions {
+    /// These settings with everything that the command line says replaced.
+    pub fn apply_to(&self, mut settings: ExportSettings) -> ExportSettings {
+        settings.format = self.format;
+        settings.jpeg.quality = self.quality.unwrap_or(settings.jpeg.quality);
+        settings.jpeg.chroma_subsampling = self
+            .chroma_subsampling
+            .unwrap_or(settings.jpeg.chroma_subsampling);
+        settings
+    }
+}
+
 /// Reads the command line.
 pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
     let mut words = Vec::new();
     let mut preset: Option<PathBuf> = None;
+    let mut export = ExportOptions::default();
+    // The first option given that only `develop` takes.
+    let mut develop_option: Option<&str> = None;
     while let Some(argument) = parser.next()? {
         match argument {
             Short('h') | Long("help") => return Ok(Command::Help),
@@ -51,6 +103,24 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
                 if preset.replace(path.into()).is_some() {
                     bail!("only one --preset can be applied");
                 }
+                develop_option.get_or_insert("--preset");
+            }
+            Long("quality") => {
+                if export
+                    .quality
+                    .replace(to_quality(&parser.value()?)?)
+                    .is_some()
+                {
+                    bail!("--quality can only be given once");
+                }
+                develop_option.get_or_insert("--quality");
+            }
+            Long("chroma-subsampling") => {
+                let choice = to_chroma_subsampling(&parser.value()?)?;
+                if export.chroma_subsampling.replace(choice).is_some() {
+                    bail!("--chroma-subsampling can only be given once");
+                }
+                develop_option.get_or_insert("--chroma-subsampling");
             }
             Value(word) => words.push(word),
             other => return Err(other.unexpected().into()),
@@ -58,8 +128,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
     }
     let mut words = words.into_iter();
     let command = words.next();
-    if preset.is_some() && command.as_deref() != Some(OsStr::new("develop")) {
-        bail!("--preset can only be used with `cahun develop`");
+    if let Some(option) = develop_option
+        && command.as_deref() != Some(OsStr::new("develop"))
+    {
+        bail!("{option} can only be used with `cahun develop`");
     }
     let Some(command) = command else {
         return Ok(Command::Edit);
@@ -70,16 +142,18 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
             let Ok([raw, output]) = <[PathBuf; 2]>::try_from(files) else {
                 bail!("`cahun develop` needs a raw file and the name of the image to create");
             };
-            let is_tiff = output.extension().is_some_and(|extension| {
-                extension.eq_ignore_ascii_case("tif") || extension.eq_ignore_ascii_case("tiff")
-            });
-            if !is_tiff {
-                bail!("the name of the image to create must end in .tif or .tiff");
+            export.format = image_export::format_from_name(&output).context(
+                "the name of the image to create must end in .jpg, .jpeg, .tif or .tiff",
+            )?;
+            let has_jpeg_option = export.quality.is_some() || export.chroma_subsampling.is_some();
+            if has_jpeg_option && export.format != ExportFormat::Jpeg {
+                bail!("--quality and --chroma-subsampling can only be used when creating a JPEG");
             }
             Ok(Command::Develop {
                 raw,
                 preset,
                 output,
+                export,
             })
         }
         Some("metadata") => match <[PathBuf; 1]>::try_from(files) {
@@ -90,9 +164,31 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
     }
 }
 
+/// Reads the value of `--quality`.
+fn to_quality(value: &OsStr) -> Result<JpegQuality> {
+    let number = value.to_str().and_then(|text| text.parse().ok());
+    number.and_then(JpegQuality::new).with_context(|| {
+        let allowed = JpegQuality::SETTING;
+        format!("--quality is {value:?}, but must be {allowed}")
+    })
+}
+
+/// Reads the value of `--chroma-subsampling`.
+fn to_chroma_subsampling(value: &OsStr) -> Result<ChromaSubsampling> {
+    let mut choices = ChromaSubsampling::ALL.into_iter();
+    choices
+        .find(|choice| value == choice.name())
+        .with_context(|| {
+            let allowed = ratios();
+            format!("--chroma-subsampling is {value:?}, but must be one of {allowed}")
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error;
+
+    use editor_core::export::JpegSettings;
 
     use super::*;
 
@@ -117,11 +213,20 @@ mod tests {
 
     #[test]
     fn test_parse_reads_develop() -> Result<(), Box<dyn Error>> {
-        for output in ["b.tif", "c d/b.TIFF"] {
+        for (output, format) in [
+            ("b.tif", ExportFormat::Tiff),
+            ("c d/b.TIFF", ExportFormat::Tiff),
+            ("b.jpg", ExportFormat::Jpeg),
+            ("b.Jpeg", ExportFormat::Jpeg),
+        ] {
             let expected = Command::Develop {
                 raw: "a.RAF".into(),
                 preset: None,
                 output: output.into(),
+                export: ExportOptions {
+                    format,
+                    ..ExportOptions::default()
+                },
             };
             assert_eq!(parse_words(&["develop", "a.RAF", output])?, expected);
         }
@@ -134,6 +239,10 @@ mod tests {
             raw: "a.RAF".into(),
             preset: Some("soft.toml".into()),
             output: "b.tif".into(),
+            export: ExportOptions {
+                format: ExportFormat::Tiff,
+                ..ExportOptions::default()
+            },
         };
         for words in [
             ["develop", "--preset", "soft.toml", "a.RAF", "b.tif"],
@@ -142,6 +251,107 @@ mod tests {
             assert_eq!(parse_words(&words)?, expected);
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_the_jpeg_options() -> Result<(), Box<dyn Error>> {
+        let export = |options: &[&str]| -> Result<ExportOptions, Box<dyn Error>> {
+            match parse_words(&[&["develop", "a.RAF", "b.jpg"], options].concat())? {
+                Command::Develop { export, .. } => Ok(export),
+                other => Err(format!("{other:?}").into()),
+            }
+        };
+        assert_eq!(export(&[])?, ExportOptions::default());
+        for quality in [1, 80, 100] {
+            let expected = ExportOptions {
+                quality: JpegQuality::new(quality),
+                ..ExportOptions::default()
+            };
+            assert_eq!(export(&["--quality", &quality.to_string()])?, expected);
+        }
+        for choice in ChromaSubsampling::ALL {
+            let expected = ExportOptions {
+                chroma_subsampling: Some(choice),
+                ..ExportOptions::default()
+            };
+            let option = format!("--chroma-subsampling={}", choice.name());
+            assert_eq!(export(&[&option])?, expected);
+        }
+        let both = export(&["--chroma-subsampling", "4:2:0", "--quality=7"])?;
+        assert!(both.quality.is_some() && both.chroma_subsampling.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_rejects_mistakes_in_the_jpeg_options() -> Result<(), Box<dyn Error>> {
+        let quality =
+            ["0", "101", "256", "-1", "9.5", "high", ""].map(|value| ("--quality", value));
+        let ratio = ["4:4:0", "444", ""].map(|value| ("--chroma-subsampling", value));
+        for (option, value) in quality.into_iter().chain(ratio) {
+            let words = ["develop", "a.RAF", "b.jpg", &format!("{option}={value}")];
+            let error = parse_words(&words).err().ok_or("no error")?.to_string();
+            assert!(
+                error.starts_with(&format!("{option} is {value:?}, but must be ")),
+                "{error}"
+            );
+        }
+        for words in [
+            &["develop", "a.RAF", "b.tif", "--quality", "95"][..],
+            &[
+                "develop",
+                "a.RAF",
+                "b.tiff",
+                "--chroma-subsampling",
+                "4:4:4",
+            ],
+            &[
+                "develop",
+                "a.RAF",
+                "b.jpg",
+                "--quality",
+                "95",
+                "--quality",
+                "95",
+            ],
+            &["develop", "a.RAF", "b.jpg", "--quality"],
+            &["metadata", "a.RAF", "--quality", "95"],
+            &["--chroma-subsampling", "4:4:4"],
+        ] {
+            assert!(parse_words(words).is_err(), "{words:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_apply_to_replaces_only_what_was_given() {
+        let preset = ExportSettings {
+            format: ExportFormat::Tiff,
+            jpeg: JpegSettings {
+                quality: JpegQuality::new(60).unwrap_or_default(),
+                chroma_subsampling: ChromaSubsampling::Ratio420,
+            },
+        };
+        let mut options = ExportOptions::default();
+        let mut expected = preset;
+        expected.format = ExportFormat::Jpeg;
+        assert_eq!(options.apply_to(preset), expected);
+        options.quality = JpegQuality::new(80);
+        expected.jpeg.quality = JpegQuality::new(80).unwrap_or_default();
+        assert_eq!(options.apply_to(preset), expected);
+        options.chroma_subsampling = Some(ChromaSubsampling::Ratio422);
+        expected.jpeg.chroma_subsampling = ChromaSubsampling::Ratio422;
+        assert_eq!(options.apply_to(preset), expected);
+    }
+
+    #[test]
+    fn test_help_gives_the_ranges_and_defaults() {
+        let help = help();
+        for text in [
+            "a whole number from 1 to 100 (default 95)",
+            "4:4:4, 4:2:2, 4:2:0, 4:1:1 (default 4:4:4)",
+        ] {
+            assert!(help.contains(text), "{help}");
+        }
     }
 
     #[test]
@@ -163,7 +373,8 @@ mod tests {
         for words in [
             &["develop"][..],
             &["develop", "a.RAF"],
-            &["develop", "a.RAF", "b.jpg"],
+            &["develop", "a.RAF", "b.png"],
+            &["develop", "a.RAF", "b"],
             &["develop", "a.RAF", "tif"],
             &["develop", "a.RAF", "b.tif", "c.tif"],
         ] {
