@@ -20,6 +20,42 @@ three Oklab channels.
 
 ([ADR-0075](../adrs/0075-rendered-output-is-compared-with-baselines-by.md))
 
+## How MS-SSIM is computed
+
+MS-SSIM must be built in-house, from the published formulas and never from the authors' code. Changing any rule here changes
+what every difference threshold means.
+
+| Channel | Offset | Dynamic range L |
+|---|---|---|
+| Lightness | none | 1.0 |
+| a and b | +0.5 | 0.5 |
+
+- It must calculate in 64-bit numbers, and must not clamp its input.
+- The constants are C1 = (0.01 L)² and C2 = (0.03 L)².
+- The window is an 11 × 11 Gaussian with a sigma of 1.5, used only where it fits inside the image.
+- There are five scales, weighted 0.0448, 0.2856, 0.3001, 0.2363 and 0.1333 from the finest, for every channel. Contrast and
+  structure count at every scale, and luminance only at the coarsest.
+- Each scale halves the last by averaging blocks of 2 × 2 pixels, and drops a leftover row or column.
+- When a scale's average contrast and structure score is negative, that average must be set to 0. Single windows are not limited.
+
+([ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md))
+
+## Limits on the comparison
+
+These keep the comparison within its patent approval ([Patent policy](patents.md#patent-policy)). Going past one needs new
+patent research and a person's approval.
+
+- It must be used only in tests and developer tools, never in what users run.
+- It must not use wavelet, detail or edge layers, or take weights from screen size or viewing distance.
+- It must not score video, or a compressed image against its own source.
+- It must not compare screenshots or the output of a graphics processor.
+- Difference images must not be saved or shown. Regions must not be highlighted or masked, and the best alignment must not be
+  searched for.
+- A baseline must not be added without a person's approval.
+- Weights and thresholds must not be learned from people's judgments. A person raising a threshold by hand is allowed.
+
+([ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md))
+
 ## Test images for baselines
 
 - Each version of an edit, of the hot pixel fix, of noise reduction and of demosaicing must have its own baselines. A few
@@ -28,10 +64,13 @@ three Oklab channels.
   The hot pixel fix, noise reduction and demosaicing must start from sensor values. A whole-path baseline must hold the exported image.
 - A test image should be 256 × 256 pixels and show one kind of feature that a change is likely to harm, such as a hard edge
   or the border of a clipped highlight. No side may be shorter than 176 pixels.
+- Every version of an edit must have at least one baseline from a smooth, near-neutral test image, to catch color tints. Its
+  feature, like every test image's, belongs away from the border.
 - Test images are made by code, or are crops of real sensor values. A crop must hold no metadata and show no identifiable
   person or place, and a person must approve each one ([Agent approval gates](tooling.md#agent-approval-gates)).
 
-([ADR-0076](../adrs/0076-baselines-use-small-test-images-and-mostly-cover.md))
+([ADR-0076](../adrs/0076-baselines-use-small-test-images-and-mostly-cover.md),
+[ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md))
 
 ## Flagged changes
 
