@@ -11,6 +11,7 @@
 //! - [`edit`]: the edit chain, and every kind of edit in it.
 //! - [`noise_reduction`]: the noise reduction step of the sensor stage.
 //! - `noise`: how strong a photo's noise is.
+//! - [`white_balance`]: the light that the sensor stage makes neutral.
 //! - [`exposure`]: the exposure edit.
 //! - [`tone_curve`]: the tone curve edit.
 //! - `starting_curve`: the tone curves that photos open with.
@@ -45,6 +46,7 @@ pub mod sensor;
 pub mod setting;
 mod starting_curve;
 pub mod tone_curve;
+pub mod white_balance;
 mod x_trans;
 
 pub use error::{CurveError, EditError, SensorError};
