@@ -39,9 +39,15 @@ impl CompleteFile {
     pub fn put_in_free_place(self) -> Result<(), ExportError> {
         // Renaming would replace a file. Creating an empty one first fails if there is anything there,
         // and keeps the name free from others.
-        File::create_new(&self.destination).map_err(|error| match error.kind() {
-            ErrorKind::AlreadyExists => ExportError::AlreadyExists,
-            _ => ExportError::Write(error),
+        File::create_new(&self.destination).map_err(|error| {
+            // For a folder with that name, Windows says only that access is denied.
+            let taken = error.kind() == ErrorKind::AlreadyExists
+                || std::fs::symlink_metadata(&self.destination).is_ok();
+            if taken {
+                ExportError::AlreadyExists
+            } else {
+                ExportError::Write(error)
+            }
         })?;
         std::fs::rename(&self.temporary, &self.destination).map_err(|error| {
             // This call created the empty file. The error that matters is the first one.
