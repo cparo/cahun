@@ -6,9 +6,10 @@ reviewer can check it. Legal statuses come from Google Patents, whose status is 
 estimate and not a legal conclusion.
 
 > **State of this note.** Statuses were read from Google Patents for 67 of 72 candidate rows; the other 5
-> have a reason in place of a status. 32 rows are in force (30 granted patents). Their independent claims
-> are recorded mostly as paraphrases and have not been judged against the design. The candidate search
-> stopped on its page budget, not because it ran out of new results.
+> have a reason in place of a status. 32 rows are in force (30 granted patents). Their independent claims were
+> compared with the design: **none of the 30 reads on it as written**, 23 judged from exact claims (OCR) and 7 from a
+> paraphrase. This compares text and is not a legal opinion. The candidate search stopped on its page budget, not
+> because it ran out of new results, so this clears nothing it did not find.
 
 ## Planned design
 
@@ -31,15 +32,44 @@ user runs ([Baselines](../architecture/baselines.md#comparison-with-baselines)).
 
 ## Summary
 
-"In force" lists rows whose page shows "Active"; listing a row says nothing about what its claims cover.
+**No patent in force read here reads on the design, and none is unclear.** Every independent claim of
+all 30 has at least one element the design lacks. Seven of these verdicts rest on a paraphrase (rows 9, 10, 11, 13, 14, 33 and
+45). The candidate search is unfinished, so this says nothing about patents it did not find.
 
-| Element | What the search shows | In force, rows | Search stopped on |
-|---|---|---|---|
-| M1, SSIM | No patent by the method's authors on the index itself found. Patents of ÉTS, SSIMWAVE (now IMAX) and others build on SSIM | 1, 7 to 14, 19, 20, 21/37, 32/36, 45, 50 | Page budget |
-| M2, MS-SSIM | No patent on the published method itself found. ÉTS, SSIMWAVE and Alibaba patents concern wavelet-level, scale-aware or MS-SSIM quality | 1, 12 to 14, 21/37, 45, 50 | Page budget |
-| M3, per-channel color | Color quality patents by Dolby (a color difference metric) and Netflix (learned models on color and brightness features) | 7, 17, 48, 49 | Page budget |
-| M4, weighted mean 4:1:1 | No patent found whose title or claims as read name these weights. Row 62 (lapsed) weights per-channel similarities | none | The weights search added nothing new; one lead (row 62) came from the M3 pass |
-| M5, test use and thresholds | Many patents on rendering and screenshot tests | 27 to 29, 31, 32/36, 33, 51 to 54, 68, 69, 71 | Page budget, with leads left |
+| Element | What the search shows | In force, rows | Verdict on those rows | Search stopped on |
+|---|---|---|---|---|
+| M1, SSIM | No patent by the method's authors on the index itself found. Patents of ÉTS, SSIMWAVE (now IMAX) and others build on SSIM | 1, 7 to 14, 19, 20, 21/37, 32/36, 45, 50 | Does not read | Page budget |
+| M2, MS-SSIM | No patent on the published method itself found. ÉTS, SSIMWAVE and Alibaba patents concern wavelet-level, scale-aware or MS-SSIM quality | 1, 12 to 14, 21/37, 45, 50 | Does not read. Closest: rows 1 and 45 | Page budget |
+| M3, per-channel color | Color quality patents by Dolby (a color difference metric) and Netflix (features from color and brightness) | 7, 17, 48, 49 | Does not read. Closest: row 49 | Page budget |
+| M4, weighted mean 4:1:1 | No patent found whose title or claims as read name these weights. Row 62 (lapsed) weights per-channel similarities | 49, by its combined score | Does not read | The weights search added nothing new; one lead (row 62) came from the M3 pass |
+| M5, test use and thresholds | Many patents on rendering and screenshot tests | 27 to 29, 31, 32/36, 33, 51 to 54, 68, 69, 71 | Does not read. Closest: row 69 | Page budget, with leads left |
+| M1 to M5 together | No claim found that combines them | all of the above | Does not read | As above |
+
+**Narrowest misses**, where few words make the difference:
+
+| Row | The design has | The design lacks |
+|---|---|---|
+| 49 (Netflix) | a value per color and brightness channel, combined into one score; no trained model is needed | a reconstructed **video**, and a source it is derived from |
+| 1 (ÉTS) | a low-pass, downsampled image per scale, and an SSIM score | **detail subbands**, an aggregate of them and an edge measure |
+| 45 (ÉTS, Japan; paraphrase) | the same over several levels | **edge maps** from the subbands |
+| 69 (FMR) | a stored baseline and a comparison in tests | **interface screenshots** in test reports with matched steps; a stored difference image |
+| 12 (IMAX) | local values over position and scale, combined into one number | a **viewing resolution factor**; a video |
+
+### What to keep out of the design
+
+These verdicts hold only while the design stays as written. Each of these would need a new look first:
+
+- **M2:** wavelet, band-pass or other detail layers, or edge maps, in the comparison (rows 1, 45); a second pass on shifted
+  images or another alignment of the downsampling grid (row 50); scale weights from screen size, resolution, viewing
+  distance or a contrast sensitivity function (rows 12 to 14).
+- **M3 and M4:** ITP or ICtCp, and filtered difference images (row 17); scoring video (rows 12, 20, 48, 49); scoring a
+  compressed image against its own source (row 49); weights or thresholds learned from people's judgments (row 48); weights by
+  saliency (row 20).
+- **Use of the score:** choosing encoder settings, or changing an image to improve its score (rows 7 to 11, 19, 37).
+- **M5:** screenshots of the interface, of an app or of a web page (rows 28, 29, 31, 33, 36, 51, 54, 68, 69, 71); saved or
+  shown difference images and highlighted regions (rows 36, 51, 52, 69, 71); masked or cropped regions (rows 28, 54, 71); a
+  search for the best alignment or the most similar reference (rows 29, 51, 52); references that are added automatically, and
+  tests of a graphics processor (row 27); greyscale, HSV or feature descriptors (row 36).
 
 The ÉTS decomposition family (rows 2 and 3 and their foreign members) has lapsed in the US, China and Korea,
 but its Japanese patent (row 45) shows as active. The first ÉTS patent (row 1) is also in force.
@@ -231,231 +261,394 @@ been read:
 
 ## Claim analysis
 
-Independent claims of patents in force, as the fetch tool returned them from each Google Patents page.
-Each entry says whether the wording is **verbatim** or a **paraphrase**. Nothing here is judged against the
-design; exact text must be read from the page before it is. The fetch tool is a small model that condenses
-the page, so a paraphrase may drop or alter a limitation, and its list of independent claims may be
-incomplete. Rows 21 and 32 have no entry of their own: see the grants, rows 37 and 36. Entries are not in row
-order.
+**Result: all 30 granted patents in force do not read on the design as written.** 23 verdicts rest on exact
+claims, 7 on a paraphrase.
 
-**Row 1, US8326046B2** (paraphrase; only the quoted openings are verbatim). Independent claims 1, 17 and 25;
-claim 24 (medium) refers back to claim 1.
+**Basis.** For the 23 US grants, every independent claim was read in full from **OCR text** of the patent PDF
+(the USPTO's, except row 36, whose PDF came from its Google Patents page). Quotes join words split at line ends and drop stray
+line numbers; plain OCR slips are corrected. For rows 9, 10, 11, 13, 14, 33 and 45 only a **paraphrase** by a
+page-summarizing tool was available, which may drop or alter a limitation; the US sibling's exact claims are named where
+there is one. Descriptions were not read, so a special meaning given to a word there would not show here.
 
-- 1 (method): "A method for determining a measure of similarity between an image X and an image Y": decomposes
-  both images one level, computes an approximation similarity measure from the approximation subbands and an
-  edge similarity measure from aggregated detail subbands, and combines them into an SSIM score.
-- 17 (method): same opening; a two-dimensional discrete wavelet decomposition into approximation, horizontal,
-  vertical and diagonal subbands, the same two measures, combined into a WSSIM score.
-- 25 (system): processor and storage forming modules that mirror claim 1.
+**How to read a verdict.** It compares text only and is not an opinion on infringement or validity. "Does not read" means each
+independent claim has at least one element with no counterpart in M1 to M5. It does not say whether something different could
+count as equivalent, which is a legal question. That the design runs only in tests and developer tools decided nothing.
+"None" in a table means the design has no such element. Rows 21 and 32 are judged with their grants, rows 37 and
+36. Entries are not in row order.
 
-**Row 7, US9615085B2** (paraphrase, except the quoted phrase). Independent claims 1 and 10; claim 9 (medium)
-refers to the method claims.
+### SSIM and quality measures
 
-- 1 (method of video coding): estimate the derivative of SSIM with respect to the quantization step with a
-  reduced-reference SSIM model using only the source video; estimate the derivative of data rate; "minimizing,
-  by the processor, a joint cost function defined as a sum of the data rate and one minus SSIM"; use a
-  Lagrange parameter for the trade-off, determined from the ratio of the two derivatives; encode with it.
-- 10 (system): the same operations.
+**Row 1, US8326046B2** (OCR, exact). Independent claims 1, 17 and 25; claim 24 (medium) refers back to claim 1.
+**Does not read.** Missing: detail subbands and an aggregate of them. The closest row on M2.
 
-**Row 8, US10021383B2** (paraphrase). Independent claims 1 and 11; claim 9 (medium) refers to claim 1.
+| Claim 1 | Design |
+|---|---|
+| "applying a one level multiresolution decomposition to the image X, producing an approximation subband containing main content of the image X and detail subbands containing fine edges of the image X" (and the same for Y) | In part. M2's low-pass filter and downsampling give something like the approximation subband. Nothing gives detail subbands: what the filter removes is never formed or kept |
+| "determining an approximation similarity measure ... by processing the approximation subband of the image X and the approximation subband of the image Y" | Arguably M2, which compares the reduced images |
+| "aggregating the detail subbands of the image X, producing an aggregate for the image X" (and for Y) | **None** |
+| "determining an edge similarity measure ... by processing the aggregate for the image X and the aggregate for the image Y" | **None.** M2's contrast and structure terms are about detail, but come from variances and covariance of the images at each scale |
+| "determining a Structural Similarity (SSIM) score ... by processing the approximation similarity measure and the edge similarity measure" | In part: M2 gives a score, without an edge similarity measure as defined |
 
-- 1 (method of video coding): form a prediction residual; transform it into coefficients; use a
-  transform-domain structural similarity index to set a divisive normalization factor per coefficient; adjust
-  the quantization parameter by a term proportional to the logarithm of that factor; quantize; do
-  rate-distortion optimization and entropy coding.
-- 11 (system): the same.
+- **The widest reading considered.** A local variance is the average energy of what is left after subtracting the local mean. One
+  could call that remainder "detail", the variance an "aggregate", and the contrast term an "edge similarity measure".
+  The claim still asks that one decomposition produce both the approximation and the detail, and that there be several detail
+  **subbands** to aggregate. The 11 x 11 window is a different operation from the downsampling step, makes no
+  subband, and the variance pools over positions, not over subbands. Scales cannot stand in for the subbands either, since
+  the decomposition is "one level".
+- **Claim 17** is narrower: "performing a two dimensional discrete wavelet decomposition" with "three detail subbands, including a
+  horizontal subband, a vertical subband, and a diagonal subband", giving a "Wavelet Structural Similarity (WSSIM) score".
+  None of these is in M2.
+- **Claim 25** (system) has modules for the steps of claim 1, including "a module for aggregating the detail subbands of the
+  image X". Same result.
+- **Depends on:** M2 never making detail layers. Averaging 2 x 2 pixels and downsampling equals, up to a constant, the
+  approximation band of a Haar wavelet. With that filter, the verdict rests only on the missing detail bands and what is built
+  from them. The design does not name its filter.
 
-**Row 9, CA2837755C** (paraphrase). Claims 1 (method) and 9 (system), with claim 17 (medium) referring to
-claim 1: the same steps as row 8's claims 1 and 11.
+**Row 45, JP5510688B2** (paraphrase in English of Japanese claims, read twice; the claim numbers are the tool's inference).
+Independent claims 1 (method), 10 (system) and one medium claim (16 in the first reading, 18 in the second).
+**Does not read, on a paraphrase.** Missing: edge maps built from intermediate and detail subbands.
 
-**Row 10, CN103918262B** (paraphrase in English). Independent claims 1, 8 (system) and 15 (apparatus); 8 and
-15 recite the same functions as claim 1.
+| Claim 1, paraphrased | Design |
+|---|---|
+| Apply an N-level multiresolution decomposition to a reference and a distorted image | In part: M2 repeats low-pass and downsampling over five scales, but makes no intermediate or detail subbands |
+| Apply a quality metric to the level-N approximation subbands | Arguably M2 at its coarsest scale |
+| Build an edge map of each image by aggregating the intermediate and detail subbands | **None** |
+| Apply the metric to the two edge maps | **None** |
+| Combine the two scores | In part: M2 multiplies scores of five scales, none of them from an edge map |
 
-- 1 (method of video encoding): use an SSIM-based distortion function that decreases as SSIM rises; minimize
-  rate plus that distortion with a Lagrangian parameter; in multi-pass coding, adjust each group of pictures'
-  quantization parameter by ranking groups by average SSIM and weighting low-SSIM groups more.
+- Claim 10 and the medium claim have the same steps. Both readings agree on the edge maps. Unlike row 1, this claim covers several
+  levels, so the edge maps carry the whole verdict. The exact Japanese claims should be read by a person.
+- Its US relatives (rows 2, 3, 5 and 6) have lapsed, and their claims are not recorded here. Row 1 is the nearest exact text.
 
-**Row 11, CN103918271B** (paraphrase in English). Independent claims 1, 10 and 19.
+**Row 50, US8983206B2** (OCR, exact). Independent claims 1 and 18. **Does not read.** Missing: the spatial shift.
 
-- 1 (method of video encoding): subtract a prediction from the current frame; transform the residual; divide
-  each coefficient by an estimated SSIM value used as a divisive normalization factor; do rate-distortion
-  optimization, quantization and entropy coding; estimate the factor from the current frame, decoded frames
-  and/or earlier residuals.
-- 10 (system) and 19 (means): the same.
+| Claim 1 | Design |
+|---|---|
+| "transforming the distorted image Y and the undistorted reference image X by a transformation process", one "having a blindness property of not containing all information regarding an image to be transformed" | Open: a low-pass filter with downsampling loses information, so M2 might be called such a process |
+| "spatially shifting pixels in the reference image X and the distorted image Y by a spatial shift, having the same predefined amount of pixels, to generate a spatially shifted version X2 ... and a spatially shifted version Y2" | **None.** A sliding window moves over the image; the image is not shifted |
+| "transforming the spatially shifted version Y2 and the spatially shifted version X2" | **None** |
+| a measure "as a function of" all four transforms | **None** |
 
-**Row 12, US10165281B2** (paraphrase). Independent claims 1, 16, 31 and 32.
+- Claim 18 (system) has the same steps.
+- **Depends on:** computing M2 once, at one alignment of the downsampling grid.
 
-- 1 (method): produce a multi-dimensional quality map of a video (over spatial, scale, time and distortion
-  type dimensions); determine a viewing resolution factor in pixels per degree from viewing and screen
-  parameters; use it to combine the map into a scalar or vector quality measure.
-- 16 (system): the same. 31 (method) and 32 (system): the same plus computing a contrast sensitivity function
-  from those parameters.
+**Row 12, US10165281B2** (OCR, exact). Independent claims 1, 16, 31 and 32. **Does not read.** Missing: the viewing
+resolution factor, and a video.
 
-**Row 13, CN105981384B** (paraphrase in English). Independent claims 1 (method) and 16 (system): the steps of
-row 12's claim 1, on a processor and memory.
+| Claim 1 | Design |
+|---|---|
+| "producing a multi-dimensional quality map of a video being assessed", over "one or more of two spatial dimensions, one scale dimension, one time dimension, and one distortion type dimension" | In part: M2 makes local values over position and scale, for a still image and not a video |
+| "determining a viewing resolution factor in the unit of pixels per degree of visual angle" from screen and viewing parameters | **None** |
+| "utilizing the viewing resolution factor in the combination of the multi-dimensional quality map into a scalar or vector-valued measure" | **None.** M2 combines scales with fixed published weights |
 
-**Row 14, CA2958720C** (paraphrase; the page's claim text has OCR errors). Independent claims 1, 16, 31 and
-32, tracking row 12's claims of the same numbers.
+- Claim 16 (system) has the same elements. Claims 31 and 32 add "a spatial or spatiotemporal contrast sensitivity
+  function (CSF)", which the design also lacks.
+- **Depends on:** scale weights that never come from a screen or a viewing distance.
 
-**Row 19, US10325346B2** (paraphrase). Claim 1 is the only independent claim.
+**Row 13, CN105981384B** (paraphrase in English; claims 1 and 16) and **row 14, CA2958720C** (paraphrase; claims 1, 16,
+31 and 32). **Does not read, on a paraphrase**, for both: the paraphrases give row 12's steps, including the viewing
+resolution factor. Basis: that and row 12's exact claims.
 
-- 1 (method): receive a high-resolution image; downscale it to a second image; upscale that to a third image of
-  the first's size; sample a patch of the first and of the third at the same place; measure their similarity to
-  give a perceptual value; recursively adjust third-image values until the value matches a standard within a
-  threshold; set each second-image pixel to a representative of its group; store the second image.
+**Row 7, US9615085B2** (OCR, exact). Independent claims 1 and 10; claim 9 (medium) refers to the method claims.
+**Does not read.** Missing: everything about encoding.
 
-**Row 20, US10699396B2** (paraphrase). Independent claims 1 and 11.
+| Claim 1, "method of video coding with rate-distortion optimization" | Design |
+|---|---|
+| "estimating ... a derivative of the structural similarity (SSIM) quality measure with respect to a quantization step Q using a reduced-reference SSIM model that utilizes a source video only" | **None.** M1 compares two full images |
+| "estimating ... a derivative of the data rate R" | **None** |
+| "minimizing ... a joint cost function defined as a sum of the data rate and one minus SSIM" | **None.** M4 also uses 1 minus a score, but adds no data rate and minimizes nothing |
+| "utilizing ... a Lagrange parameter"; determining the optimal one from the two derivatives; using it "to encode the source video" | **None** |
 
-- 1 (method): receive an encoded video; determine a saliency-weighted image quality metric for each frame;
-  identify frames below a threshold; assemble a playlist of them.
-- 11 (system): the same operations.
+- Claim 10 (system) has the same elements.
 
-**Row 37, US11546607B2** (paraphrase, except the quoted phrase; the grant of row 21). Independent claims 1,
-11 and 19.
+**Row 10, CN103918262B** (paraphrase in English; claims 1, 8 and 15). **Does not read, on a paraphrase:** a video encoding
+method that minimizes rate plus an SSIM-based distortion and adjusts the quantization of groups of pictures. The design has
+no encoder, rate or quantization. Basis: the paraphrase and row 7's exact claims.
 
-- 1 (method): build training data from video sequences, "the training data including a rate-distortion cost
-  function dependent on a similarity index" (SSIM or MS-SSIM); train a rate-distortion optimization model on
-  it; process the sequences with the model.
-- 11 (apparatus) and 19 (medium): the same steps.
+**Row 8, US10021383B2** (OCR, exact). Independent claims 1 and 11; claim 9 (medium) refers to claim 1.
+**Does not read.** Missing: every step.
 
-**Row 45, JP5510688B2** (paraphrase in English of Japanese claims; the fetch tool inferred the claim
-numbers). Independent claims 1 (method), 10 (system) and 16 (medium).
+| Claim 1, "method of perceptual video coding" | Design |
+|---|---|
+| "producing a prediction residual by subtracting a current frame of video footage from a prediction"; transforming it "to form a set of transform coefficients" | **None** |
+| "utilizing a transform domain structural similarity index to determine a divisive normalization factor for each transform coefficient" | **None.** M1 works on pixels and sets no such factor |
+| "adjusting a quantization parameter"; "quantizing the transform coefficients"; "performing a rate-distortion optimization and entropy coding" | **None** |
 
-- 1: apply an N-level multiresolution decomposition to a reference and a distorted image; apply a quality
-  metric to the level-N approximation subbands; build an edge map of each image by aggregating the
-  intermediate and detail subbands; apply the metric to the edge maps; combine the two scores.
-- 10 and 16: the same steps.
+- Claim 11 (system) has the same elements.
 
-**Row 48, US11557025B2** (paraphrase). Independent claims 1, 11 and 20.
+**Row 9, CA2837755C** (paraphrase; claims 1, 9 and 17) and **row 11, CN103918271B** (paraphrase in English; claims 1, 10
+and 19). **Does not read, on a paraphrase**, for both: video encoding of a prediction residual, with a normalization factor
+from SSIM, quantization and entropy coding. Basis: the paraphrases and row 8's exact claims.
 
-- 1 (method): compute a feature from a reconstructed training video's color component, one from its brightness
-  component and one from the distortion in either across frames; machine-learn, with a subjective score, a
-  model mapping feature vectors to perceptual quality scores.
-- 11 (media) and 20 (system): the same.
+**Row 37, US11546607B2** (OCR, exact; the grant of row 21). Independent claims 1, 11 and 19. **Does not read.** Missing:
+training, a model and video.
 
-**Row 49, US11532077B2** (paraphrase). Independent claims 1, 11 and 20.
+| Claim 1, "video data processing method" | Design |
+|---|---|
+| "generating training data based on one or more video sequences, the training data including a rate-distortion cost function dependent on a similarity index comprising at least one of structure similarity index (SSIM) or multi-scale structural similarity index (MS-SSIM)" | **None.** M2 computes MS-SSIM, but there is no training data, video or rate |
+| "training a rate-distortion optimization (RDO) model using the training data" | **None** |
+| "processing the one or more video sequences using the rate-distortion optimization model" | **None** |
 
-- 1 (method): compute a feature from a color component of a reconstructed video, compared against the source,
-  and one from its brightness component; derive a perceptual quality score.
-- 11 (media) and 20 (system): the same, with 20 feeding the features to a trained model.
+- Claims 11 (apparatus) and 19 (medium) have the same steps.
 
-**Row 50, US8983206B2** (paraphrase). Independent claims 1 and 18.
+**Row 19, US10325346B2** (OCR, exact). Claim 1 is the only independent claim. **Does not read.** Missing: the upscaled
+third image and the optimization.
 
-- 1 (method): transform a reference and a distorted image; shift both by the same number of pixels and
-  transform again; derive a quality score from all four transforms.
-- 18 (system): the same.
+| Claim 1, "downscaling images" | Design |
+|---|---|
+| "generating a second image ... by downscaling the first image" | M2, as its downsampling step |
+| "upscaling the second image to a third image" of the first image's size | **None** |
+| sampling matching areas of the first and third images and "measuring a similarity" | **None.** M1 compares a reference and a new image, not an image with its own reduced copy |
+| "recursively adjusting values of third set of pixels until the image perception value matches a perceptual standard value within a pre-defined threshold" | **None.** The comparison changes no image |
+| "adjusting individual pixel values in the second image"; "storing the individual pixel values as the second image" | **None** |
 
-**Row 51, US9251435B2** (paraphrase). Independent claims 1, 9 and 15.
+**Row 20, US10699396B2** (OCR, exact). Independent claims 1 and 11. **Does not read.** Missing: every step but a
+comparison with a threshold.
 
-- 1 (method): compare a screenshot of a test result with stored reference images; pick the most similar; store
-  a delta image linked to it; balance the numbers or average sizes of reference and delta images to a ratio.
-- 9 (medium) and 15 (system): the same.
+| Claim 1 | Design |
+|---|---|
+| "receiving an encoded video" | **None** |
+| "determining a saliency-weighted image quality metric for each video frame" | **None.** M1 to M4 weight scales and channels, not places in the image |
+| determining frames whose metric "is below a threshold" | In part: M5 compares one number per image with a threshold |
+| "assembling a playlist including the video frames" below the threshold | **None** |
 
-**Row 52, US9424481B2** (paraphrase). Independent claims 1 (medium), 19 (method) and 20 (system): the same
-steps as row 51.
+- Claim 11 (system) has the same elements.
 
-**Row 53, US10902644B2** (paraphrase). Independent claims 1 and 11.
+### Color
 
-- 1 (method): apply display properties to a test and a reference image; convert both to a three-color space;
-  apply cone absorption mosaics at several eye positions; build eye-modified images and compare them for
-  human-perceivable differences.
-- 11 (system): the same.
+**Row 17, US11776099B2** (OCR, exact, with its certificate of correction). Independent claims 1 and 10; claims 15 (medium) and 16
+(apparatus) are tied to claim 1. **Does not read.** Missing: the ITP color space, difference images and their squares.
 
-**Row 54, US9298598B2** (paraphrase). Independent claims 1, 8 and 15.
+| Claim 1 | Design |
+|---|---|
+| "receiving input images comprising a reference image and a test image" | M1, M3 |
+| "converting the reference image and the test image to an ITP reference image and an ITP test image in the ITP color space" | **None.** M3 uses Oklab |
+| "generating difference images" by "subtracting corresponding pixel values in the ITP reference image and the ITP test image for the I, T, and P color channels" | **None.** M1 takes statistics of each image and their covariance |
+| filtering the I difference "with an intensity low-pass filter" and the T and P differences "with a chroma low-pass filter" | **None** |
+| "generating sums of squared values based on corresponding pixel values" of the filtered differences | **None** |
+| "generating the image quality metric as a function of the sums of squared values" | **None.** M4 adds three MS-SSIM differences |
 
-- 1 (method): take screenshots from the application under test; mask time-variant changes; compare with stored
-  patterns; report differences below a threshold (the tool's wording); detect version-specific changes and
-  mask them or hide the background.
-- 8 (apparatus) and 15 (medium): the same.
+- **Is the claim limited to ITP?** By its words, yes. Both independent claims say "in the ITP color space" and none speaks of
+  a lightness and color space in general. Claim 3 ties ITP to another named space: its T is the Ct channel "in the ICtCp color space"
+  divided by 2. Oklab is a different space with other formulas.
+- **Claim 10** filters first and subtracts after. This is closer: M1's local means are low-pass filtered channels, and 1 minus the
+  luminance term holds the square of their difference. But M1 makes no difference images, adds no squares across the three
+  channels, and the claim again needs ITP.
+- **Depends on:** Oklab, not ITP or ICtCp, including for the reported PSNR, whose color space the design leaves open.
 
-**Row 68, US9934129B1** (paraphrase). Independent claims 1, 9 and 13.
+**Row 49, US11532077B2** (OCR, exact; the OCR drops claim 20's opening line). Independent claims 1, 11 and 20.
+**Does not read.** Missing: a reconstructed video. The closest row on M3 and M4.
 
-- 1 (method): run an application under test on two devices; capture screenshots with pixel data and metadata;
-  decide from the metadata alone whether they are similar; if so, cluster them and display the cluster.
-- 9 (system) and 13 (medium): the same.
+| Claim 1, "estimating the perceived quality of reconstructed videos" | Design |
+|---|---|
+| a first feature value "based on a first color component associated with a first reconstructed video and a second color component associated with a first video from which the first reconstructed video is derived" | In part: M3 compares channel a (or b) of two images. **No video, and the new image is not derived from the reference**: both come from the same test input |
+| a second feature value "based on a first brightness component associated with the first reconstructed video" | In part: M3 on lightness, again with no video |
+| "computing a first perceptual quality score based on the first feature value and the second feature value", for "at least one frame included in the first reconstructed video" | In part: M4 combines the channels, for a still image |
 
-**Row 69, US11734165B1** (paraphrase). Independent claims 1 (system) and 11 (method): receive a baseline and a
-recent test report with screenshots per step; match the steps; compare the screenshots; generate and store a
-differential image.
+- Claim 1 needs **no trained model**. That is only in claim 3 and in independent claim 20 ("inputting ... into a trained machine
+  learning model"). So the fixed 4:1:1 weights do not separate the design from claim 1; the words about video do.
+- Claim 11 (media) has claim 1's elements with one combined feature vector. Same result.
+- **Depends on:** comparing still test images with a stored reference. Scoring decoded video against its source by M3 and M4
+  would meet the missing words. Scoring a decoded JPEG against the image it was made from would come closer, though it
+  is still no video.
 
-**Row 71, US10909024B2** (paraphrase). Independent claims 1, 5 and 9.
+**Row 48, US11557025B2** (OCR, exact). Independent claims 1, 11 and 20. **Does not read.** Missing: a training video,
+distortion over frames, machine learning and a subjective score.
 
-- 1 (method): a change in an application builder triggers a test that compares screenshots with baseline
-  artifacts; content areas are cropped and compared unit by unit into a differential image; a user validates or
-  rejects the change; if validated, the updated artifacts become the baseline and the test runs again across
-  browsers in a deployment environment, with a second validation.
-- 5 (system) and 9 (medium): the same.
+| Claim 1, "generating a perceptual video quality model" | Design |
+|---|---|
+| a first and a second feature value from a color and a brightness component of "a first reconstructed training video" | In part: M3 has a value per channel. No video, and nothing is for training |
+| a third feature value "based on an amount of distortion ... across a first sequence of frames" | **None** |
+| "performing one or more machine learning operations" on these values and "a first subjective quality score", "to generate a trained perceptual quality model" | **None.** M4's weights are fixed |
 
-**Row 17, US11776099B2** (paraphrase). Independent claims 1 and 10; claims 15 (medium) and 16 (apparatus)
-are tied to the method of claim 1.
+- Claims 11 (media) and 20 (system) also need the sequence of frames, the subjective score and the trained model.
+- **Depends on:** weights and thresholds that are never learned. A person raising a threshold sets one number for one
+  reference; no model comes out of it.
 
-- 1 (method, quality metric using color differences): receive a reference and a test image; convert both to the
-  ITP color space; take per-pixel difference images for I, T and P; low-pass filter the I difference with an
-  intensity filter and the T and P differences with a chroma filter; form sums of squares; generate the metric
-  from those sums.
-- 10 (method): as claim 1, but the I, T and P components are filtered first and the differences taken after.
+### Testing (M5)
 
-**Row 27, US8063908B1** (paraphrase). Independent claims 1, 15, 16, 18, 19, 20, 21, 22 and 23.
+**Row 51, US9251435B2** (OCR, exact; claims 1, 9 and 15) and **row 52, US9424481B2** (OCR, exact; claims 1, 19 and 20).
+**Does not read**, for both. Missing: choosing the most similar reference, and balancing.
 
-- 1 (method): identify a test image; select a mode (channel match, downsample match or upsample match);
-  automatically select a reference image from a reference set; validate a graphics processor design with the
-  two; automatically and conditionally add the test image to the set on the result. In channel match mode the
-  reference matches the test image's channels, data types and data sizes. 15 (medium) and 16 (apparatus)
-  track it.
-- 18 (method): mode chosen by how many reference images the set holds, then select, validate and conditionally
-  add. 20 (medium) and 22 (apparatus) track it.
-- 19 (method): reference selected by a parameter that includes a color buffer or Z-buffer enable indicator,
-  then validate and conditionally add. 21 (medium) and 23 (apparatus) track it.
+| Row 51 claim 1; row 52 claim 1 | Design |
+|---|---|
+| 51: "receiving ... an image, the image depicting a screenshot of results of an application test"; 52: only "receiving an image" | 51: in part, since a rendered photo is not a screenshot. 52: M5 |
+| "comparing ... the image to a plurality of reference images" | **None.** Each output has its own baseline |
+| selecting a reference image "that is the most similar to the image" | **None** |
+| "generating ... a delta image representing a difference between the reference image and the image"; storing it "with a reference to the reference image" | **Open:** the design does not say whether a difference image is made or saved |
+| balancing the number of reference images with the number of delta images to maintain "a predetermined ratio" of counts or of average sizes | **None** |
 
-**Row 28, US9009669B2** (paraphrase). Independent claims 1, 10 and 17.
+- The other independent claims have the same steps. The open point does not decide the verdict.
+- **Depends on:** a fixed pairing of each output with one baseline, and no store that trades references for differences.
 
-- 1 (method): servers retrieve client-executable code that renders part of a user interface component; during
-  testing they run it to simulate the client's rendering; save the result as a test image; retrieve an
-  expected image; crop or mask regions to exclude them from comparison; determine whether the images match;
-  report an error if not.
-- 10 (system) and 17 (media): the same steps.
+**Row 53, US10902644B2** (OCR, exact). Independent claims 1 and 11. **Does not read.** Missing: the models of the display and the eye.
 
-**Row 29, US8971642B2** (paraphrase). Independent claims 1, 10 and 19.
+| Claim 1 | Design |
+|---|---|
+| "applying at least one display property to a test image" and to a reference image | **None** |
+| "converting the display modified test image from a spectral domain to 3-color space" | **None.** M3 converts colors, never spectra |
+| "applying a cone absorption mosaic ... for a plurality of eye positions"; "generating an eye modified test image" | **None** |
+| comparing the eye modified images "to determine human perceivable differences" | In part: M5 compares two images, not eye modified ones |
 
-- 1 (method): receive input changing a parameter that affects how visual content appears on a webpage;
-  generate a test image of the page as a client user would see it; compare it with a stored target image by
-  selecting multiple portions of the test image of the target's size, computing a pixel difference score for
-  each, taking the smallest and checking it against a threshold; selectively give a failure notification.
-- 10 (storage medium) and 19 (system): the same operations.
+- Claim 11 (system) has the same elements.
 
-**Row 31, US9448908B2** (paraphrase). Independent claims 1 and 14.
+**Row 54, US9298598B2** (OCR, exact). Independent claims 1, 8 and 15. **Does not read.** Missing: interface screenshots,
+masks and version-specific changes.
 
-- 1 (method of recording a session): obtain screenshots of an application's screens and transition
-  information (both screenshots and the interaction) for two transitions; include them in a model; receive
-  screenshots and events for a session; for at least two received screenshots, match each to a model
-  screenshot, determine the difference, and produce a recorded session storing the difference and a reference
-  to the model screenshot.
-- 14 (storage medium): the same steps.
+| Claim 1 | Design |
+|---|---|
+| "generating ... a screenshot of each of a plurality of images of a graphical user interface (GUI) of the application" | **None.** M5 compares rendered photos, not the interface |
+| "masking ... time-variant changes in the screenshot" | **None** described |
+| comparing with "a plurality of patterns comprising images previously generated by the application" | In part: a baseline is earlier output, but there is one for each image |
+| "rendering a difference ... when the difference is below a threshold" | **None.** M5 acts when the difference is **above** the threshold, and does not say a difference is drawn |
+| "determining whether there are version-specific changes"; masking them out, or "hiding background of the screenshot" | **None** |
 
-**Row 36, US12165384B2** (paraphrase; the grant of row 32). Independent claims 1 and 13.
+- Claims 8 (apparatus) and 15 (medium) have the same steps. A user accepting an image as a new pattern is only in dependent claims
+  (5, 6, 12, 13, 19 and 20).
 
-- 1 (method): capture images of a web application's view on a first and on a second testing platform; prepare
-  both by converting to greyscale or to an HSV representation; compare them with a structural similarity index
-  measure that involves finding local features, generating a descriptor for each and comparing corresponding
-  descriptors; decide they show a common view when the measure falls within a predetermined range; highlight
-  visually differing regions; send a notification with both highlighted images.
-- 13 (system): the same steps.
+**Row 68, US9934129B1** (OCR, exact). Independent claims 1, 9 and 13. **Does not read.** Missing: everything but
+comparing test results.
 
-**Row 33, CN109885480B** (paraphrase in English of Chinese claims). Claims 1 (method), 6 (device) and 7
-(storage medium, referring to claims 1 to 5).
+| Claim 1 | Design |
+|---|---|
+| two sets of screenshots of "a graphical user interface of the application", from tests "at a first target device" and "at a second target device" | **None.** M5 takes no screenshots |
+| each with "respective metadata" that is "non-pixel information" | **None** |
+| deciding similarity from the metadata "and not based on the respective image" | **None**, and the opposite of M1 to M4, which use only pixels |
+| assigning a screenshot to "a cluster"; showing "a graphical indication of the cluster" | **None** |
 
-- 1: save: record a click path through an Android app on test equipment, capture baseline screenshots, build a
-  test script and upload both to a per-device location on a test server; download: generate an ADB batch script
-  and push app and script to many devices at a set time; run: install, run the script, save and package
-  screenshots; judge: upload them, match each to its baseline and flag those whose similarity is below a preset
-  threshold.
-- 6: storage, download, installation and judging modules doing the same.
-- 7: a medium whose instructions carry out claims 1 to 5.
+- Claims 9 (system) and 13 (medium) have the same steps.
+
+**Row 69, US11734165B1** (OCR, exact). Independent claims 1 (system) and 11 (method). **Does not read.** Missing:
+interface screenshots and test reports with matched steps. The closest row on M5.
+
+| Claim 1 | Design |
+|---|---|
+| receiving "a baseline test report" and "a recent test report", each "comprising a plurality of test steps" | **None.** What is kept is an image, not a report |
+| "match each test step of the baseline test report with a corresponding test step of the recent test report" | **None.** In a loose sense, each output is paired with its baseline |
+| comparing "a first user interface screenshot captured during execution of the test step" with a second | **None.** A baseline holds "the edit's direct output in Oklab, values above white included", or the exported image ([Baselines](../architecture/baselines.md#test-images-for-baselines)), not a picture of the interface |
+| determining "one or more differences" between them | In part: M4, on other images |
+| "generate a differential image based upon the one or more differences" | **Open:** not described. The local SSIM values inside M1 could be called one |
+| "store the differential image in a data store" | **Open:** not described |
+
+- Claim 11 (method) has the same steps.
+- **Depends on:** no interface screenshots. If the same tool later compared pictures of the window, step by step from
+  two test reports, and saved difference images, every element could be met. Not saving difference images is a second safeguard.
+
+**Row 71, US10909024B2** (OCR, exact). Independent claims 1, 5 and 9. **Does not read.** Missing: the web form, cropping,
+difference images and the second test. It is the closest to M5's step where a person decides.
+
+| Claim 1, "developing and testing a web-based form" | Design |
+|---|---|
+| "generating a possible update for a testing form in an application builder" | **None** |
+| testing that "automatically executes upon generating the possible update" | **Open** when tests start; there is no form or builder |
+| a "baseline screenshot" and an "updated screenshot" from "baseline artifacts" and "local artifacts" | **None.** The baseline is a stored image, not artifacts a screenshot is made from |
+| "identifying coordinates of edges of a content portion of interest" and "cropping the content portion" | **None.** Some test **inputs** are crops of sensor values; the images compared are not cropped |
+| "a spatial unit-by-unit comparison"; "displaying the first differential image" | **Open** whether a difference image is shown. Flagging by single pixels or small tiles is ruled out ([Baselines](../architecture/baselines.md#comparison-with-baselines)) |
+| "receiving a first input validating or rejecting the one or more changes" | M5: a person accepts or rejects |
+| when validated, "setting the first set of updated local artifacts as a second set of baseline artifacts" | In part: one of the four outcomes makes the new image the baseline ([Flagged changes](../architecture/baselines.md#flagged-changes)) |
+| when validated, testing again "in an application deployment environment", with a second difference image and a second input | **None** |
+
+- Claims 5 (system) and 9 (medium) have the same steps.
+
+**Row 27, US8063908B1** (OCR, exact). Independent claims 1, 15, 16, 18, 19, 20, 21, 22 and 23. **Does not read.** Missing:
+a graphics processor design, and automatic adding to a set of references.
+
+| Claim words | Design |
+|---|---|
+| "identifying a test image" (claims 1, 15, 18 to 21) | M5 |
+| "selecting a selection mode" such as "a channel match mode, a downsample match mode, and an upsample match mode" (1, 15, 16), or one "based on a number of reference images" (18, 20, 22) | **None** |
+| "automatically selecting ... a reference image from a set of reference images" (all) | Open: looking up an output's own baseline could be called this |
+| selection by "an enabled/disabled color buffer indicator" or "an enabled/disabled Z-buffer indicator" (19, 21, 23) | **None** |
+| "validating a graphics processor design using the test image and the selected reference image" (all) | **None.** M5 tests photo processing code |
+| "automatically and conditionally adding the test image to the set of reference images, based on a result of the validation" (all) | **None** for a flagged change: a person picks the outcome. **Open** for output that is not flagged: nothing says whether it is ever stored as a reference |
+
+- The open points do not decide the verdict, since all nine claims also need the graphics processor design and a mode or buffer
+  indicator.
+- **Depends on:** testing Cahun's code and not a graphics processor, and no automatic adding of references.
+
+**Row 28, US9009669B2** (OCR, exact). Independent claims 1, 10 and 17. **Does not read.** Missing: an interface component,
+servers that simulate a client, and crop or mask.
+
+| Claim 1, "testing a user interface component" | Design |
+|---|---|
+| "retrieving, by one or more server computing systems, client-executable code for rendering a user interface component" and executing it, "simulating the rendering" by the client | **None** |
+| "storing ... the rendered portion of the user interface component as a test image" | **None.** M5's image is a processed photo |
+| "retrieving ... an expected image" | M5, as the stored reference, but of no interface |
+| "cropping or masking ... one or more portions of the test image to produce one or more exempted portions to not be compared" | **None** described. M1 to M4 use the whole image |
+| "determining ... whether the test image matches the expected image"; if not, "an indication of an error condition" | M5, by flagging |
+
+- Claims 10 (system) and 17 (media) have the same steps. Storing the test image as the new expected image when a user says so is
+  only in dependent claims (8, 9, 15, 16, 22 and 23).
+- **Depends on:** no interface tests of this kind, and no masked regions.
+
+**Row 29, US8971642B2** (OCR, exact). Independent claims 1, 10 and 19. **Does not read.** Missing: a webpage, and the search for the
+best matching portion.
+
+| Claim 1 | Design |
+|---|---|
+| "receiving input specifying a change to a parameter relating to display of a visual content in a webpage" and, in response, "generating a test image of the webpage" | **None** |
+| comparing it with "a predetermined target image" that "is stored in a repository" | M5, as the stored reference |
+| "selecting a plurality of different portions of the generated test image, where each portion has a same size as the predetermined target image" | **None.** The two images have one size and are compared once |
+| "identifying a portion of the plurality of different portions having a smallest difference" and checking it against "a threshold difference" | In part: M5 has a threshold, but no smallest of several |
+| "selectively providing a failure notification" | M5, by flagging |
+
+- Claims 10 (medium) and 19 (system) have the same steps. A user finding the test image acceptable, so that the target is updated, is
+  only in dependent claims (6, 15 and 24).
+- **Depends on:** never searching for the best alignment or position before scoring.
+
+**Row 31, US9448908B2** (OCR, exact). Independent claims 1 and 14. **Does not read.** Missing: screens, interactions and the model.
+
+| Claim 1, "recording a session" | Design |
+|---|---|
+| "a plurality of screenshots of a respective plurality of screens displayed by an application" | **None** |
+| "first transition information" and "second transition information", each with "information describing" an interaction; including them "in a model" | **None** |
+| receiving "a set of screenshots and events" of a session and "relating the received screenshot to a screenshot included in the model" | **None** |
+| "determining a difference between the received screenshot and the screenshot included in the model" | In part: M4, on other images |
+| "producing a recorded session by recording the difference and a reference to the screenshot included in the model" | **Open** whether the difference value is stored for each baseline; there is no session |
+
+- Claim 14 (medium) has the same steps.
+
+**Row 36, US12165384B2** (OCR, exact; the grant of row 32). Independent claims 1 and 13. **Does not read.** Missing: a web
+application, greyscale or HSV, descriptors and highlighting. The only testing claim that names structural similarity.
+
+| Claim 1, "automated cross-browser user interface testing" | Design |
+|---|---|
+| a first and a second image file of a "user interface view of a web application", on "a first testing platform" and "a second testing platform" | **None.** A baseline may come from another system than the new output, but shows no interface |
+| "converting the first image file and the second image file to greyscale images or to a hue-saturation-value (HSV) representation" | **None.** M3 uses Oklab. Its lightness channel is never used alone |
+| "using a structural similarity index measure, including locating a plurality of local features ..., generating descriptors for each of the plurality of local features, and comparing the descriptor" of each | In part: M1 is a structural similarity measure, from window statistics at every position. **No features or descriptors** |
+| finding "a common user interface view when the structural similarity index measure is within a predetermined range" | In part: M5 has a threshold, on other images |
+| "highlighting ... one or more corresponding regions" that "visually diverge from each other" | **None** described |
+| "transmitting ... a notification message to one or more remote computing devices", with both highlighted images | **Open** how a person is shown the two images; none is highlighted |
+
+- Claim 13 (system) has the same elements.
+- **Depends on:** no interface images, no greyscale or HSV step, no descriptors, no highlighted regions.
+
+**Row 33, CN109885480B** (paraphrase in English of Chinese claims; no US sibling known). Claims 1 (method), 6 (device) and 7
+(medium, referring to claims 1 to 5). **Does not read, on a paraphrase.** Missing: the Android app and the devices.
+
+| Claim 1, paraphrased | Design |
+|---|---|
+| Record a click path through an Android app, capture baseline screenshots, build a script and upload both to a test server | **None** |
+| Push the app and script to many devices at a set time; install, run, save and package screenshots | **None** |
+| Match each screenshot to its baseline and flag those whose similarity is below a preset threshold | In part: M5 flags by a threshold, on rendered photos |
+
+- Claim 6 has modules for the same steps.
+
+### Dates of the prior art
+
+Dates only, with no view on validity. There is no Reads or Unclear verdict, so this is for the closest rows.
+
+| Source in this note | Predates the priority date of |
+|---|---|
+| Burt and Adelson 1983; Wang and Bovik 2002; ICIP 2002 (not read); Toet and Lucassen 2003 (not read); MS-SSIM 2003; SSIM 2004; Yee 2004 | every row in force (the earliest is row 27, 2007-11-08) |
+| FFmpeg `vf_ssim.c`, 2015-06-21 | rows 17, 19, 20, 33, 36, 37, 48, 49, 53, 68, 69 and 71 |
+| pytorch-msssim issue 7, 2019-09-09 | rows 17, 36, 37, 48, 49 and 69 |
+| Oklab, 2020-12-23 | rows 17, 36 and 69; **not** rows 48 and 49 (2020-08-17) |
 
 ## Search log
 
-All on 2026-12-31, in two sessions: the first drafted the note, when Google Patents refused every request;
-the second read the statuses. "ext" is extended mode; "GP" is restricted to patents.google.com, "GP+" also allows
+All on 2026-12-31, in three sessions: the first drafted the note, when Google Patents refused every request;
+the second read the statuses; the third compared the claims and ran no searches. "ext" is extended mode; "GP" is restricted to patents.google.com, "GP+" also allows
 another patent site. About ten links each, no totals. Result columns name what was new.
 
 | Database | Query | Result |
@@ -544,6 +737,16 @@ refused (302 to `google.com/sorry`), not followed.
 and for the four pages left out above. None was refused. Long pages were read on from a character offset to
 reach their claims.
 
+**Claims, third session.**
+
+- The 23 US grants: OCR text of all claims, made from the patent PDFs before this session and read from disk. 22 PDFs came from
+  the USPTO; that of row 36 came from the link on its Google Patents page.
+- Row 45: `https://patents.google.com/patent/JP5510688B2/en`, one page read in three parts (from characters 0, 100000 and 200000).
+  Not refused. The tool found the claims in the third part but would not quote them, and gave a second paraphrase. The exact
+  text was **not obtained**. The last 11,366 characters were not read.
+- Rows 9, 10, 11, 13, 14 and 33: nothing fetched; judged from the second session's paraphrases.
+- The description of row 1 was not read: the PDF could not be rendered (`pdftoppm` missing).
+
 Refused or failed in the first session:
 
 - Google Patents: every request, as above.
@@ -555,15 +758,42 @@ Refused or failed in the first session:
 
 ## Open uncertainties
 
-- **For a person:**
+- **For a person to decide:**
+  - Whether MS-SSIM may be built, under [Patent policy](../architecture/patents.md#patent-policy). No verdict here is Reads or
+    Unclear, but the candidate search is unfinished, and a comparison of texts cannot say that nothing covers the design.
+  - Whether rows 1, 45 and 49 need a lawyer's view, as the closest. Whether something different counts as equivalent to
+    a claimed element (Oklab to ITP in row 17, local variance to an aggregate of detail subbands in row 1) is a legal question
+    this note does not answer.
+  - Whether to have the exact claims of row 45 read in Japanese, and those of rows 9, 10, 11, 13, 14 and 33 in their own
+    language.
+  - Whether to accept the list in [What to keep out of the design](#what-to-keep-out-of-the-design) as rules.
+- **Left open by the design, none deciding a verdict today:**
+  - Whether a difference image, or a map of local SSIM values, is saved or shown (rows 36, 51, 52, 69, 71). Smallest safe
+    choice: neither; show the two images and the numbers.
+  - Whether any region may be masked or cropped before comparing (rows 28, 54, 71). Safe choice: never.
+  - Whether output that is not flagged ever becomes a stored reference by itself (row 27). Safe choice: only when a
+    person asks.
+  - Which low-pass filter M2 uses (row 1), and in which color space PSNR is computed (row 17).
+  - Whether pictures of the window will ever be tested this way (row 69 above all). They are not in the design, and would need
+    their own claim check.
+- **The design here is shorter than [Baselines](../architecture/baselines.md).** That section also has a fixed allowance on systems
+  other than macOS on Apple silicon, and four outcomes for a flagged change, two of which store a new baseline. Both were
+  taken into account.
+- **For a person, on statuses:**
   - Rows 24, 25, 35, 47 and 64 have no Status: ceased, withdrawn or pending. Row 64 (Kyocera, Japan) is still
     pending.
   - Rows 26, 39, 57, 70 and 72 are marked lapsed from a fee event while the page also shows a later expiration
     date. The row 39 lapse (effective 2026-02-25 on the page) is recent; whether it can still be revived was
     not checked.
   - Rows 32 and 21 are application publications marked In force because their pages show "Active".
-- **Claims.** Read through a fetch tool that mostly paraphrases. Exact text must be read before any claim is
-  compared with the design. Claims of lapsed, abandoned and blank rows are mostly not recorded.
+- **Claims.** The US claims are OCR text and may hold small errors; no garbled passage touched a deciding element. The seven
+  foreign ones are paraphrases. Descriptions were searched, not read in full, for two rows:
+  - Row 1 describes the detail subbands as horizontal, vertical and diagonal layers of fine edges, and names Wang's multi-scale
+    SSIM of 2003 as earlier work "incorporating image details at different resolutions in pixel domain".
+  - Row 49 uses "reconstructed video" throughout for video decoded from an encoded version. No passage found extends it to
+    a still image.
+  - No other description was read. Claims of lapsed, abandoned and blank rows are mostly not recorded, including row 64, which
+    is pending and could still be granted.
 - **Legal status.** Google's estimate only. No patent office register was consulted.
 - **Authors' patents.** No search of an official inventor index (USPTO, Espacenet) for Wang, Bovik, Sheikh or
   Simoncelli was possible. Biographies seen in a search summary say Bovik holds two US patents; one search
@@ -587,5 +817,5 @@ Refused or failed in the first session:
 - **Family members** listed under "Seen and left out" were not given rows or status checks. The other family
   members of rows 7 to 14 were not all traced.
 - **Prior art:** no paper read in full. The ICIP 2002 and Toet weightings rest on search summaries.
-- **Assumed:** the design is a developer-only tool; this changes nothing in what the patents claim, and no
-  view is taken on whether such use matters legally.
+- **Assumed:** the design is a developer-only tool. No verdict relies on that, and no view is taken on whether such
+  use matters legally.
