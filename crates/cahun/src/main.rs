@@ -7,6 +7,7 @@
 //! - `arguments`: what the command line asks for.
 //! - `develop`: turning a raw file into an image file.
 //! - `metadata_text`: metadata as text for a person to read.
+//! - `platform`: connecting the window to the system it runs on.
 //! - `window`: opening the window, with the files and dialogs that it needs.
 
 #![forbid(unsafe_code)]
@@ -14,6 +15,7 @@
 mod arguments;
 mod develop;
 mod metadata_text;
+mod platform;
 mod window;
 
 use std::io::Write;

@@ -7,9 +7,11 @@ use editor_core::sensor::SensorValues;
 use editor_ui::{Choice, Files};
 use rfd::AsyncFileDialog;
 
+use crate::platform::Platform;
+
 /// Shows the window until the user closes it, with the photo in the file `photo` if there is one.
 pub fn open(photo: Option<PathBuf>) -> Result<()> {
-    editor_ui::run(SystemFiles, photo).context("cannot open Cahun's window")
+    editor_ui::run(SystemFiles, Platform, photo).context("cannot open Cahun's window")
 }
 
 /// The system's files and dialogs.

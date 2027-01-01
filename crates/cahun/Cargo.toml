@@ -24,5 +24,8 @@ raw_import = { path = "../raw_import" }
 # elsewhere.
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+macos_platform = { path = "../macos_platform" }
+
 [dev-dependencies]
 test_files = { path = "../test_files" }
