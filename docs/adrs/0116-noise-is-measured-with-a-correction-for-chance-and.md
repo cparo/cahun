@@ -1,7 +1,7 @@
 # ADR-0116 — Noise is measured with a correction for chance and for detail, and weights fade close to an exponential
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #105
 - **Architecture:** [Noise reduction](../architecture/editing.md#noise-reduction)
