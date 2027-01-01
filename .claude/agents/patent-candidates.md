@@ -24,18 +24,19 @@ You gather the evidence for the first stage of a patent check under
    original **Checked** entry and a link to that note, and do not fetch the page. For each other
    candidate, fetch `https://patents.google.com/patent/<number>/en` once, asking in that one fetch
    for the publication number, "Legal status", "Anticipated expiration", assignee, priority and
-   filing dates, and the full text of every independent claim. Send one Google Patents fetch at a
-   time, most relevant candidates first, and save each result to the note before the next. For a
-   patent in force, put the claims under **Claim analysis**, unjudged. The lookup succeeds only when
-   the page loads, shows the same publication number, and shows a legal status that maps clearly to a Status value: "Active" to **In force**,
-   "Expired - Fee Related" to **Lapsed (fees)**, "Expired - Lifetime" to **Expired (term)**,
-   "Abandoned" to **Abandoned**. Then write the Status, and in **Checked** put
-   "agent (Google Patents), <date>". When the site
-   refuses (HTTP 429 or 503, a redirect to `google.com/sorry`, or a hook message that it is refusing
-   requests), stop fetching from it, leave Status blank in every row not yet read, and put
-   "deferred, <date>, <time the hook gave>" in **Checked**. Otherwise leave Status blank and put in
-   **Checked** why: page not found, number mismatch, or status absent, pending or ambiguous. Never
-   guess a status from dates alone.
+   filing dates, and what each independent claim requires. Send one Google Patents fetch per message
+   and wait for its result, most relevant candidates first, and save each result to the note before
+   the next. For a patent in force, put the claims under **Claim analysis**, unjudged and marked
+   "paraphrase": WebFetch summarizes the page, so do not fetch it again for exact words. The lookup
+   succeeds only when the page loads, shows the same publication number, and shows a legal status
+   that maps clearly to a Status value: "Active" to **In force**, "Expired - Fee Related" to
+   **Lapsed (fees)**, "Expired - Lifetime" to **Expired (term)**, "Abandoned" to **Abandoned**. Then
+   write the Status, and in **Checked** put "agent (Google Patents), <date>". Write the Status in
+   bold, as later research searches for it. When the site refuses (HTTP 429 or 503, a redirect to
+   `google.com/sorry`, or a hook message that it is refusing requests), stop fetching from it, leave
+   Status blank in every row not yet read, and put "deferred, <date>, <time the hook gave>" in
+   **Checked**. Otherwise leave Status blank and put in **Checked** why: page not found, number
+   mismatch, or status absent, pending or ambiguous. Never guess a status from dates alone.
 5. Fill **Search log** with every query and status fetch, including those refused, so the search
    can be repeated.
 

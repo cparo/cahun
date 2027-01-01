@@ -11,13 +11,22 @@ You do the claim analysis for the second stage of a patent check under
 
 For every candidate with status **In force**:
 
-1. Use the independent claims stage 1 saved under **Claim analysis**. Only if they are missing or
-   look incomplete, fetch the granted claims from the patent's own text (USPTO, Google Patents or EPO
-   publication server), and note the source in **Search log**. Send one Google Patents fetch at a
-   time. When that site refuses (HTTP 429 or 503, a redirect to `google.com/sorry`, or a hook
-   message that it is refusing requests), stop fetching from it, and use another of these sources or record the claims as "deferred"
-   with the time the hook gave.
-2. In **Claim analysis**, take each independent claim element by element: quote the element, then
+1. Get the exact independent claims, and note the source in **Search log**. What stage 1 saved is a
+   paraphrase, which can drop or blur a limitation.
+   - **US patents:** read `claims/<digits>.txt` in the folder the brief names. It is text recognized
+     from the patent's PDF, column by column, with stray line numbers. If it is missing or garbled, open
+     the PDF (in that folder, or
+     `https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/<digits>`).
+   - **Others:** the EPO publication server for EP patents, then Google Patents, and the exact claims of
+     a US member of the same family for comparison.
+   - **When only a paraphrase can be had,** say so beside the verdict. It can support **Does not read**
+     only where every independent claim plainly needs something the design lacks.
+
+   Send one Google Patents fetch per message and wait for its result. When that site refuses (HTTP
+   429 or 503, a redirect to `google.com/sorry`, or a hook message that it is refusing requests),
+   stop fetching from it, and use another of these sources or record the claims as "deferred" with
+   the time the hook gave.
+2. In **Claim analysis**, take each independent claim element by element: quote the element exactly, then
    name the part of **Planned design** that meets it, or state that the design has no such
    element.
 3. Give the patent a verdict: **Reads** (every element of some independent claim is met),
@@ -26,7 +35,7 @@ For every candidate with status **In force**:
 
 Then update **Summary** with a verdict per technique, and **Open uncertainties** with anything a
 human must decide. Quote claims only from text you have in front of you, and mark OCR'd text as
-OCR.
+OCR. For the nearest patents, also search the description for how it defines the deciding words.
 
 This is a demonstration aid, not legal advice: a verdict compares text, and is never a legal
 opinion on infringement or validity.
