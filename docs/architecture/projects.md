@@ -40,7 +40,8 @@ Only `edit_files` may read or write a project. It must hold these entries, in th
 
 ## Starting a project
 
-A raw file opens without a project, and the [opening panel](window.md#opening-panel) must offer to start one.
+A raw file opens without a project, and the [opening panel](window.md#opening-panel) must offer to start one. No version of
+Cahun may let a photo be edited in the window without one.
 
 - **Start project:** the project must be saved at once, with the preset chosen in the panel applied. Its name must be the raw
   file's, such as `DSCF0001.cahun`, in the same folder.
@@ -48,7 +49,8 @@ A raw file opens without a project, and the [opening panel](window.md#opening-pa
   A new one must take the next free name, such as `DSCF0001-2.cahun`.
 - **The folder cannot be written to:** the system's save dialog must ask where to put it.
 
-([ADR-0082](../adrs/0082-the-window-asks-to-start-a-project-and-then-saves.md), [ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md))
+([ADR-0082](../adrs/0082-the-window-asks-to-start-a-project-and-then-saves.md), [ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md),
+[ADR-0107](../adrs/0107-the-first-controls-wait-for-projects.md))
 
 ## Saving
 

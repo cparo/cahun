@@ -44,11 +44,23 @@ The selector must start at the last preset used, and the photo must be shown wit
 - Starting a project and exporting a raw file must remember the selector's choice, and
   [applying a preset](presets.md#applying-a-preset-to-an-open-project) must remember that preset. Trying presets in the
   selector, or opening a project, must not.
-- The choice must be kept after quitting, in a settings file on this computer that holds only the preset's file name, or its
-  full path if it is outside the presets folder.
+- The choice must be kept after quitting, in the [settings file](#settings-file).
 - If that preset has gone, the selector must show "None", with a warning that says why.
 
 ([ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md))
+
+## Settings file
+
+On macOS the settings file is `~/Library/Application Support/Cahun/settings.toml`. It is a TOML file that only `edit_files` may
+read or write.
+
+- It must hold only the last preset used: its file name, or its full path if it is outside the
+  [presets folder](presets.md#presets-folder).
+- If it is missing, the preset selector must start at "None". If it is damaged, so must the selector, with a warning, and the
+  next save must replace the file.
+
+([ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md),
+[ADR-0108](../adrs/0108-the-last-preset-used-is-kept-in-a-toml-settings.md))
 
 ## Closing and quitting
 

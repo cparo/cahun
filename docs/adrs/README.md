@@ -130,3 +130,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0104](0104-one-step-of-tint-is-1-3000-in-cie-1960-uv.md) | One step of tint is 1/3000 in CIE 1960 uv | Accepted | [White balance](../architecture/editing.md#white-balance) |
 | [ADR-0105](0105-markesteijn-s-algorithm-runs-with-three-passes.md) | Markesteijn's algorithm runs with three passes | Accepted | [Sensor stage](../architecture/editing.md#sensor-stage) |
 | [ADR-0106](0106-sharpening-settings-start-from-the-prototype-s.md) | Sharpening settings start from the prototype's ranges and defaults | Accepted | [Sharpening](../architecture/editing.md#sharpening) |
+| [ADR-0107](0107-the-first-controls-wait-for-projects.md) | The first controls wait for projects | Accepted | [Starting a project](../architecture/projects.md#starting-a-project) |
+| [ADR-0108](0108-the-last-preset-used-is-kept-in-a-toml-settings.md) | The last preset used is kept in a TOML settings file | Accepted | [Settings file](../architecture/window.md#settings-file) |
