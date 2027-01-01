@@ -13,10 +13,9 @@ when the note was drafted, and answered later.
 **Verdicts on the 61 in force**, comparing claim text with the [planned design](#planned-design) as written:
 
 - **Reads: 1.** C37 (STMicroelectronics, to 2033), on the check of touching pixels (H3) after H1.
-- **Unclear: 4.** C89 (Goodix), C42 (Texas Instruments), C72 (Varex) and C91 (Teledyne FLIR). Each has a
-  small design change that moves away from it; see [Summary](#summary).
-- **Deferred: 2.** C13 and C97 (Apple): their claims could not be loaded. C13 matters for H2.
-- **Does not read: 54**, of which 24 rest **only on a paraphrase** of the claims, and say so.
+- **Unclear: 5.** C89 (Goodix), C42 (Texas Instruments), C72 (Varex), C91 (Teledyne FLIR) and C13 (Apple). Each
+  has a design change that moves away from it; see [Summary](#summary). C13 and C72 also touch noise reduction.
+- **Does not read: 55**, of which 24 rest **only on a paraphrase** of the claims, and say so.
 
 A verdict compares text. It is not an opinion on infringement or validity. Descriptions in the candidate
 tables are short and often date from the first draft's search summaries, which can be wrong. The candidate
@@ -53,8 +52,8 @@ the search is not complete.
 
 | Element | Verdict | Deciding patents |
 |---|---|---|
-| H1 with H4 (same-color extreme, median) | **Unclear** | C42, C72, C91. C97 deferred. Closest that do not read: C40, C21, C45 |
-| H2 (noise from the photo) | **Unclear** | C72 (whose brightness sets the noise), C42 (one curve, or one per color). C13 deferred |
+| H1 with H4 (same-color extreme, median) | **Unclear** | C42, C72, C91. Closest that do not read: C40, C21, C45 |
+| H2 (noise from the photo) | **Unclear** | C72 (whose brightness sets the noise), C42 (one curve, or one per color), C13 (how the noise is measured) |
 | H3 (touching pixels) | **Reads** | C37 claims 18 and 20, together with H1. C89 unclear, for green pixels |
 | H5 (single frame, no defect list) | Does not read | Its limits are what keep out C21, C31a, C41, C65, C73, C74, C96 |
 | H6 (noise reduction reads replaced values) | **Unclear** | C72, on noise reduction alone. C2 does not read, by its gain-based threshold only |
@@ -70,6 +69,7 @@ needs its own check.
 | H4: say that the median leaves out the hot pixel; never replace from a gradient | C91, C75 | None |
 | H3: look only at touching pixels of **another** color | C89 | Needs a trial |
 | H3: leave it out, or run it before H1 so that no pixel is first "defective" and then "correct" | C37 | Leaving it out costs detail. Whether the order is enough is a legal question |
+| H2: measure noise from the spread of the pixel values themselves, not from differences between pixels | C13 | Needs a trial: smooth shading then counts as noise. Applies to noise reduction too |
 | H6: weights that fade smoothly, with no cutoff | C72 | Noise reduction's own design |
 
 **Limits to keep:** no dark-pixel test (C21, C96); no second test on the next-brightest neighbor or for hot
@@ -901,12 +901,14 @@ images. Independent claims 1 (method), 13 (method in a camera) and 15 (processor
   nearby pixels" (claim 1): met by H4. Claims 13 and 15 instead need an average for green, and a maximum
   or mean for red: not met.
 
-**C97, US9131196B2 (Apple): no verdict, deferred, claims not obtained.** On 2026-12-31 the page text from
-[Google Patents](https://patents.google.com/patent/US9131196B2/en) lacked them, and the
-[USPTO PDF](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/9131196) is over the fetch
-tool's 10 MB limit. A search summary, **not claim text to rely on**, describes claim 1 as leaving out the
-brightest and darkest same-color neighbors and then counting gradients to the rest, which H1 does not do.
-A person should read all the independent claims.
+**C97, US9131196B2 (Apple): Does not read.** Source: the [PDF linked from Google Patents](https://patentimages.storage.googleapis.com/f0/ed/86/5c3e77f56ff69d/US9131196.pdf), 2026-12-31,
+**exact text, OCR** from page images. Independent claims 1, 5, 15, 18 and 21.
+
+- All five need "removing two neighboring pixels from the set of neighboring pixels", where the two "correspond to a
+  maximum pixel value and a minimum pixel value" (claims 18 and 21 say "remove"): **not met**. H1 compares with the
+  maximum and removes nothing.
+- All five then decide from gradients to the remaining neighbors, or from their average: not met by H1.
+- **Keep it so:** do not drop the brightest and darkest neighbors before the test.
 
 ### C63b, US7590301B2 (iCatch), in force
 
@@ -1091,17 +1093,30 @@ claims 1 and 9. **Paraphrase.**
 
 ### C13, US8953882B2 (Apple), in force
 
-**No verdict: deferred, claims not obtained.** On 2026-12-31 the page text from
-[Google Patents](https://patents.google.com/patent/US8953882B2/en) ended before the claims again, and the
-[USPTO PDF](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/8953882) stopped loading three
-times. Neither site refused; a person can open either link.
+**Verdict: Unclear** on claim 32. Source: the [PDF linked from Google Patents](https://patentimages.storage.googleapis.com/a4/f7/7c/999802bee9ec6f/US8953882.pdf), 2026-12-31, **exact
+text, OCR** from page images. Independent claims 1, 11, 21, 26, 30, 31 and 32.
 
-**This one matters most for H2.** Two web searches, whose summaries quote a patent listing in fragments and
-are **not claim text to rely on**, suggest independent claims 1, 11, 21 and perhaps 30: gradients of flat
-portions of one frame, a "dominant gradient orientation" for each, and noise statistics from them, one
-ending in a stored "standard deviation versus pixel intensity curve". H2 is a noise curve by brightness
-from one photo. Planned design does not say **how** the noise is measured, so a verdict needs that too.
-**Keep it so until read:** do not sort patches by gradient, or by its direction, to measure the noise.
+The Planned design does not say how H2 measures the noise. This compares the method the approved noise
+reduction uses, D2 and D3 of the [noise reduction note](noise-reduction-design-patents.md#planned-design), which
+H2 is assumed to share.
+
+| Claim 32 | Design (D2, D3) |
+|---|---|
+| "Image signal processing circuitry, comprising: an image processing pipeline configured to compute noise statistics" | **Unclear.** The design is software on a desktop computer. Whether a computer running it is such circuitry is a legal question |
+| "identifying a plurality of portions of the frame of the image data, wherein each portion of the plurality of portions comprises a flat surface" | **Unclear.** Every 48x48 area is measured, and then only the lowest tenth of variances in each brightness bin is used, which favors flat areas |
+| "calculating a plurality of gradients for each portion" | **Unclear.** D3 uses d = (p00 - p01 - p10 + p11)/2 in 2x2 blocks: a difference between pixels, though not along one direction |
+| "determining a standard deviation value for the plurality of gradients for each portion" | **Close.** D3 takes the mean of d^2, a variance and not its square root |
+| "generating a standard deviation versus pixel intensity curve based at least in part on the standard deviation value" | **Close.** D3 fits variance against the green signal |
+| "storing the standard deviation versus pixel intensity curve in a memory" | Met if the two numbers a and b are such a curve |
+
+- Claims 1, 11, 21 and 26 need a "dominant gradient orientation": not met. Claim 30 needs "a peak gradient
+  magnitude": not met. Claim 31 needs "a mean value of gradient magnitudes", stored for each portion: D3 takes the
+  mean of squares, so not met as worded, but close.
+- **This reaches the approved noise reduction itself**, which ADR-0042 covers. This patent is not in its note.
+- **Avoiding change:** measure the spread of same-color pixel values, with no differences between pixels. Smooth
+  shading would then count as noise, so this needs a trial.
+- Earlier dates (priority here 2012-05-31): Foi and others, 2008, on fitting noise against signal from one raw photo
+  ([noise reduction note](x-trans-noise-reduction-patents.md#prior-art)).
 
 ### C15, US10440299B2 (Apple), in force
 
@@ -1274,7 +1289,8 @@ extended mode. About ten links each, no total.
 | USPTO | patent PDF 8854511 | scanned images; no PDF renderer on the machine |
 | USPTO (claim stage) | patent PDFs, read whole as page images: 7580589, 7590301, 7671909, 7683948, 7796806, 7929798, 8035704, 8134616, 8154632, 8885077, 8902336, 9077873, 9094565, 9124832, 9179038, 10404930, 10404931, 10417747, 12244979, 12634601, 12713149, 12776013 | claims read; 12776013 loaded on a second try |
 | USPTO (claim stage) | patent PDF 12348885 | loaded, not read; its claims were taken from Google Patents |
-| USPTO (claim stage) | patent PDFs 8953882 (C13), 9131196 (C97) | not obtained: aborted 3 times; over the 10 MB limit. Four later direct downloads, two each, were cut off by the server after about 60 seconds, partway through |
+| USPTO (claim stage) | patent PDFs 8953882 (C13), 9131196 (C97) | not obtained: aborted 3 times; over the 10 MB limit. The server cut off every later direct download after about 60 seconds |
+| Google file storage | the "Download PDF" links of US8953882B2 and US9131196B2 | complete; claims read by OCR |
 | EPO publication server (claim stage) | EP4241438 B1 (twice: claims, description), EP2373048 B1 | claims quoted |
 | GP page (claim stage, one at a time) | US7920186 (twice), US8036483, US8971659, US8976161, US9762827, US9779490, US12348885, US12684261, CN107248147, KR101444850, JP6095350, with the later parts of long pages | claims quoted; no refusal |
 | GP page (claim stage) | US8953882 (twice), US9131196 | page text ends before the claims |
@@ -1295,7 +1311,7 @@ to one of these sites, the facts came from the search tool's summary, not a fetc
 - **C37 reads on H1 followed by H3.** Decide with counsel whether to change the design, seek a license, or
   ask if the two earlier publications in [its entry](#c37-us9077873b2-stmicroelectronics-in-force) matter.
   Also open: whether "peak" covers what H3 finds, and whether running H3 first is a real difference.
-- **C89, C42, C72 and C91 are unclear.** Decide whether to adopt the changes in [Summary](#summary).
+- **C89, C42, C72, C91 and C13 are unclear.** Decide whether to adopt the changes in [Summary](#summary).
   C91 also turns on a legal question: whether a method claim's "if" step must be present when its
   condition never arises.
 - **C72 touches noise reduction itself**, with or without hot pixels, and is not in the
@@ -1305,7 +1321,8 @@ to one of these sites, the facts came from the search tool's summary, not a fetc
 - **C45 claim 8** is kept out only by "configuring an image sensor". Decide whether that gap is enough.
 - **The design leaves open** whose brightness sets H1's noise, whether the noise curve is one or one per
   color, how H2 measures it, and whether H4's median includes the hot pixel. Settle these first.
-- **Deferred: C13 and C97.** Automated downloads are cut off partway. Open the linked PDFs in a browser and compare all independent claims, C13 before H2 is built.
+- **C13 claim 32 is unclear, and touches noise reduction itself** through how the noise is measured. Decide
+  together with C72 whether the noise reduction question needs reopening, and fix how H2 measures noise.
 - **Claim wording.** 24 verdicts rest only on a paraphrase: C6, C8, C9, C15, C16, C18, C29, C31a, C36, C43,
   C44, C48, C53, C61a, C61b, C63f, C63g, C67, C73, C76, C84, C85, C86, C87. Of these, C8, C48, C67, C84 and
   C85 paraphrase a machine translation. C49 is an exact quote of one.
@@ -1324,8 +1341,8 @@ citation lists, plus six web searches. It stopped at that budget.
 
 - **H1 with H4:** stopped on the page budget while still adding candidates. Not saturated.
 - **H2:** stopped on the page budget. No patent was found, from titles and summaries, that measures
-  the noise from the same photo to set a defect threshold. C13's title is on measuring noise from image
-  data, and its claims are still unread.
+  the noise from the same photo to set a defect threshold. C13 claims a
+  noise curve from one frame, but not a defect threshold.
 - **H3:** stopped on the page budget; the last batches still added candidates (C85, C86). No
   touching-pixel test against that pixel's own-color median was seen in what was read.
 - **H5:** covered only through the H1 searches; stopped with them.
