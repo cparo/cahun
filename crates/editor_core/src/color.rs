@@ -49,12 +49,18 @@ const ROUNDING: f32 = 1e-5;
 /// How one camera model's colors relate to standard ones.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraColors {
+    /// From white-balanced camera colors.
     to_srgb: [[f32; 3]; 3],
+    /// From CIE XYZ to camera colors without white balance.
+    xyz_to_camera: Matrix,
+    /// The reverse.
+    camera_to_xyz: Matrix,
 }
 
 impl CameraColors {
     /// The colors of a camera, given the matrix that turns CIE XYZ (D65) into its own red, green and
-    /// blue. The scale of each row does not matter, since white balance sets it.
+    /// blue. The scale of the whole matrix does not matter, but the rows' scales compared with each other
+    /// set how the camera sees the color of a light.
     ///
     /// # Errors
     ///
@@ -67,9 +73,22 @@ impl CameraColors {
             *row = row.map(|number| number / sum);
         }
         let to_srgb = invert(&to_camera).ok_or(SensorError::BadColors)?;
+        let camera_to_xyz = invert(&xyz_to_camera).ok_or(SensorError::BadColors)?;
         Ok(Self {
             to_srgb: to_srgb.map(|row| row.map(|number| number as f32)),
+            xyz_to_camera,
+            camera_to_xyz,
         })
+    }
+
+    /// What the camera records of a light with this CIE XYZ, without white balance.
+    pub(crate) fn camera_from_xyz(&self, xyz: [f64; 3]) -> [f64; 3] {
+        self.xyz_to_camera.map(|row| weigh(row, xyz))
+    }
+
+    /// The CIE XYZ of a light of which the camera records this, without white balance.
+    pub(crate) fn xyz_from_camera(&self, recorded: [f64; 3]) -> [f64; 3] {
+        self.camera_to_xyz.map(|row| weigh(row, recorded))
     }
 
     /// Converts white-balanced camera colors to sRGB, still linear.
@@ -86,6 +105,11 @@ impl CameraColors {
             row.map(|number| (number / white) as f32)
         })
     }
+}
+
+/// The sum of these values, each times its weight.
+fn weigh(weights: [f64; 3], values: [f64; 3]) -> f64 {
+    weights[0] * values[0] + weights[1] * values[1] + weights[2] * values[2]
 }
 
 /// The color that a matrix turns this one into.

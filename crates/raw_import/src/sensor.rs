@@ -209,6 +209,7 @@ mod tests {
     use std::error::Error;
 
     use editor_core::develop::{SensorStage, develop};
+    use editor_core::white_balance::{ChosenLight, Light};
 
     use super::*;
     use crate::raf::read_sensor_values;
@@ -239,6 +240,32 @@ mod tests {
         assert_eq!(calibration.dynamic_range_push, 1.72);
         assert_eq!(calibration.highlight_room, 1.72);
         assert_eq!(calibration.turn, Turn::None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_xyz_to_camera_gives_back_every_temperature_and_tint_of_a_light()
+    -> Result<(), Box<dyn Error>> {
+        let colors = CameraColors::from_xyz_to_camera(XYZ_TO_CAMERA)?;
+        for temperature in (2000..=15_000).step_by(100) {
+            for tint in (-100..=100).step_by(10) {
+                let chosen = ChosenLight::new(temperature as f32, tint as f32)?.light();
+                let levels = chosen.levels(&colors);
+                let all = [levels.red, levels.green, levels.blue];
+                assert!(all.iter().all(|level| (1.0..=100.0).contains(level)));
+                if all.iter().any(|level| *level >= 99.9) {
+                    // Greener than any light, so the limit on the levels applies.
+                    assert!(temperature < 2700 && tint > 50, "{chosen:?}");
+                    continue;
+                }
+                let found = Light::from_levels(&levels, &colors).ok_or("no light")?;
+                assert!(
+                    (found.temperature / chosen.temperature - 1.0).abs() < 1e-3
+                        && (found.tint - chosen.tint).abs() < 0.05,
+                    "{chosen:?} came back as {found:?}"
+                );
+            }
+        }
         Ok(())
     }
 

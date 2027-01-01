@@ -52,9 +52,14 @@ White balance must be a setting of the sensor stage, as a temperature from 2000 
   Only the numbers may be stored, never the place.
 - One step of tint must be 1/3000 in CIE 1960 uv, measured from the blackbody curve at right angles to it. A positive tint
   must stand for greener light, and so shift the picture toward magenta.
+- The blackbody curve must be Krystek's formula. Temperatures shown must stop at 1000 and 40,000 K.
+- Levels must come from the temperature and tint through the camera's color matrix. No level may be more than 100 times
+  another, which limits only tints greener than any light.
+- When only one of the two is set, the temperature must be 5500 K, or the tint 0.
 
 ([ADR-0046](../adrs/0046-white-balance-is-a-temperature-and-a-tint-that.md),
-[ADR-0104](../adrs/0104-one-step-of-tint-is-1-3000-in-cie-1960-uv.md))
+[ADR-0104](../adrs/0104-one-step-of-tint-is-1-3000-in-cie-1960-uv.md),
+[ADR-0117](../adrs/0117-a-light-s-temperature-and-tint-follow-krystek-s.md))
 
 ## Hot pixels
 

@@ -16,6 +16,7 @@ use editor_core::export::{
 use editor_core::exposure::Exposure;
 use editor_core::noise_reduction::NoiseReduction;
 use editor_core::tone_curve::ToneCurve;
+use editor_core::white_balance::ChosenLight;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
@@ -230,12 +231,7 @@ fn read_table<T: Default>(
 
 /// Reads the `[sensor_stage]` table.
 fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorStage {
-    let white_balance = table.choice(
-        mistakes,
-        "white_balance",
-        &[("as shot", WhiteBalanceSetting::AsShot)],
-        WhiteBalanceSetting::default(),
-    );
+    let white_balance = read_white_balance(table, mistakes);
     let noise_reduction = read_noise_reduction(table, mistakes);
     let demosaicing = table.get("demosaicing").and_then(|value| {
         if let DeValue::Table(entries) = value.get_ref() {
@@ -252,6 +248,31 @@ fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorSt
         white_balance,
         demosaicing,
     }
+}
+
+/// Reads the white balance, or gives the default if there is none.
+fn read_white_balance(table: &mut Table<'_>, mistakes: &mut Mistakes) -> WhiteBalanceSetting {
+    const NAME: &str = "white_balance";
+    const ALLOWED: &str =
+        "\"as shot\" or a temperature and a tint, as in { temperature = 5600, tint = 8 }";
+    let Some(value) = table.get(NAME) else {
+        return WhiteBalanceSetting::default();
+    };
+    match value.get_ref() {
+        DeValue::Table(entries) => {
+            let mut table = Table::new(entries, value.span(), "sensor stage: white balance");
+            let temperature = table.number(mistakes, "temperature", &ChosenLight::TEMPERATURE);
+            let tint = table.number(mistakes, "tint", &ChosenLight::TINT);
+            table.finish(mistakes);
+            // Always in range, as both were just checked.
+            let light = ChosenLight::new(temperature, tint).unwrap_or_default();
+            return WhiteBalanceSetting::Light(light);
+        }
+        DeValue::String(text) if text == "as shot" => {}
+        DeValue::String(_) => table.add_unknown(mistakes, NAME, value, ALLOWED),
+        _ => table.add_wrong(mistakes, NAME, value, ALLOWED),
+    }
+    WhiteBalanceSetting::AsShot
 }
 
 /// Reads the noise reduction step, or gives the default if there is none or its version is unknown.
@@ -519,7 +540,8 @@ mod tests {
                 "line 2: \"look\" is unknown, perhaps from a newer Cahun; the names allowed here are \
                  \"format_version\", \"sensor_stage\", \"export\", \"jpeg_export\", \"tiff_export\" and \
                  \"edit\"",
-                "line 4: sensor stage: \"white_balance\" is 5600, but must be \"as shot\"",
+                "line 4: sensor stage: \"white_balance\" is 5600, but must be \"as shot\" or a \
+                 temperature and a tint, as in { temperature = 5600, tint = 8 }",
                 "line 5: sensor stage: \"sharpness\" is unknown, perhaps from a newer Cahun; the names \
                  allowed here are \"white_balance\", \"noise_reduction\" and \"demosaicing\"",
                 "line 8: edit 1 (exposure): \"version\" is 1.5, but must be 1",
@@ -554,6 +576,66 @@ mod tests {
             let preset =
                 parse(format!("format_version = 1\n[sensor_stage]\n{written}").as_bytes())?;
             assert_eq!(preset.sensor_stage.demosaicing, expected, "{written}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_the_white_balance() -> Result<(), Box<dyn Error>> {
+        let light =
+            |temperature, tint| ChosenLight::new(temperature, tint).map(WhiteBalanceSetting::Light);
+        for (written, expected) in [
+            ("", WhiteBalanceSetting::AsShot),
+            ("white_balance = \"as shot\"", WhiteBalanceSetting::AsShot),
+            (
+                "white_balance = { temperature = 5600, tint = 8 }",
+                light(5600.0, 8.0)?,
+            ),
+            (
+                "white_balance = { temperature = 2000.5, tint = -100 }",
+                light(2000.5, -100.0)?,
+            ),
+            (
+                "white_balance = { temperature = 3200 }",
+                light(3200.0, 0.0)?,
+            ),
+            ("white_balance = { tint = 8 }", light(5500.0, 8.0)?),
+            ("white_balance = {}", light(5500.0, 0.0)?),
+        ] {
+            let preset =
+                parse(format!("format_version = 1\n[sensor_stage]\n{written}").as_bytes())?;
+            assert_eq!(preset.sensor_stage.white_balance, expected, "{written}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_lists_mistakes_in_the_white_balance() -> Result<(), Box<dyn Error>> {
+        for (written, expected) in [
+            (
+                "\"cloudy\"",
+                &[
+                    "sensor stage: \"white_balance\" is \"cloudy\", which is unknown, perhaps from a \
+                   newer Cahun; it must be \"as shot\" or a temperature and a tint, as in \
+                   { temperature = 5600, tint = 8 }",
+                ][..],
+            ),
+            (
+                "{ temperature = 1999, tint = 101, red = 2 }",
+                &[
+                    "sensor stage: white balance: \"temperature\" is 1999, but must be a number from \
+                     2000 to 15000",
+                    "sensor stage: white balance: \"tint\" is 101, but must be a number from -100 to 100",
+                    "sensor stage: white balance: \"red\" is unknown, perhaps from a newer Cahun; the \
+                     names allowed here are \"temperature\" and \"tint\"",
+                ],
+            ),
+        ] {
+            let found = mistakes(&format!(
+                "format_version = 1\n[sensor_stage]\nwhite_balance = {written}"
+            ))?;
+            let expected: Vec<String> = expected.iter().map(|e| format!("line 3: {e}")).collect();
+            assert_eq!(found, expected, "{written}");
         }
         Ok(())
     }
