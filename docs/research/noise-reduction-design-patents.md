@@ -11,7 +11,9 @@ are "earlier row N") to the one design chosen in ADR-0041.
 > **Outcome.** The design was then changed so that D4 uses the pixel's own value, v(p) = a max(0, x(p)) + b, the first
 > row of [Changes that would remove the question](#changes-that-would-remove-the-question). That leaves E18 as the
 > only unclear patent. The sections below describe the design as it was before the change. The decision is in
-> [ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md).
+> [ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md). Three more patents were found later, in
+> the [hot pixel note](hot-pixel-patents.md) (C2, C13 and C72), and [ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md)
+> changed D3 and D5 for them.
 
 ## Planned design
 

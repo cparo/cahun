@@ -48,7 +48,8 @@ The sensor stage must find and replace hot pixels, which read far too bright wha
 level and before noise reduction.
 
 - A pixel is hot when it is far brighter than every pixel of its own color within 2 pixels, compared with the noise
-  measured from the photo, and no pixel touching its side is also raised above its own color nearby.
+  measured as for [noise reduction](#noise-reduction), and no pixel touching its side is also raised above its own
+  color nearby.
 - Hot pixels must be found from the photo alone, with no stored list of positions and no lens-cap frame.
 - A hot pixel must take the median of the pixels of its own color within 2 pixels. No other value may change.
 - Every pixel must be judged and replaced from the values before this step, never from values it has already changed.
@@ -56,7 +57,8 @@ level and before noise reduction.
 - It covers the X-Trans layout only. Dead pixels are not looked for.
 - It must not be built before its patent research is done ([Patent policy](patents.md#patent-policy)).
 
-([ADR-0091](../adrs/0091-hot-pixels-are-found-in-each-photo-and-fixed.md))
+([ADR-0091](../adrs/0091-hot-pixels-are-found-in-each-photo-and-fixed.md),
+[ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md))
 
 ## Noise reduction
 
@@ -64,9 +66,14 @@ Noise reduction must be a step of the sensor stage that takes sensor values and 
 demosaicing. It must not be an edit in the edit chain.
 
 - Each value must become a weighted average of the values of its own color within 5 pixels. The weight must
-  fall with distance, and with the difference from the center value compared with the noise there.
+  fall with distance, and with the difference from the center value compared with the noise there. It must fade
+  smoothly with that difference, and no set difference may cut it to 0.
 - The noise level must follow brightness, as variance = a × signal + b, with a and b measured from the photo. The
   signal is the center pixel's own value, or 0 if that is negative. It must not be an average of nearby pixels.
+- The noise must be measured from the spread of values around the mean of each 2x2 block of green pixels, in the photo's
+  smoothest areas. It must not be measured from differences between pixels, or taken from ISO or gain.
+- When the noise cannot be measured, the step must be skipped and the image still made. The command line must print a
+  warning, and the window must show a note beside the amount.
 - It must read only the values the [hot pixel fix](#hot-pixels) gives, never values it has already changed.
 - Its only setting is the amount, from 0 to 1, which scales the noise level. At 1, differences are compared with
   2.5 times the noise.
@@ -76,7 +83,8 @@ demosaicing. It must not be an edit in the edit chain.
 
 ([ADR-0039](../adrs/0039-noise-reduction-is-a-sensor-stage-step-with-one.md),
 [ADR-0041](../adrs/0041-noise-reduction-averages-nearby-sensor-values-of.md),
-[ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md))
+[ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md),
+[ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md))
 
 ## Edit chain
 
