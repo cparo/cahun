@@ -23,7 +23,7 @@ const OUTSIDE: u32 = 3;
 const TIMES_BRIGHTEST: f32 = 1.5;
 
 /// How many times the noise it must be above that as well.
-const TIMES_NOISE: f32 = 8.0;
+const TIMES_NOISE: f32 = 6.0;
 
 /// A pixel is part of a detail if one of another color beside it rises by more than this share of its own
 /// rise.
@@ -332,7 +332,7 @@ mod tests {
             }
             let others = others(at);
             let brightest = *others.last()?;
-            let limit = 1.5 * brightest.max(0.0) + 8.0 * noise(brightest);
+            let limit = 1.5 * brightest.max(0.0) + 6.0 * noise(brightest);
             let value = median(&others)?;
             (values[at] > limit).then_some(Replacement { at, value })
         });
@@ -476,7 +476,7 @@ mod tests {
             })?;
             values[at + 2] = brightest;
             let noise = (2.0 * f32::max(brightest, 0.0) + 50.0).sqrt();
-            let limit = 1.5 * f32::max(brightest, 0.0) + 8.0 * noise;
+            let limit = 1.5 * f32::max(brightest, 0.0) + 6.0 * noise;
             for (value, count) in [(limit - 1.0, 0), (limit + 1.0, 1)] {
                 values[at] = value;
                 assert_eq!(find(&values, CROP, &layout).len(), count, "{value}");
