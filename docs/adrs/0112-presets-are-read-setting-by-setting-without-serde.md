@@ -1,7 +1,7 @@
 # ADR-0112 — Presets are read setting by setting, without serde, to find every mistake
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #100
 - **Architecture:** [Mistakes in presets](../architecture/presets.md#mistakes-in-presets)
