@@ -11,7 +11,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 | `editor_core` | core | The sensor stage and edit chain, and the processing that turns a raw image and a chain into a finished image: demosaicing, white balance, exposure, tone curve, crop, sharpening and noise reduction. Also the types that describe a photo's metadata and sensor values |
 | `raw_import` | I/O | Reading camera raw files and their metadata |
 | `image_export` | I/O | Writing JPEG and TIFF files |
-| `edit_files` | I/O | Reading and writing presets and projects ([ADR-0079](../adrs/0079-one-crate-reads-and-writes-both-presets-and.md)) |
+| `edit_files` | I/O | Reading and writing presets, projects and the [settings file](window.md#settings-file) ([ADR-0079](../adrs/0079-one-crate-reads-and-writes-both-presets-and.md)) |
 | `cahun` | binary | The program, for both editing in a window and applying a preset from the command line |
 | `xtask` | tooling | Repository tasks (see `docs/architecture/tooling.md` "Repository tasks (xtask)") |
 

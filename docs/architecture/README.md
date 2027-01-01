@@ -137,6 +137,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Layout](window.md#layout)
   - [Opening a photo](window.md#opening-a-photo)
   - [Opening panel](window.md#opening-panel)
+  - [Settings file](window.md#settings-file)
   - [Closing and quitting](window.md#closing-and-quitting)
   - [Files opened from the Finder](window.md#files-opened-from-the-finder)
   - [Strip](window.md#strip)
