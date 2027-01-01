@@ -100,6 +100,19 @@ impl<S: ColorSpace> Image<S> {
         Image::from_complete_rows(self.width, self.pixels)
     }
 
+    /// The image with `change` applied to every pixel and the number for it in `numbers`, which has one for
+    /// each pixel in the same order.
+    pub(crate) fn map_with(
+        mut self,
+        numbers: &[f32],
+        change: impl Fn([f32; 3], f32) -> [f32; 3],
+    ) -> Self {
+        for (pixel, number) in self.pixels.iter_mut().zip(numbers) {
+            *pixel = change(*pixel, *number);
+        }
+        self
+    }
+
     /// The image turned by this much. Pixels move without changing.
     pub(crate) fn turned(mut self, turn: Turn) -> Self {
         let (width, height) = (self.width, self.height());

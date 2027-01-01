@@ -53,6 +53,11 @@ Random specks of brightness and color, which show most in dark areas and at high
 The unprocessed data from a camera's sensor, before it is made into a picture.
 [Read more](https://en.wikipedia.org/wiki/Raw_image_format).
 
+### Sharpening
+
+Raising the contrast of edges and fine detail, so that a photo looks crisper.
+[Read more](https://en.wikipedia.org/wiki/Unsharp_masking).
+
 ### sRGB
 
 The standard range of colors that most screens and web pages use.

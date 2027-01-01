@@ -276,7 +276,9 @@ depends on where things are in the image, such as composing, healing, cloning, d
 
 Sharpening must use an à trous wavelet transform with 5 scales, on Oklab lightness only. All three Oklab
 numbers must then be scaled by the ratio of the new lightness to the old, with a gradual change to altering
-lightness alone where it is close to 0 or below.
+lightness alone where it is close to 0 or below: color must not follow up to an old lightness of 0.03, and must follow in
+full from 0.09. Where the new lightness is 0 or below, the ratio must count as 0 for color, never as a
+negative number. The image must be mirrored at its outermost pixels, without repeating them.
 
 - Detail below the noise threshold must not change, and the amount added to stronger detail must level off
   at the detail limit.
@@ -292,4 +294,5 @@ lightness alone where it is close to 0 or below.
 ([ADR-0038](../adrs/0038-sharpening-uses-trous-wavelets-on-luminance-only.md),
 [ADR-0045](../adrs/0045-sharpening-works-on-oklab-lightness.md),
 [ADR-0090](../adrs/0090-cahun-may-include-trous-sharpening-under-three.md),
-[ADR-0106](../adrs/0106-sharpening-settings-start-from-the-prototype-s.md))
+[ADR-0106](../adrs/0106-sharpening-settings-start-from-the-prototype-s.md),
+[ADR-0120](../adrs/0120-close-to-black-sharpening-changes-lightness-alone.md))

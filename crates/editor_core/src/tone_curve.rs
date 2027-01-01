@@ -7,12 +7,9 @@
 use crate::bezier::{Sample, Sampled, Segment};
 use crate::error::{CurveError, EditError};
 use crate::image::{Image, Oklab};
+use crate::near_black::color_share;
 use crate::setting::NumberSetting;
 use crate::starting_curve::starting_points;
-
-/// The lightness at which color starts to follow the curve, and the one from which it does so in full.
-/// Closer to black, what color there is comes mostly from noise.
-const COLOR_FADE: [f32; 2] = [0.03, 0.09];
 
 /// The lowest lightness that is looked up on the curve, about 30 stops below white. Anything lower,
 /// negative values included, is moved by as much as this is, so that there is no jump at zero.
@@ -352,7 +349,7 @@ impl Mapping {
         }
         let Sample { output, slope } = self.look_up(stops(old));
         let new = lightness(output);
-        let share = self.chroma * smooth_step(COLOR_FADE, old);
+        let share = self.chroma * color_share(old);
         // The slope of plain lightness, which is what chroma follows.
         let plain_slope = slope * new / old;
         let factor = 1.0 + share * (plain_slope - 1.0);
@@ -368,12 +365,6 @@ fn stops(lightness: f32) -> f32 {
 /// The Oklab lightness this many stops from white.
 fn lightness(stops: f32) -> f32 {
     (stops / 3.0).exp2()
-}
-
-/// Goes smoothly from 0 to 1 as `value` goes from the first number to the second.
-fn smooth_step([start, end]: [f32; 2], value: f32) -> f32 {
-    let t = ((value - start) / (end - start)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]
