@@ -76,6 +76,16 @@ impl CameraColors {
     pub(crate) fn to_linear_srgb(self, image: Image<LinearCamera>) -> Image<LinearSrgb> {
         image.map(|pixel| apply(&self.to_srgb, pixel))
     }
+
+    /// The matrix that turns white-balanced camera colors into CIE XYZ, each divided by that of white. So
+    /// white is (1, 1, 1).
+    pub(crate) fn to_xyz(self) -> [[f32; 3]; 3] {
+        let to_srgb = self.to_srgb.map(|row| row.map(f64::from));
+        multiply(&SRGB_TO_XYZ, &to_srgb).map(|row| {
+            let white: f64 = row.iter().sum();
+            row.map(|number| (number / white) as f32)
+        })
+    }
 }
 
 /// The color that a matrix turns this one into.

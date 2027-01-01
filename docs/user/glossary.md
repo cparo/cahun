@@ -18,6 +18,11 @@ side by side one color, 4:2:0 every square of 4, and 4:1:1 every 4 in a row.
 A description, inside an image file, of what its color numbers mean, so that every program shows the same colors.
 [Read more](https://en.wikipedia.org/wiki/ICC_profile).
 
+### Demosaicing
+
+Working out the full color of every pixel from a sensor whose pixels each record only red, green or blue.
+[Read more](https://en.wikipedia.org/wiki/Demosaicing).
+
 ### Digital darkroom
 
 Software for developing and finishing photographs, as a [darkroom](https://en.wikipedia.org/wiki/Darkroom)

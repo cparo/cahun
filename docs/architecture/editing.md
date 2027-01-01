@@ -24,10 +24,19 @@ upright ([Orientation](compose.md#orientation)). Values outside 0 to 1 are kept 
 Only the sensor stage may depend on the sensor's color filter layout.
 
 X-Trans files must be demosaiced with Markesteijn's algorithm as published, with a distance-weighted
-average of same-color pixels at the image borders. A departure from the published algorithm must be
-recorded in an ADR. It must run with three passes, for previews and exports alike
+average of same-color pixels in the outer 8 pixels on each side only. A departure from the published algorithm
+must be recorded in an ADR.
+
+- It must run with three passes, for previews and exports alike.
+- It must follow the [description of the published method](../research/x-trans-demosaicing-method.md), with only the
+  differences in precision, limits, borders and blocks that ADR-0114 lists.
+- The image must be made in blocks that each depend only on the sensor values up to a fixed distance around
+  them. The result must not depend on how it is divided.
+- A sensor with another layout gets the average for the whole image.
+
 ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md),
-[ADR-0105](../adrs/0105-markesteijn-s-algorithm-runs-with-three-passes.md)).
+[ADR-0105](../adrs/0105-markesteijn-s-algorithm-runs-with-three-passes.md),
+[ADR-0114](../adrs/0114-markesteijn-s-algorithm-matches-dcraw-except-for.md)).
 
 ([ADR-0027](../adrs/0027-processing-has-a-fixed-sensor-stage-before-the.md))
 

@@ -115,6 +115,8 @@ standard error or in the window. The command line must still succeed.
 
 - A demosaicing method for another sensor layout is replaced by the default for the photo's layout.
 - Noise reduction, or a hot pixel fix, that does not cover the photo's layout is left out.
+- The sensor stage must return its warnings with the image, as values that hold the text for the user. The command line and the
+  window must both show that text.
 
 ([ADR-0054](../adrs/0054-a-preset-lists-the-sensor-stage-settings-and-then.md), [ADR-0055](../adrs/0055-a-mistake-in-a-preset-stops-the-command-line-and.md))
 

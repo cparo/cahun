@@ -359,7 +359,7 @@ mod tests {
                 // Either result is right; a panic or endless loop is not.
                 if let Ok(sensor) = read_sensor_values(&file) {
                     let image = develop(&sensor, &SensorStage::default());
-                    assert!(image.pixels().iter().flatten().all(|v| v.is_finite()));
+                    assert!(image.image.pixels().iter().flatten().all(|v| v.is_finite()));
                 }
             }
         }

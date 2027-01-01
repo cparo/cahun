@@ -13,34 +13,68 @@ struct Neighbor {
     weight: f32,
 }
 
+/// The balanced sensor values to demosaic.
+pub struct Mosaic<'a> {
+    /// The values of the crop only, row by row.
+    pub values: &'a [f32],
+    /// Where the crop is on the sensor.
+    pub crop: Crop,
+    /// Which color each pixel of the sensor records.
+    pub layout: &'a FilterLayout,
+}
+
+impl Mosaic<'_> {
+    /// The place in a color of what the pixel in this row and column of the crop recorded.
+    pub fn color(&self, row: usize, column: usize) -> usize {
+        let (row, column) = (self.crop.top + row, self.crop.left + column);
+        self.layout.color(row, column) as usize
+    }
+}
+
 /// Finds each missing color as the average of the pixels that recorded it in the surrounding 5x5
 /// block, weighted by 1 / distance². The color a pixel recorded is kept as it is.
-///
-/// `mosaic` holds the balanced values of the `crop` only, row by row.
-pub fn average_same_color(mosaic: &[f32], crop: Crop, layout: &FilterLayout) -> Vec<[f32; 3]> {
-    let tile = neighbors(layout);
-    let (width, height) = (crop.width as isize, crop.height as isize);
-    let mut pixels = Vec::with_capacity(mosaic.len());
-    for row in 0..height {
-        for column in 0..width {
-            let sensor_row = (crop.top + row as usize) % TILE;
-            let sensor_column = (crop.left + column as usize) % TILE;
-            let colors = &tile[sensor_row * TILE + sensor_column];
-            pixels.push([0, 1, 2].map(|color| {
-                let (mut sum, mut weights) = (0.0, 0.0);
-                for near in &colors[color] {
-                    let (r, c) = (row + near.down, column + near.right);
-                    if (0..height).contains(&r) && (0..width).contains(&c) {
-                        sum += near.weight * mosaic[(r * width + c) as usize];
-                        weights += near.weight;
-                    }
-                }
-                // Never zero: every 3x3 block has every color, and the crop is no smaller.
-                sum / weights
-            }));
+pub struct Average {
+    /// For each pixel of the layout's tile, the pixels to average for red, green and blue.
+    tile: Vec<[Vec<Neighbor>; 3]>,
+}
+
+impl Average {
+    /// The averages for a sensor with this layout.
+    pub fn new(layout: &FilterLayout) -> Self {
+        Self {
+            tile: neighbors(layout),
         }
     }
-    pixels
+
+    /// The color of the pixel in this row and column of the crop.
+    pub fn at(&self, mosaic: &Mosaic<'_>, row: usize, column: usize) -> [f32; 3] {
+        let crop = mosaic.crop;
+        let place = (crop.top + row) % TILE * TILE + (crop.left + column) % TILE;
+        let colors = &self.tile[place];
+        [0, 1, 2].map(|color| {
+            let (mut sum, mut weights) = (0.0, 0.0);
+            for near in &colors[color] {
+                // A position below zero wraps to one far outside.
+                let row = row.wrapping_add_signed(near.down);
+                let column = column.wrapping_add_signed(near.right);
+                if row < crop.height && column < crop.width {
+                    sum += near.weight * mosaic.values[row * crop.width + column];
+                    weights += near.weight;
+                }
+            }
+            // Never zero: every 3x3 block has every color, and the crop is no smaller.
+            sum / weights
+        })
+    }
+
+    /// The color of every pixel, row by row.
+    pub fn all(&self, mosaic: &Mosaic<'_>) -> Vec<[f32; 3]> {
+        let (height, width) = (mosaic.crop.height, mosaic.crop.width);
+        let places = (0..height).flat_map(|row| (0..width).map(move |column| (row, column)));
+        places
+            .map(|(row, column)| self.at(mosaic, row, column))
+            .collect()
+    }
 }
 
 /// For each pixel of the layout's tile, the pixels to average for red, green and blue.
@@ -95,12 +129,21 @@ mod tests {
             .collect()
     }
 
+    /// The colors found for the crop.
+    fn average(values: &[f32], layout: &FilterLayout) -> Vec<[f32; 3]> {
+        Average::new(layout).all(&Mosaic {
+            values,
+            crop: CROP,
+            layout,
+        })
+    }
+
     #[test]
-    fn test_average_same_color_keeps_flat_colors_up_to_the_edges() -> Result<(), Box<dyn Error>> {
+    fn test_average_keeps_flat_colors_up_to_the_edges() -> Result<(), Box<dyn Error>> {
         let layout = x_trans()?;
         let flat = [0.25, 0.5, 2.0];
         let mosaic = mosaic(|r, c| flat[layout.color(CROP.top + r, CROP.left + c) as usize]);
-        for pixel in average_same_color(&mosaic, CROP, &layout) {
+        for pixel in average(&mosaic, &layout) {
             for (value, expected) in pixel.iter().zip(flat) {
                 assert!((value - expected).abs() < 1e-6, "{pixel:?}");
             }
@@ -109,12 +152,12 @@ mod tests {
     }
 
     #[test]
-    fn test_average_same_color_weights_by_distance() -> Result<(), Box<dyn Error>> {
+    fn test_average_weights_by_distance() -> Result<(), Box<dyn Error>> {
         let layout = x_trans()?;
         // The pixel in the crop's row 2, column 2 is the sensor's (6, 6), which records red. Of the
         // greens around it, only the one at (6, 8), two columns away, is lit here.
         let mosaic = mosaic(|r, c| if (r, c) == (2, 4) { 1.0 } else { 0.0 });
-        let pixels = average_same_color(&mosaic, CROP, &layout);
+        let pixels = average(&mosaic, &layout);
         let mut weights = 0.0;
         for down in -2_isize..=2 {
             for right in -2_isize..=2 {
