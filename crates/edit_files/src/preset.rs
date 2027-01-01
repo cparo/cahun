@@ -14,6 +14,7 @@ use editor_core::export::{
     ChromaSubsampling, ExportFormat, ExportSettings, JpegQuality, JpegSettings,
 };
 use editor_core::exposure::Exposure;
+use editor_core::noise_reduction::NoiseReduction;
 use editor_core::tone_curve::ToneCurve;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -235,6 +236,7 @@ fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorSt
         &[("as shot", WhiteBalanceSetting::AsShot)],
         WhiteBalanceSetting::default(),
     );
+    let noise_reduction = read_noise_reduction(table, mistakes);
     let demosaicing = table.get("demosaicing").and_then(|value| {
         if let DeValue::Table(entries) = value.get_ref() {
             read_demosaicing(entries, value.span(), mistakes)
@@ -246,9 +248,30 @@ fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorSt
         }
     });
     SensorStage {
+        noise_reduction,
         white_balance,
         demosaicing,
     }
+}
+
+/// Reads the noise reduction step, or gives the default if there is none or its version is unknown.
+fn read_noise_reduction(table: &mut Table<'_>, mistakes: &mut Mistakes) -> NoiseReduction {
+    let Some(value) = table.get("noise_reduction") else {
+        return NoiseReduction::default();
+    };
+    let DeValue::Table(entries) = value.get_ref() else {
+        let allowed = "a version and an amount, as in { version = 1, amount = 0.4 }";
+        table.add_wrong(mistakes, "noise_reduction", value, allowed);
+        return NoiseReduction::default();
+    };
+    let mut table = Table::new(entries, value.span(), "sensor stage: noise reduction");
+    let Some(version) = table.version(mistakes, NoiseReduction::VERSIONS) else {
+        return NoiseReduction::default();
+    };
+    let amount = table.number(mistakes, "amount", &NoiseReduction::AMOUNT);
+    table.finish(mistakes);
+    // Always valid, as both were just checked.
+    NoiseReduction::new(version, amount).unwrap_or_default()
 }
 
 /// Reads the demosaicing method. `None` if there is none, which leaves the choice to the photo's filter
@@ -423,7 +446,7 @@ mod tests {
         let expected = Preset {
             sensor_stage: SensorStage {
                 white_balance: WhiteBalanceSetting::AsShot,
-                demosaicing: None,
+                ..SensorStage::default()
             },
             chain: EditChain {
                 edits: vec![exposure(0.33)?, exposure(-5.0)?],
@@ -498,7 +521,7 @@ mod tests {
                  \"edit\"",
                 "line 4: sensor stage: \"white_balance\" is 5600, but must be \"as shot\"",
                 "line 5: sensor stage: \"sharpness\" is unknown, perhaps from a newer Cahun; the names \
-                 allowed here are \"white_balance\" and \"demosaicing\"",
+                 allowed here are \"white_balance\", \"noise_reduction\" and \"demosaicing\"",
                 "line 8: edit 1 (exposure): \"version\" is 1.5, but must be 1",
                 "line 9: edit 1 (exposure): \"stops\" is 5.5, but must be a number from -5 to 5",
                 "line 10: edit 1 (exposure): \"stpos\" is unknown, perhaps from a newer Cahun; the \
@@ -531,6 +554,54 @@ mod tests {
             let preset =
                 parse(format!("format_version = 1\n[sensor_stage]\n{written}").as_bytes())?;
             assert_eq!(preset.sensor_stage.demosaicing, expected, "{written}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_the_noise_reduction() -> Result<(), Box<dyn Error>> {
+        for (written, amount) in [
+            ("", 0.0),
+            ("noise_reduction = {}", 0.0),
+            ("noise_reduction = { version = 1 }", 0.0),
+            ("noise_reduction = { amount = 1 }", 1.0),
+            ("noise_reduction = { version = 1, amount = 0.4 }", 0.4),
+        ] {
+            let preset =
+                parse(format!("format_version = 1\n[sensor_stage]\n{written}").as_bytes())?;
+            let expected = NoiseReduction::new(1, amount)?;
+            assert_eq!(preset.sensor_stage.noise_reduction, expected, "{written}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_lists_mistakes_in_the_noise_reduction() -> Result<(), Box<dyn Error>> {
+        for (written, expected) in [
+            (
+                "0.4",
+                "sensor stage: \"noise_reduction\" is 0.4, but must be a version and an amount, as in \
+                 { version = 1, amount = 0.4 }",
+            ),
+            (
+                "{ version = 1, amount = 1.5 }",
+                "sensor stage: noise reduction: \"amount\" is 1.5, but must be a number from 0 to 1",
+            ),
+            (
+                "{ version = 2, amount = 7, radius = 3 }",
+                "sensor stage: noise reduction: \"version\" is 2, which is unknown, perhaps from a newer \
+                 Cahun; it must be 1",
+            ),
+            (
+                "{ radius = 3 }",
+                "sensor stage: noise reduction: \"radius\" is unknown, perhaps from a newer Cahun; the \
+                 names allowed here are \"version\" and \"amount\"",
+            ),
+        ] {
+            let found = mistakes(&format!(
+                "format_version = 1\n[sensor_stage]\nnoise_reduction = {written}"
+            ))?;
+            assert_eq!(found, [format!("line 3: {expected}")], "{written}");
         }
         Ok(())
     }

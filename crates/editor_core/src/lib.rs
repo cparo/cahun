@@ -9,6 +9,8 @@
 //! - [`sensor`]: sensor values, and what is needed to use them.
 //! - [`develop`]: the steps from sensor values to a color image.
 //! - [`edit`]: the edit chain, and every kind of edit in it.
+//! - [`noise_reduction`]: the noise reduction step of the sensor stage.
+//! - `noise`: how strong a photo's noise is.
 //! - [`exposure`]: the exposure edit.
 //! - [`tone_curve`]: the tone curve edit.
 //! - `starting_curve`: the tone curves that photos open with.
@@ -37,6 +39,8 @@ mod homogeneity;
 pub mod image;
 mod markesteijn;
 pub mod metadata;
+mod noise;
+pub mod noise_reduction;
 pub mod sensor;
 pub mod setting;
 mod starting_curve;

@@ -54,8 +54,8 @@ target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001-export
 - Without a preset, the photo gets a [tone curve](#tone-curve) that follows the brightness of the camera's own JPEG. There
   are two, and Cahun picks one by how much the raw file holds above white, which on the X-E3 depends on
   the dynamic range setting: one for 100%, and one for 200% and 400%.
-- Colors differ somewhat from the camera's JPEG, which includes a film simulation. Noise is not reduced, and the
-  image is not sharpened. High-contrast edges can have thin colored fringes that the lens causes and the camera's JPEG corrects.
+- Colors differ somewhat from the camera's JPEG, which includes a film simulation. [Noise](glossary.md#noise) is only
+  reduced if a preset [says so](#noise-reduction), and the image is not sharpened. High-contrast edges can have thin colored fringes that the lens causes and the camera's JPEG corrects.
 - The image covers the whole sensor, whatever aspect ratio the camera was set to.
 - A photo taken with the camera turned on its side comes out upright.
 
@@ -87,13 +87,15 @@ the date, location or camera, is copied into the image.
 
 A preset is a text file that holds edits to apply to any photo. Write one in a text editor and save it with a
 name ending in `.toml`. Cahun never changes it. A preset replaces the tone curve that a photo
-gets without one, so add a [tone curve](#tone-curve) to it unless you want a flat image. This one makes a photo a third of a stop brighter:
+gets without one, so add a [tone curve](#tone-curve) to it unless you want a flat image. This one makes a photo a third of a stop brighter
+and reduces its noise:
 
 ```toml
 format_version = 1
 
 [sensor_stage]
 white_balance = "as shot"
+noise_reduction = { version = 1, amount = 0.4 }
 demosaicing = { method = "markesteijn", version = 1 }
 
 [[edit]]
@@ -105,6 +107,7 @@ stops = 0.33
 - **format_version** is required, and is always `1` for now.
 - **[sensor_stage]** holds settings used before any edit. It can be left out, and so can each of its settings:
   - **white_balance** can only be `"as shot"`: the white balance the camera chose.
+  - **noise_reduction** is described under [Noise reduction](#noise-reduction).
   - **demosaicing** is the [demosaicing](glossary.md#demosaicing) method and its version. The only method is
     `"markesteijn"`, in version 1, which is for Fujifilm's X-Trans sensors. If left out, Cahun picks the method that suits
     the photo's sensor.
@@ -121,7 +124,7 @@ If a preset has mistakes, Cahun lists them with their line numbers and creates n
 does not know may come from a newer version of Cahun. A preset can be at most 1 MiB in size.
 
 If a setting is right but does not suit the photo, such as a demosaicing method for another sensor, Cahun uses a default
-instead. It still creates the image, and shows a line that starts with `Warning:`.
+instead or leaves the step out. It still creates the image, and shows a line that starts with `Warning:`.
 
 ### Export settings
 
@@ -153,6 +156,24 @@ the exposure brings it back.
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | **stops** | -5 – 5 stops | 0 stops | How much brighter the photo becomes. Negative numbers make it darker. |
+
+### Noise reduction
+
+Makes the [noise](glossary.md#noise) of a photo weaker, which helps most at high ISO. It goes in the **[sensor_stage]** table:
+
+```toml
+noise_reduction = { version = 1, amount = 0.4 }
+```
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **amount** | 0 – 1 | 0 | How much noise to remove. At 0 the photo is left as it was. |
+
+- Cahun measures how much noise each photo has, so the same amount suits photos at any ISO.
+- Higher amounts also soften fine detail, above all in dark areas. Some larger blotches of color stay.
+- **version** is 1 if left out, which is the only version so far.
+- It works only on photos from X-Trans sensors. If a photo's noise cannot be measured, such as when nearly all of it is
+  blown out or one bright tone, Cahun leaves the noise as it is and shows a warning.
 
 ### Tone curve
 
