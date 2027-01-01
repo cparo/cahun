@@ -130,6 +130,10 @@ _Avoid_: Source, negative, original
 The numbers the camera's sensor recorded, one color for each pixel, before demosaicing.
 _Avoid_: Raw data, pixel matrix, mosaic
 
+**Hot pixel**:
+A pixel of the sensor that reads far too bright whatever the light.
+_Avoid_: Stuck pixel, defective pixel, dead pixel (which is too dark)
+
 **Preview**:
 The image shown while editing, which may have fewer pixels than the finished one.
 _Avoid_: Thumbnail

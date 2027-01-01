@@ -70,10 +70,13 @@ level and before noise reduction.
   its own color nearby. A pixel that fails it must never be tested for being hot.
 - A pixel that passes is hot when it is far brighter than every pixel of its own color within 2 pixels, compared with the
   noise expected at the brightest of them. That noise must never be taken from the pixel being tested.
-- The noise must be measured as for [noise reduction](#noise-reduction). One rule, one noise curve and one window must serve
-  all colors, with no stored pattern of places for each color.
+- "Far brighter" means above 1.5 times the brightest of them plus 6 times the noise. A touching pixel is raised when it is above the
+  median of its color nearby by more than 15% of what the pixel being checked is above its own.
+- The noise must be measured as for [noise reduction](#noise-reduction), once for both steps, from the values before this one.
+  One rule, one noise curve and one window must serve all colors, with no stored pattern of places for each color.
 - When the noise cannot be measured, the step must be skipped and the image still made. The command line must print a
-  warning, and the window must show a note beside the switch. One warning must cover both steps when noise reduction is skipped too.
+  warning, and the window must show a note beside the switch. One warning must cover both steps when noise reduction is skipped too, also
+  when neither covers the photo's layout.
 - Hot pixels must be found from the photo alone, with no stored list of positions and no lens-cap frame.
 - A hot pixel must take the median of the other pixels of its own color within 2 pixels, never a value from a gradient. No other
   value may change.
@@ -83,7 +86,9 @@ level and before noise reduction.
 
 ([ADR-0091](../adrs/0091-hot-pixels-are-found-in-each-photo-and-fixed.md),
 [ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md),
-[ADR-0102](../adrs/0102-cahun-may-include-the-hot-pixel-fix-with-the.md))
+[ADR-0102](../adrs/0102-cahun-may-include-the-hot-pixel-fix-with-the.md),
+[ADR-0118](../adrs/0118-a-hot-pixel-is-above-1-5-times-its-brightest.md),
+[ADR-0119](../adrs/0119-both-steps-that-compare-with-the-noise-share-one.md))
 
 ## Noise reduction
 

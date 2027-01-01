@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::color::to_oklab;
 use crate::demosaic::{Average, Mosaic};
+use crate::hot_pixels::{HotPixelFix, find_hot_pixels};
 use crate::image::{Image, LinearCamera, Oklab};
 use crate::markesteijn::markesteijn;
 use crate::noise::Noise;
@@ -15,6 +16,8 @@ use crate::x_trans;
 /// The settings of the sensor stage.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SensorStage {
+    /// Whether pixels that read far too bright are replaced.
+    pub hot_pixel_fix: HotPixelFix,
     /// How much of the noise is removed.
     pub noise_reduction: NoiseReduction,
     /// Which light is made neutral.
@@ -58,10 +61,31 @@ pub enum Demosaicing {
 pub enum Warning {
     /// This demosaicing method is for another filter layout, so the photo's default was used.
     OtherLayout(Demosaicing),
-    /// Noise reduction does not cover the photo's filter layout, so it was left out.
-    NoiseReductionLayout,
-    /// The photo's noise could not be measured, so noise reduction was left out.
-    UnknownNoise,
+    /// These steps do not cover the photo's filter layout.
+    StepsForOtherLayout(LeftOut),
+    /// The photo's noise could not be measured, and these steps need to know it.
+    UnknownNoise(LeftOut),
+}
+
+/// Which of the steps that compare values with the noise were left out. One warning covers both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    /// Only the hot pixel fix.
+    HotPixelFix,
+    /// Only noise reduction.
+    NoiseReduction,
+    /// The hot pixel fix and noise reduction.
+    Both,
+}
+
+impl fmt::Display for LeftOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::HotPixelFix => "hot pixels were not fixed",
+            Self::NoiseReduction => "noise reduction was left out",
+            Self::Both => "hot pixels were not fixed and noise reduction was left out",
+        })
+    }
 }
 
 impl fmt::Display for Warning {
@@ -71,12 +95,12 @@ impl fmt::Display for Warning {
                 "the demosaicing method \"markesteijn\" is only for X-Trans sensors, so the default for \
                  this photo's sensor was used",
             ),
-            Self::NoiseReductionLayout => f.write_str(
-                "noise reduction is only for X-Trans sensors, so it was left out for this photo",
-            ),
-            Self::UnknownNoise => f.write_str(
-                "the noise in this photo could not be measured, so noise reduction was left out",
-            ),
+            Self::StepsForOtherLayout(steps) => {
+                write!(f, "this photo's sensor is not an X-Trans one, so {steps}")
+            }
+            Self::UnknownNoise(steps) => {
+                write!(f, "the noise in this photo could not be measured, so {steps}")
+            }
         }
     }
 }
@@ -101,7 +125,7 @@ pub fn develop(sensor: &SensorValues, settings: &SensorStage) -> Developed {
     let white_balance = settings.white_balance.levels(calibration);
     let mut warnings = Vec::new();
     let values = subtract_black(sensor);
-    let values = reduce_noise(sensor, values, &settings.noise_reduction, &mut warnings);
+    let values = clean(sensor, values, settings, &mut warnings);
     let values = balance(sensor, values, &white_balance);
     let camera = demosaic(
         sensor,
@@ -141,33 +165,48 @@ fn mosaic<'a>(sensor: &'a SensorValues, values: &'a [f32]) -> Mosaic<'a> {
     }
 }
 
-/// Reduces the noise of these values, which have the black level subtracted. Leaves them as they are if the
-/// amount is 0, or with a warning if the step does not suit the photo.
-fn reduce_noise(
+/// Fixes the hot pixels of these values, which have the black level subtracted, and then reduces their noise.
+/// Leaves out a step that is turned off, or with a warning both of them if they do not suit the photo.
+fn clean(
     sensor: &SensorValues,
-    values: Vec<f32>,
-    settings: &NoiseReduction,
+    mut values: Vec<f32>,
+    settings: &SensorStage,
     warnings: &mut Vec<Warning>,
 ) -> Vec<f32> {
-    if settings.amount() == 0.0 {
-        return values;
-    }
+    let noise_reduction = &settings.noise_reduction;
+    let steps = match (
+        settings.hot_pixel_fix.enabled(),
+        noise_reduction.amount() > 0.0,
+    ) {
+        (false, false) => return values,
+        (true, false) => LeftOut::HotPixelFix,
+        (false, true) => LeftOut::NoiseReduction,
+        (true, true) => LeftOut::Both,
+    };
     let calibration = sensor.calibration();
     if !x_trans::is_x_trans(&calibration.layout) {
-        warnings.push(Warning::NoiseReductionLayout);
+        warnings.push(Warning::StepsForOtherLayout(steps));
         return values;
     }
     let black_levels = calibration.black_levels.iter().flatten();
     let black = black_levels.fold(0, |highest, black| highest.max(*black));
     let full = f32::from(calibration.white_level - black);
-    let mosaic = mosaic(sensor, &values);
-    // Patent condition (ADR-0101): when the noise cannot be measured the step is left out. ISO or gain never
+    // Patent condition (ADR-0101): when the noise cannot be measured the steps are left out. ISO or gain never
     // stands in for it.
-    let Some(noise) = Noise::measure(&mosaic, full) else {
-        warnings.push(Warning::UnknownNoise);
+    let Some(noise) = Noise::measure(&mosaic(sensor, &values), full) else {
+        warnings.push(Warning::UnknownNoise(steps));
         return values;
     };
-    settings.apply(&mosaic, &noise)
+    if settings.hot_pixel_fix.enabled() {
+        // All are found before any is replaced, so that none is judged by a value already changed.
+        for hot in find_hot_pixels(&mosaic(sensor, &values), &noise) {
+            values[hot.at] = hot.value;
+        }
+    }
+    if noise_reduction.amount() > 0.0 {
+        values = noise_reduction.apply(&mosaic(sensor, &values), &noise);
+    }
+    values
 }
 
 /// Finds the missing colors of these balanced values with this method, or with the default for the filter
@@ -451,9 +490,10 @@ mod tests {
             layout: FilterLayout::new(diagonal)?,
             ..calibration()?
         };
+        let default = without_hot_pixel_fix()?;
         let chosen = SensorStage {
             demosaicing: Some(Demosaicing::Markesteijn1),
-            ..SensorStage::default()
+            ..default
         };
         for (calibration, warnings) in [
             (calibration()?, vec![]),
@@ -462,7 +502,7 @@ mod tests {
             let sensor = sensor(calibration, [5000, 1800, 1000])?;
             let developed = super::develop(&sensor, &chosen);
             assert_eq!(developed.warnings, warnings);
-            let default = super::develop(&sensor, &SensorStage::default());
+            let default = super::develop(&sensor, &default);
             assert_eq!(default.warnings, []);
             assert_eq!(developed.image, default.image);
             assert_all(&developed.image, [0.75, 0.1, 0.0]);
@@ -494,22 +534,29 @@ mod tests {
         Ok(SensorValues::new(values, whole.width, crop, calibration)?)
     }
 
-    /// Settings with this amount of noise reduction.
-    fn reduced(amount: f32) -> Result<SensorStage, crate::EditError> {
+    /// The default settings, with the hot pixel fix turned off.
+    fn without_hot_pixel_fix() -> Result<SensorStage, crate::EditError> {
         Ok(SensorStage {
-            noise_reduction: NoiseReduction::new(1, amount)?,
+            hot_pixel_fix: HotPixelFix::new(1, false)?,
             ..SensorStage::default()
         })
     }
 
+    /// Settings with this amount of noise reduction, and no hot pixel fix.
+    fn reduced(amount: f32) -> Result<SensorStage, crate::EditError> {
+        Ok(SensorStage {
+            noise_reduction: NoiseReduction::new(1, amount)?,
+            ..without_hot_pixel_fix()?
+        })
+    }
+
     #[test]
-    fn test_reduce_noise_at_0_leaves_every_value_as_it_was() -> Result<(), Box<dyn Error>> {
+    fn test_clean_with_both_steps_off_leaves_every_value_as_it_was() -> Result<(), Box<dyn Error>> {
         for noisy in [true, false] {
-            let sensor = grays(noisy)?;
+            let sensor = with_hot_pixel(grays(noisy)?)?;
             let values = subtract_black(&sensor);
             let mut warnings = Vec::new();
-            let settings = NoiseReduction::new(1, 0.0)?;
-            let after = reduce_noise(&sensor, values.clone(), &settings, &mut warnings);
+            let after = clean(&sensor, values.clone(), &reduced(0.0)?, &mut warnings);
             assert!(after == values);
             // Not even when the noise cannot be measured.
             assert_eq!(warnings, []);
@@ -533,18 +580,92 @@ mod tests {
         Ok(())
     }
 
+    /// Where [`with_hot_pixel`] puts one in the image.
+    const HOT: usize = 200 * 400 + 200;
+
+    /// The same sensor values, with one that is far too bright.
+    fn with_hot_pixel(sensor: SensorValues) -> Result<SensorValues, crate::SensorError> {
+        let crop = sensor.crop();
+        let (row, column) = (HOT / crop.width, HOT % crop.width);
+        let mut values = sensor.values().to_vec();
+        values[(crop.top + row) * sensor.width() + crop.left + column] = 8000;
+        SensorValues::new(values, sensor.width(), crop, *sensor.calibration())
+    }
+
     #[test]
-    fn test_develop_without_measurable_noise_warns_once_and_goes_on() -> Result<(), Box<dyn Error>>
-    {
-        let sensor = grays(false)?;
-        let developed = super::develop(&sensor, &reduced(1.0)?);
-        assert_eq!(developed.warnings, [Warning::UnknownNoise]);
-        assert_eq!(developed.image, develop(&sensor));
+    fn test_clean_replaces_only_the_hot_pixel() -> Result<(), Box<dyn Error>> {
+        let sensor = with_hot_pixel(grays(true)?)?;
+        let before = subtract_black(&sensor);
+        let mut warnings = Vec::new();
+        let after = clean(
+            &sensor,
+            before.clone(),
+            &SensorStage::default(),
+            &mut warnings,
+        );
+        assert_eq!(warnings, []);
+        let changed: Vec<usize> = (0..before.len())
+            .filter(|at| before[*at] != after[*at])
+            .collect();
+        assert_eq!(changed, [HOT]);
+        assert!(after[HOT] < 1500.0, "{}", after[HOT]);
         Ok(())
     }
 
     #[test]
-    fn test_develop_leaves_noise_reduction_out_for_other_layouts() -> Result<(), Box<dyn Error>> {
+    fn test_clean_reduces_the_noise_of_what_the_hot_pixel_fix_gives() -> Result<(), Box<dyn Error>>
+    {
+        let sensor = with_hot_pixel(grays(true)?)?;
+        let values = subtract_black(&sensor);
+        let mut warnings = Vec::new();
+        let fixed = clean(
+            &sensor,
+            values.clone(),
+            &SensorStage::default(),
+            &mut warnings,
+        );
+        let both = SensorStage {
+            hot_pixel_fix: HotPixelFix::default(),
+            ..reduced(1.0)?
+        };
+        let cleaned = clean(&sensor, values.clone(), &both, &mut warnings);
+        assert_eq!(warnings, []);
+        // The noise is that of the values before either step.
+        let noise = Noise::measure(&mosaic(&sensor, &values), 8000.0).ok_or("not measured")?;
+        let expected = both.noise_reduction.apply(&mosaic(&sensor, &fixed), &noise);
+        assert!(cleaned == expected);
+        Ok(())
+    }
+
+    /// Settings that leave each step on, and the steps that are on.
+    fn steps() -> Result<[(SensorStage, LeftOut); 3], crate::EditError> {
+        let both = SensorStage {
+            hot_pixel_fix: HotPixelFix::default(),
+            ..reduced(1.0)?
+        };
+        Ok([
+            (SensorStage::default(), LeftOut::HotPixelFix),
+            (reduced(0.1)?, LeftOut::NoiseReduction),
+            (both, LeftOut::Both),
+        ])
+    }
+
+    #[test]
+    fn test_develop_without_measurable_noise_warns_once_and_goes_on() -> Result<(), Box<dyn Error>>
+    {
+        let sensor = with_hot_pixel(grays(false)?)?;
+        let plain = super::develop(&sensor, &reduced(0.0)?);
+        assert_eq!(plain.warnings, []);
+        for (settings, left_out) in steps()? {
+            let developed = super::develop(&sensor, &settings);
+            assert_eq!(developed.warnings, [Warning::UnknownNoise(left_out)]);
+            assert_eq!(developed.image, plain.image);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_leaves_steps_out_for_other_layouts() -> Result<(), Box<dyn Error>> {
         let colors = [FilterColor::Red, FilterColor::Green, FilterColor::Blue];
         let diagonal = std::array::from_fn(|r| std::array::from_fn(|c| colors[(r + c) % 3]));
         let calibration = Calibration {
@@ -552,12 +673,37 @@ mod tests {
             ..calibration()?
         };
         let sensor = sensor(calibration, [5000, 1800, 1000])?;
-        for (amount, warnings) in [(0.0, vec![]), (0.1, vec![Warning::NoiseReductionLayout])] {
-            let developed = super::develop(&sensor, &reduced(amount)?);
-            assert_eq!(developed.warnings, warnings);
-            assert_eq!(developed.image, develop(&sensor));
+        let plain = super::develop(&sensor, &reduced(0.0)?);
+        assert_eq!(plain.warnings, []);
+        for (settings, left_out) in steps()? {
+            let developed = super::develop(&sensor, &settings);
+            let expected = [Warning::StepsForOtherLayout(left_out)];
+            assert_eq!(developed.warnings, expected);
+            assert_eq!(developed.image, plain.image);
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_warning_names_every_step_left_out() {
+        let text = |steps| Warning::UnknownNoise(steps).to_string();
+        let start = "the noise in this photo could not be measured, so";
+        assert_eq!(
+            text(LeftOut::HotPixelFix),
+            format!("{start} hot pixels were not fixed")
+        );
+        assert_eq!(
+            text(LeftOut::NoiseReduction),
+            format!("{start} noise reduction was left out")
+        );
+        assert_eq!(
+            text(LeftOut::Both),
+            format!("{start} hot pixels were not fixed and noise reduction was left out")
+        );
+        assert_eq!(
+            Warning::StepsForOtherLayout(LeftOut::HotPixelFix).to_string(),
+            "this photo's sensor is not an X-Trans one, so hot pixels were not fixed"
+        );
     }
 
     #[test]

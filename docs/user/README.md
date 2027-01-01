@@ -56,6 +56,7 @@ target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001-export
   the dynamic range setting: one for 100%, and one for 200% and 400%.
 - Colors differ somewhat from the camera's JPEG, which includes a film simulation. [Noise](glossary.md#noise) is only
   reduced if a preset [says so](#noise-reduction), and the image is not sharpened. High-contrast edges can have thin colored fringes that the lens causes and the camera's JPEG corrects.
+- [Hot pixels](#hot-pixels) are fixed, unless a preset turns that off.
 - The image covers the whole sensor, whatever aspect ratio the camera was set to.
 - A photo taken with the camera turned on its side comes out upright.
 
@@ -95,6 +96,7 @@ format_version = 1
 
 [sensor_stage]
 white_balance = "as shot"
+fix_hot_pixels = { version = 1, enabled = true }
 noise_reduction = { version = 1, amount = 0.4 }
 demosaicing = { method = "markesteijn", version = 1 }
 
@@ -107,6 +109,7 @@ stops = 0.33
 - **format_version** is required, and is always `1` for now.
 - **[sensor_stage]** holds settings used before any edit. It can be left out, and so can each of its settings:
   - **white_balance** is described under [White balance](#white-balance).
+  - **fix_hot_pixels** is described under [Hot pixels](#hot-pixels).
   - **noise_reduction** is described under [Noise reduction](#noise-reduction).
   - **demosaicing** is the [demosaicing](glossary.md#demosaicing) method and its version. The only method is
     `"markesteijn"`, in version 1, which is for Fujifilm's X-Trans sensors. If left out, Cahun picks the method that suits
@@ -156,6 +159,25 @@ the exposure brings it back.
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | **stops** | -5 – 5 stops | 0 stops | How much brighter the photo becomes. Negative numbers make it darker. |
+
+### Hot pixels
+
+Finds [hot pixels](glossary.md#hot-pixel), which show as bright dots, and gives each one a value from the pixels of its color around it.
+This is on for every photo, with or without a preset. It is set in the **[sensor_stage]** table:
+
+```toml
+fix_hot_pixels = { version = 1, enabled = true }
+```
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **enabled** | true / false | true | Whether hot pixels are fixed. |
+
+- Turn it off if it removes a real point of light, such as a faint star that covers a single pixel.
+- Some hot pixels can stay, above all at high ISO and where two are next to each other.
+- **version** is 1 if left out, which is the only version so far.
+- It works only on photos from X-Trans sensors. It compares pixels with the photo's noise, so if that
+  [cannot be measured](#noise-reduction), Cahun leaves hot pixels as they are and shows a warning.
 
 ### Noise reduction
 
