@@ -167,6 +167,28 @@ mod tests {
     }
 
     #[test]
+    fn test_develop_warns_when_noise_cannot_be_measured_and_goes_on() -> Result<(), Box<dyn Error>>
+    {
+        let preset = |amount| {
+            format!(
+                "format_version = 1\n[sensor_stage]\nnoise_reduction = {{ amount = {amount} }}\n"
+            )
+        };
+        // The made-up file is too small to measure.
+        let (result, image) = run(Some(&preset("0.4")))?;
+        let warnings: Vec<String> = result?.iter().map(Warning::to_string).collect();
+        assert_eq!(
+            warnings,
+            ["the noise in this photo could not be measured, so noise reduction was left out"]
+        );
+        let (result, unchanged) = run(Some(&preset("0")))?;
+        assert_eq!(result?, []);
+        assert!(image.is_some());
+        assert!(image == unchanged);
+        Ok(())
+    }
+
+    #[test]
     fn test_develop_takes_export_settings_from_the_options_then_the_preset()
     -> Result<(), Box<dyn Error>> {
         let image = |preset, options: &ExportOptions| -> Result<Vec<u8>, Box<dyn Error>> {

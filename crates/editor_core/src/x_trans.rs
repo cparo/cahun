@@ -88,6 +88,11 @@ pub fn sites(layout: &FilterLayout, stride: usize) -> Option<Vec<Site>> {
         .collect()
 }
 
+/// Whether this is the layout of an X-Trans sensor.
+pub fn is_x_trans(layout: &FilterLayout) -> bool {
+    sites(layout, TILE).is_some()
+}
+
 /// One place of the sensor's tile.
 struct Place<'a> {
     layout: &'a FilterLayout,

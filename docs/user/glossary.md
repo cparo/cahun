@@ -33,6 +33,11 @@ is for film.
 An image file format that makes small files by leaving out detail that is hard to see.
 [Read more](https://en.wikipedia.org/wiki/JPEG).
 
+### Noise
+
+Random specks of brightness and color, which show most in dark areas and at high ISO.
+[Read more](https://en.wikipedia.org/wiki/Image_noise).
+
 ### Raw file
 
 The unprocessed data from a camera's sensor, before it is made into a picture.

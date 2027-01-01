@@ -6,11 +6,16 @@ use crate::color::to_oklab;
 use crate::demosaic::{Average, Mosaic};
 use crate::image::{Image, LinearCamera, Oklab};
 use crate::markesteijn::markesteijn;
+use crate::noise::Noise;
+use crate::noise_reduction::NoiseReduction;
 use crate::sensor::{SensorValues, TILE, WhiteBalance};
+use crate::x_trans;
 
 /// The settings of the sensor stage.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SensorStage {
+    /// How much of the noise is removed.
+    pub noise_reduction: NoiseReduction,
     /// Which light is made neutral.
     pub white_balance: WhiteBalanceSetting,
     /// How the two colors that each pixel did not record are found. `None` takes the default for the
@@ -40,6 +45,10 @@ pub enum Demosaicing {
 pub enum Warning {
     /// This demosaicing method is for another filter layout, so the photo's default was used.
     OtherLayout(Demosaicing),
+    /// Noise reduction does not cover the photo's filter layout, so it was left out.
+    NoiseReductionLayout,
+    /// The photo's noise could not be measured, so noise reduction was left out.
+    UnknownNoise,
 }
 
 impl fmt::Display for Warning {
@@ -48,6 +57,12 @@ impl fmt::Display for Warning {
             Self::OtherLayout(Demosaicing::Markesteijn1) => f.write_str(
                 "the demosaicing method \"markesteijn\" is only for X-Trans sensors, so the default for \
                  this photo's sensor was used",
+            ),
+            Self::NoiseReductionLayout => f.write_str(
+                "noise reduction is only for X-Trans sensors, so it was left out for this photo",
+            ),
+            Self::UnknownNoise => f.write_str(
+                "the noise in this photo could not be measured, so noise reduction was left out",
             ),
         }
     }
@@ -74,7 +89,16 @@ pub fn develop(sensor: &SensorValues, settings: &SensorStage) -> Developed {
         WhiteBalanceSetting::AsShot => calibration.white_balance,
     };
     let mut warnings = Vec::new();
-    let camera = demosaic(sensor, &white_balance, settings.demosaicing, &mut warnings);
+    let values = subtract_black(sensor);
+    let values = reduce_noise(sensor, values, &settings.noise_reduction, &mut warnings);
+    let values = balance(sensor, values, &white_balance);
+    let camera = demosaic(
+        sensor,
+        &values,
+        &white_balance,
+        settings.demosaicing,
+        &mut warnings,
+    );
     let camera = limit_highlights(camera, &white_balance);
     let image = calibration.colors.to_linear_srgb(camera);
     let gain = calibration.dynamic_range_push.exp2();
@@ -97,20 +121,55 @@ fn lowest_full_level(white_balance: &WhiteBalance) -> f32 {
     red.min(green).min(blue)
 }
 
-/// Balances the sensor values, then finds the missing colors with this method, or with the default for
-/// the filter layout if there is none or it does not suit the layout.
+/// These values of the crop, with what is needed to use them.
+fn mosaic<'a>(sensor: &'a SensorValues, values: &'a [f32]) -> Mosaic<'a> {
+    Mosaic {
+        values,
+        crop: sensor.crop(),
+        layout: &sensor.calibration().layout,
+    }
+}
+
+/// Reduces the noise of these values, which have the black level subtracted. Leaves them as they are if the
+/// amount is 0, or with a warning if the step does not suit the photo.
+fn reduce_noise(
+    sensor: &SensorValues,
+    values: Vec<f32>,
+    settings: &NoiseReduction,
+    warnings: &mut Vec<Warning>,
+) -> Vec<f32> {
+    if settings.amount() == 0.0 {
+        return values;
+    }
+    let calibration = sensor.calibration();
+    if !x_trans::is_x_trans(&calibration.layout) {
+        warnings.push(Warning::NoiseReductionLayout);
+        return values;
+    }
+    let black_levels = calibration.black_levels.iter().flatten();
+    let black = black_levels.fold(0, |highest, black| highest.max(*black));
+    let full = f32::from(calibration.white_level - black);
+    let mosaic = mosaic(sensor, &values);
+    // Patent condition (ADR-0101): when the noise cannot be measured the step is left out. ISO or gain never
+    // stands in for it.
+    let Some(noise) = Noise::measure(&mosaic, full) else {
+        warnings.push(Warning::UnknownNoise);
+        return values;
+    };
+    settings.apply(&mosaic, &noise)
+}
+
+/// Finds the missing colors of these balanced values with this method, or with the default for the filter
+/// layout if there is none or it does not suit the layout.
 fn demosaic(
     sensor: &SensorValues,
+    values: &[f32],
     white_balance: &WhiteBalance,
     method: Option<Demosaicing>,
     warnings: &mut Vec<Warning>,
 ) -> Image<LinearCamera> {
     let calibration = sensor.calibration();
-    let mosaic = Mosaic {
-        values: &balance(sensor, white_balance),
-        crop: sensor.crop(),
-        layout: &calibration.layout,
-    };
+    let mosaic = mosaic(sensor, values);
     // For the algorithm, 1 is where the first of the three colors is full.
     let full = lowest_full_level(white_balance);
     let to_xyz = calibration.colors.to_xyz();
@@ -123,37 +182,43 @@ fn demosaic(
     Image::from_complete_rows(mosaic.crop.width, pixels)
 }
 
-/// The values inside the crop with the black level subtracted, scaled so that a full green pixel is
-/// 1, and with the white balance applied. Values are not limited: noise can be below zero, and full
-/// red and blue pixels are usually above 1.
-fn balance(sensor: &SensorValues, white_balance: &WhiteBalance) -> Vec<f32> {
+/// The values inside the crop with the black level subtracted, in the units that the camera recorded. Noise
+/// can be below zero.
+fn subtract_black(sensor: &SensorValues) -> Vec<f32> {
+    let black_levels = &sensor.calibration().black_levels;
+    let crop = sensor.crop();
+    let mut levels = Vec::with_capacity(crop.width * crop.height);
+    let rows = sensor.values().chunks_exact(sensor.width()).enumerate();
+    for (row, values) in rows.skip(crop.top).take(crop.height) {
+        let values = values.iter().enumerate().skip(crop.left).take(crop.width);
+        levels.extend(values.map(|(column, value)| {
+            f32::from(*value) - f32::from(black_levels[row % TILE][column % TILE])
+        }));
+    }
+    levels
+}
+
+/// Scales values that have the black level subtracted so that a full green pixel is 1, and applies the white
+/// balance. Values are not limited: full red and blue pixels are usually above 1.
+fn balance(sensor: &SensorValues, mut values: Vec<f32>, white_balance: &WhiteBalance) -> Vec<f32> {
     let calibration = sensor.calibration();
     let crop = sensor.crop();
     let amplify = amplification(white_balance);
     let white = f32::from(calibration.white_level);
-    // The black level and the scale of each pixel of the tile.
-    let tile: [[(f32, f32); TILE]; TILE] = std::array::from_fn(|row| {
+    // The scale of each pixel of a tile that starts at the crop's corner.
+    let tile: [[f32; TILE]; TILE] = std::array::from_fn(|row| {
         std::array::from_fn(|column| {
-            let black = f32::from(calibration.black_levels[row][column]);
-            let color = calibration.layout.color(row, column) as usize;
-            (black, amplify[color] / (white - black))
+            let (row, column) = (crop.top + row, crop.left + column);
+            let black = f32::from(calibration.black_levels[row % TILE][column % TILE]);
+            amplify[calibration.layout.color(row, column) as usize] / (white - black)
         })
     });
-    let mut balanced = Vec::with_capacity(crop.width * crop.height);
-    let rows = sensor.values().chunks_exact(sensor.width()).enumerate();
-    for (row, values) in rows.skip(crop.top).take(crop.height) {
-        let values = values.iter().enumerate();
-        balanced.extend(
-            values
-                .skip(crop.left)
-                .take(crop.width)
-                .map(|(column, value)| {
-                    let (black, scale) = tile[row % TILE][column % TILE];
-                    (f32::from(*value) - black) * scale
-                }),
-        );
+    for (row, values) in values.chunks_exact_mut(crop.width).enumerate() {
+        for (column, value) in values.iter_mut().enumerate() {
+            *value *= tile[row % TILE][column % TILE];
+        }
     }
-    balanced
+    values
 }
 
 /// Limits every color to the lowest level at which one of them is full. Above that the true color is
@@ -172,6 +237,7 @@ mod tests {
 
     use super::*;
     use crate::color::srgb_from_oklab;
+    use crate::noise::tests::record;
     use crate::sensor::tests::calibration;
     use crate::sensor::{Calibration, Crop, FilterColor, FilterLayout, Turn};
 
@@ -323,11 +389,102 @@ mod tests {
         Ok(())
     }
 
+    /// A sensor with two even grays, which are noisy or not, large enough to measure the noise of.
+    fn grays(noisy: bool) -> Result<SensorValues, Box<dyn Error>> {
+        let crop = Crop {
+            top: 2,
+            left: 3,
+            width: 400,
+            height: 600,
+        };
+        let noise = if noisy { [1.0, 30.0] } else { [0.0; 2] };
+        let whole = Crop {
+            top: 0,
+            left: 0,
+            width: 405,
+            height: 605,
+        };
+        let calibration = calibration()?;
+        let values = record(whole, &calibration.layout, noise, |row, _, color| {
+            let gray = [800.0, 1200.0, 400.0][color];
+            1000.0 + if row < 300 { gray } else { gray / 4.0 }
+        });
+        let values = values.iter().map(|value| *value as u16).collect();
+        Ok(SensorValues::new(values, whole.width, crop, calibration)?)
+    }
+
+    /// Settings with this amount of noise reduction.
+    fn reduced(amount: f32) -> Result<SensorStage, crate::EditError> {
+        Ok(SensorStage {
+            noise_reduction: NoiseReduction::new(1, amount)?,
+            ..SensorStage::default()
+        })
+    }
+
+    #[test]
+    fn test_reduce_noise_at_0_leaves_every_value_as_it_was() -> Result<(), Box<dyn Error>> {
+        for noisy in [true, false] {
+            let sensor = grays(noisy)?;
+            let values = subtract_black(&sensor);
+            let mut warnings = Vec::new();
+            let settings = NoiseReduction::new(1, 0.0)?;
+            let after = reduce_noise(&sensor, values.clone(), &settings, &mut warnings);
+            assert!(after == values);
+            // Not even when the noise cannot be measured.
+            assert_eq!(warnings, []);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_reduces_noise() -> Result<(), Box<dyn Error>> {
+        let sensor = grays(true)?;
+        // How much the lightness differs from one pixel to the next.
+        let roughness = |amount| -> Result<f32, Box<dyn Error>> {
+            let developed = super::develop(&sensor, &reduced(amount)?);
+            assert_eq!(developed.warnings, []);
+            let pixels = developed.image.pixels();
+            Ok(pixels.windows(2).map(|p| (p[0][0] - p[1][0]).abs()).sum())
+        };
+        let (none, half, whole) = (roughness(0.0)?, roughness(0.5)?, roughness(1.0)?);
+        assert!(half < 0.8 * none, "{half}, {none}");
+        assert!(whole < 0.4 * none, "{whole}, {none}");
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_without_measurable_noise_warns_once_and_goes_on() -> Result<(), Box<dyn Error>>
+    {
+        let sensor = grays(false)?;
+        let developed = super::develop(&sensor, &reduced(1.0)?);
+        assert_eq!(developed.warnings, [Warning::UnknownNoise]);
+        assert_eq!(developed.image, develop(&sensor));
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_leaves_noise_reduction_out_for_other_layouts() -> Result<(), Box<dyn Error>> {
+        let colors = [FilterColor::Red, FilterColor::Green, FilterColor::Blue];
+        let diagonal = std::array::from_fn(|r| std::array::from_fn(|c| colors[(r + c) % 3]));
+        let calibration = Calibration {
+            layout: FilterLayout::new(diagonal)?,
+            ..calibration()?
+        };
+        let sensor = sensor(calibration, [5000, 1800, 1000])?;
+        for (amount, warnings) in [(0.0, vec![]), (0.1, vec![Warning::NoiseReductionLayout])] {
+            let developed = super::develop(&sensor, &reduced(amount)?);
+            assert_eq!(developed.warnings, warnings);
+            assert_eq!(developed.image, develop(&sensor));
+        }
+        Ok(())
+    }
+
     #[test]
     fn test_balance_uses_the_black_level_of_each_pixel() -> Result<(), Box<dyn Error>> {
         let mut calibration = calibration()?;
         calibration.black_levels[4][5] = 2600;
-        let balanced = balance(&sensor(calibration, [2600; 3])?, &calibration.white_balance);
+        let sensor = sensor(calibration, [2600; 3])?;
+        let balanced = balance(&sensor, subtract_black(&sensor), &calibration.white_balance);
         assert_eq!(balanced[0], 0.0);
         assert!(balanced[1..6].iter().all(|value| *value > 0.1));
         Ok(())

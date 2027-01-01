@@ -87,11 +87,13 @@ demosaicing. It must not be an edit in the edit chain.
 
 - Each value must become a weighted average of the values of its own color within 5 pixels. The weight must
   fall with distance, and with the difference from the center value compared with the noise there. It must fade
-  smoothly with that difference, and no set difference may cut it to 0.
+  smoothly with that difference, and no set difference, nor rounding, may cut it to 0.
 - The noise level must follow brightness, as variance = a × signal + b, with a and b measured from the photo. The
   signal is the center pixel's own value, or 0 if that is negative. It must not be an average of nearby pixels.
 - The noise must be measured from the spread of values around the mean of each 2x2 block of green pixels, in the photo's
   smoothest areas. It must not be measured from differences between pixels, or taken from ISO or gain.
+- Brightnesses with only detail must count little in the measurement. When only one brightness can be measured, and it is not
+  nearly black, the noise counts as not measured.
 - When the noise cannot be measured, the step must be skipped and the image still made. The command line must print a
   warning, and the window must show a note beside the amount.
 - It must read only the values the [hot pixel fix](#hot-pixels) gives, never values it has already changed.
@@ -104,7 +106,8 @@ demosaicing. It must not be an edit in the edit chain.
 ([ADR-0039](../adrs/0039-noise-reduction-is-a-sensor-stage-step-with-one.md),
 [ADR-0041](../adrs/0041-noise-reduction-averages-nearby-sensor-values-of.md),
 [ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md),
-[ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md))
+[ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md),
+[ADR-0116](../adrs/0116-noise-is-measured-with-a-correction-for-chance-and.md))
 
 ## Edit chain
 

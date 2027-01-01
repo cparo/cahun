@@ -13,7 +13,7 @@ struct Neighbor {
     weight: f32,
 }
 
-/// The balanced sensor values to demosaic.
+/// The sensor values of the crop, one color for each pixel.
 pub struct Mosaic<'a> {
     /// The values of the crop only, row by row.
     pub values: &'a [f32],
