@@ -1,10 +1,11 @@
 //! The pattern of an X-Trans sensor, and which pixels Markesteijn's algorithm mixes at each place in it.
 //!
 //! The green pixels repeat every 3 rows and columns: a 2x2 block of them, and a lone one with only red and
-//! blue at its sides. So every line through a red or blue pixel has green on both sides, at most 2 away.
+//! blue at its sides. Every red or blue pixel touches one lone green. The row or column through both is its
+//! lone line, and the other its cross line.
 //!
-//! The weights are worked out from the pattern. Those of each mix give the exact value wherever light
-//! changes evenly along the line, and the colors differ by a fixed amount.
+//! The pixels and weights are those of the published algorithm, as described in
+//! `docs/research/x-trans-demosaicing-method.md`.
 
 use crate::sensor::{FilterColor, FilterLayout, TILE};
 
@@ -37,32 +38,37 @@ const BLUE: usize = FilterColor::Blue as usize;
 /// Pixels to add up. Each has its distance, in an image stored row by row, and its weight.
 pub type Mix<const N: usize> = [(isize, f32); N];
 
-/// What to mix at one place of the pattern, for each direction.
+/// What to mix at one place of the pattern.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Site {
     /// At a red or blue pixel.
     Colored(Box<Colored>),
-    /// At a green pixel with no green at its sides: for red, then for blue.
-    Lone([[Mix<2>; 2]; DIRECTIONS]),
-    /// At a green pixel in a 2x2 block: for red and blue alike.
+    /// At a lone green pixel: for its row and then its column, two pairs of pixels evenly around it. Each
+    /// has its distance to either side, and the color that both record.
+    Lone([[(isize, usize); 2]; 2]),
+    /// At a green pixel in a 2x2 block: for red and blue alike, in each direction.
     Block([Mix<2>; DIRECTIONS]),
 }
 
-/// What to mix at a red or blue pixel, for each direction.
+/// What to mix at a red or blue pixel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Colored {
     /// The color it records.
     pub own: usize,
     /// The one of red and blue that it does not record.
     pub other: usize,
-    /// Recorded values of green, and of its own color, for the first estimate of green.
+    /// The direction along its cross line.
+    pub cross: usize,
+    /// For each direction, recorded values of green and of its own color, for the first estimate of green.
     pub green: [Mix<5>; DIRECTIONS],
+    /// For each direction, green pixels for a later estimate of green. They are not for the cross line.
+    pub refined: [Mix<2>; DIRECTIONS],
     /// The green pixels that surround it.
     pub around: [isize; 6],
-    /// Pixels that record the other color.
-    pub others: [Mix<2>; DIRECTIONS],
-    /// Green pixels, for a better estimate of green once their own missing colors are known.
-    pub refined: [Mix<2>; DIRECTIONS],
+    /// The distance to either side, on the lone line, of a lone green and a pixel of the other color.
+    pub on_lone_line: isize,
+    /// The distance to either side, on the cross line, of two pixels of the other color.
+    pub on_cross_line: isize,
 }
 
 /// What to mix at every place of the sensor's tile, in images whose rows are `stride` pixels apart.
@@ -116,9 +122,13 @@ impl Place<'_> {
         parts.map(|(count, weight)| (self.distance(times(step, count)), weight))
     }
 
-    /// An even mix of the two pixels this many steps away.
-    fn halves(&self, step: Step, count: isize) -> Mix<2> {
-        self.mix(step, [(-count, 0.5), (count, 0.5)])
+    /// The place this far away.
+    fn moved(&self, (down, right): Step) -> Self {
+        Self {
+            row: (self.row + TILE).wrapping_add_signed(down) % TILE,
+            column: (self.column + TILE).wrapping_add_signed(right) % TILE,
+            ..*self
+        }
     }
 
     /// What to mix at a lone green pixel. `None` if this is not one.
@@ -133,43 +143,43 @@ impl Place<'_> {
             && self.has(beside, DOWN, &[-2, 2])
             && self.has(above, DOWN, &[-1])
             && self.has(above, ACROSS, &[-2, 2]);
-        // Red, then blue.
-        let in_order = |for_beside, for_above| {
-            if beside == RED {
-                [for_beside, for_above]
-            } else {
-                [for_above, for_beside]
-            }
-        };
-        // Its diagonals hold only green, so they take the closest pixels, which lie evenly around it.
-        let closest = in_order(self.halves(ACROSS, 1), self.halves(DOWN, 1));
-        fits.then_some(Site::Lone([
-            in_order(self.halves(ACROSS, 1), self.halves(ACROSS, 2)),
-            in_order(self.halves(DOWN, 2), self.halves(DOWN, 1)),
-            closest,
-            closest,
-        ]))
+        fits.then(|| {
+            Site::Lone([
+                [
+                    (self.distance(ACROSS), beside),
+                    (self.distance(times(ACROSS, 2)), above),
+                ],
+                [
+                    (self.distance(DOWN), above),
+                    (self.distance(times(DOWN, 2)), beside),
+                ],
+            ])
+        })
     }
 
     /// What to mix at a green pixel in a 2x2 block. `None` if this is not one.
     fn block(&self) -> Option<Site> {
         // Along rows and columns, the nearest pixels that are not green are 1 and 2 away.
         let straight = |step| {
-            let near = self.toward(step, |color| color != GREEN)?;
-            (self.has(GREEN, near, &[-1]) && self.color(times(near, -2)) != GREEN)
-                .then(|| self.near_and_far(near))
+            let near = self.toward(step, |place| place.color((0, 0)) != GREEN)?;
+            (self.color(times(near, -2)) != GREEN).then(|| self.near_and_far(near))
         };
-        // One diagonal has such pixels on both sides. The other holds only green, so it takes the same
-        // ones, which lie evenly across it.
-        let diagonal = [FALLING, RISING]
-            .into_iter()
-            .find(|step| self.color(*step) != GREEN && self.color(times(*step, -1)) != GREEN)?;
-        let diagonal = self.halves(diagonal, 1);
+        // One diagonal has such pixels on both sides. The other runs through the block, and has a lone green
+        // at 1 and another at 2.
+        let diagonal = |step| {
+            if self.color(step) != GREEN && self.color(times(step, -1)) != GREEN {
+                return Some(self.mix(step, [(-1, 0.5), (1, 0.5)]));
+            }
+            let is_lone =
+                |place: &Place<'_>| place.color((0, 0)) == GREEN && place.lone().is_some();
+            let near = self.toward(step, is_lone)?;
+            is_lone(&self.moved(times(near, -2))).then(|| self.near_and_far(near))
+        };
         Some(Site::Block([
             straight(ACROSS)?,
             straight(DOWN)?,
-            diagonal,
-            diagonal,
+            diagonal(FALLING)?,
+            diagonal(RISING)?,
         ]))
     }
 
@@ -177,94 +187,77 @@ impl Place<'_> {
     /// those of an X-Trans sensor.
     fn colored(&self, own: usize) -> Option<Site> {
         let other = RED + BLUE - own;
-        // Along one line there is green on both sides, twice. Along the other, a lone green is next to
-        // it, toward its own color, and the other color is on the opposite side.
-        let along_rows = !self.has(GREEN, ACROSS, &[-1, 1]);
-        let (uneven, even) = if along_rows {
-            (ACROSS, DOWN)
+        let is_green = |place: &Place<'_>| place.color((0, 0)) == GREEN;
+        // The cross line has two greens on both sides. On the lone line, the pixel opposite the lone green
+        // has the other color.
+        let lone_along_rows = !self.has(GREEN, ACROSS, &[-1, 1]);
+        let (lone_line, cross_line, cross) = if lone_along_rows {
+            (ACROSS, DOWN, 1)
         } else {
-            (DOWN, ACROSS)
+            (DOWN, ACROSS, 0)
         };
-        let lone = self.toward(uneven, |color| color == GREEN)?;
+        let lone = self.toward(lone_line, is_green)?;
         // Along each diagonal there is green next to it on one side, and 2 away on the other.
-        let falling = self.toward(FALLING, |color| color == GREEN)?;
-        let rising = self.toward(RISING, |color| color == GREEN)?;
+        let falling = self.toward(FALLING, is_green)?;
+        let rising = self.toward(RISING, is_green)?;
         let fits = self.has(own, lone, &[2])
             && self.has(GREEN, lone, &[-2])
-            && self.has(other, lone, &[-3, -1, 3])
-            && self.has(GREEN, even, &[-2, -1, 1, 2])
-            && self.has(other, even, &[-3, 3])
-            && [falling, rising].into_iter().all(|green| {
-                self.has(own, green, &[-3, 3])
-                    && self.has(GREEN, green, &[-2])
-                    && self.has(other, green, &[-1, 2])
-            });
+            && self.has(other, lone, &[-1])
+            && self.has(GREEN, cross_line, &[-2, -1, 1, 2])
+            && self.has(other, cross_line, &[-3, 3])
+            && [falling, rising]
+                .into_iter()
+                .all(|green| self.has(own, green, &[-3, 3]) && self.has(GREEN, green, &[-2]));
         if !fits {
             return None;
         }
 
-        // The two greens of a diagonal, corrected by how the pixel's own color bends along it.
-        let green_along = |green| {
-            let bend = [(0, 2.0 / 9.0), (-3, -1.0 / 9.0), (3, -1.0 / 9.0)];
-            let [here, before, after] = bend;
-            self.mix(
-                green,
-                [(1, 2.0 / 3.0), (-2, 1.0 / 3.0), here, before, after],
-            )
-        };
-        // The same for the lone green's line. The pixel's own color is near on one side only.
-        let green_uneven = self.mix(
-            lone,
-            [
-                (1, 8.0 / 9.0),
-                (-2, 1.0 / 9.0),
-                (0, 1.0 / 3.0),
-                (2, -1.0 / 3.0),
-                (0, 0.0),
-            ],
+        let on_cross = self.weigh(
+            cross_line,
+            [(-1, 174), (1, 174), (-2, -46), (2, -46), (0, 0)],
         );
-        // The cubic curve through four greens.
-        let (near, far) = (2.0 / 3.0, -1.0 / 6.0);
-        let green_even = self.mix(even, [(-1, near), (1, near), (-2, far), (2, far), (0, 0.0)]);
-        let others_along = |green| self.mix(green, [(-1, 2.0 / 3.0), (2, 1.0 / 3.0)]);
+        let on_lone = self.weigh(lone, [(1, 223), (-2, 33), (0, 92), (2, -92), (0, 0)]);
+        let [on_falling, on_rising] = [falling, rising]
+            .map(|green| self.weigh(green, [(1, 164), (-2, 92), (0, 66), (-3, -33), (3, -33)]));
+        let (row, column) = if lone_along_rows {
+            (on_lone, on_cross)
+        } else {
+            (on_cross, on_lone)
+        };
+        let refined = [lone, lone, falling, rising].map(|green| self.near_and_far(green));
         let around = [
             lone,
             times(lone, -2),
-            even,
-            times(even, -1),
+            cross_line,
+            times(cross_line, -1),
             falling,
             rising,
         ];
         Some(Site::Colored(Box::new(Colored {
             own,
             other,
-            green: in_order(
-                along_rows,
-                [green_uneven, green_even],
-                [falling, rising].map(green_along),
-            ),
+            cross,
+            green: [row, column, on_falling, on_rising],
+            refined,
             around: around.map(|step| self.distance(step)),
-            others: in_order(
-                along_rows,
-                [
-                    self.mix(lone, [(-1, 0.75), (3, 0.25)]),
-                    self.halves(even, 3),
-                ],
-                [falling, rising].map(others_along),
-            ),
-            refined: in_order(
-                along_rows,
-                [self.near_and_far(lone), self.halves(even, 1)],
-                [falling, rising].map(|green| self.near_and_far(green)),
-            ),
+            on_lone_line: self.distance(lone_line),
+            on_cross_line: self.distance(times(cross_line, 3)),
         })))
     }
 
-    /// The step, or the same one backward, whichever leads to a color that `fits`. `None` if both or neither
+    /// A mix of the pixels at these multiples of a step, with weights in 256ths.
+    fn weigh(&self, step: Step, parts: [(isize, i16); 5]) -> Mix<5> {
+        self.mix(
+            step,
+            parts.map(|(count, weight)| (count, f32::from(weight) / 256.0)),
+        )
+    }
+
+    /// The step, or the same one backward, whichever leads to a place that `fits`. `None` if both or neither
     /// do.
-    fn toward(&self, step: Step, fits: impl Fn(usize) -> bool) -> Option<Step> {
+    fn toward(&self, step: Step, fits: impl Fn(&Place<'_>) -> bool) -> Option<Step> {
         let back = times(step, -1);
-        match (fits(self.color(step)), fits(self.color(back))) {
+        match (fits(&self.moved(step)), fits(&self.moved(back))) {
             (true, false) => Some(step),
             (false, true) => Some(back),
             _ => None,
@@ -274,16 +267,6 @@ impl Place<'_> {
     /// A mix of the pixel one step ahead and the one two steps behind, by how close they are.
     fn near_and_far(&self, step: Step) -> Mix<2> {
         self.mix(step, [(1, 2.0 / 3.0), (-2, 1.0 / 3.0)])
-    }
-}
-
-/// Puts what belongs to the uneven line, the even line and the diagonals of a red or blue pixel in the order
-/// of [`STEPS`].
-fn in_order<T>(along_rows: bool, [uneven, even]: [T; 2], [falling, rising]: [T; 2]) -> [T; 4] {
-    if along_rows {
-        [uneven, even, falling, rising]
-    } else {
-        [even, uneven, falling, rising]
     }
 }
 
@@ -305,19 +288,6 @@ mod tests {
         let color = |row, column| layout.color(row + down, column + right);
         let tile = std::array::from_fn(|row| std::array::from_fn(|column| color(row, column)));
         Ok(FilterLayout::new(tile)?)
-    }
-
-    /// What a mix gives in an image with this value at each distance from the pixel it is for.
-    fn apply<const N: usize>(
-        mix: Mix<N>,
-        stride: isize,
-        value: impl Fn(isize, isize) -> f32,
-    ) -> f32 {
-        let values = mix.map(|(distance, weight)| {
-            let down = (distance + stride / 2).div_euclid(stride);
-            weight * value(down, distance - down * stride)
-        });
-        values.iter().sum()
     }
 
     #[test]
@@ -346,55 +316,110 @@ mod tests {
         Ok(())
     }
 
+    /// The rows and columns to a pixel this far away.
+    fn step(distance: isize) -> Step {
+        let down = (distance + 50).div_euclid(100);
+        (down, distance - 100 * down)
+    }
+
     #[test]
-    fn test_sites_mixes_are_exact_for_light_that_changes_evenly() -> Result<(), Box<dyn Error>> {
-        const STRIDE: isize = 100;
+    fn test_sites_has_the_published_mixes() -> Result<(), Box<dyn Error>> {
+        let sites = sites(&x_trans()?, 100).ok_or("not X-Trans")?;
+        // Red, with its lone green at its left.
+        let Site::Colored(red) = &sites[0] else {
+            return Err("not colored".into());
+        };
+        let parts = |mix: Mix<5>| mix.map(|(distance, weight)| (distance, weight * 256.0));
+        assert_eq!((red.own, red.other, red.cross), (RED, BLUE, 1));
+        assert_eq!(
+            red.green.map(parts),
+            [
+                [(-1, 223.0), (2, 33.0), (0, 92.0), (-2, -92.0), (0, 0.0)],
+                [
+                    (-100, 174.0),
+                    (100, 174.0),
+                    (-200, -46.0),
+                    (200, -46.0),
+                    (0, 0.0)
+                ],
+                [
+                    (101, 164.0),
+                    (-202, 92.0),
+                    (0, 66.0),
+                    (-303, -33.0),
+                    (303, -33.0)
+                ],
+                [
+                    (-99, 164.0),
+                    (198, 92.0),
+                    (0, 66.0),
+                    (297, -33.0),
+                    (-297, -33.0)
+                ],
+            ]
+        );
+        let (near, far) = (2.0 / 3.0, 1.0 / 3.0);
+        assert_eq!(red.refined[0], [(-1, near), (2, far)]);
+        assert_eq!(red.refined[2], [(101, near), (-202, far)]);
+        assert_eq!(red.refined[3], [(-99, near), (198, far)]);
+        let mut around = red.around;
+        around.sort_unstable();
+        assert_eq!(around, [-100, -99, -1, 2, 100, 101]);
+        assert_eq!((red.on_lone_line, red.on_cross_line), (1, 300));
+        // A lone green with blue at its sides.
+        assert_eq!(
+            sites[2],
+            Site::Lone([[(1, BLUE), (2, RED)], [(100, RED), (200, BLUE)]])
+        );
+        // The top left of a block.
+        assert_eq!(
+            sites[6],
+            Site::Block([
+                [(-1, near), (2, far)],
+                [(-100, near), (200, far)],
+                [(-101, near), (202, far)],
+                [(-99, 0.5), (99, 0.5)],
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_sites_mixes_the_right_colors_everywhere() -> Result<(), Box<dyn Error>> {
         let layout = x_trans()?;
-        let sites = sites(&layout, STRIDE as usize).ok_or("not X-Trans")?;
+        let sites = sites(&layout, 100).ok_or("not X-Trans")?;
         for (at, site) in sites.iter().enumerate() {
-            let color = |down: isize, right: isize| {
+            let color = |distance: isize| {
+                let (down, right) = step(distance);
                 let row = (at / TILE + TILE).wrapping_add_signed(down);
                 layout.color(row, (at % TILE + TILE).wrapping_add_signed(right)) as usize
             };
-            for (direction, (down, right)) in STEPS.into_iter().enumerate() {
-                // How far along the direction a pixel is. Those beside the line are level with this one.
-                let along = |r: isize, c: isize| {
-                    (r * down + c * right) as f32 / (down * down + right * right) as f32
-                };
-                let slope = |r, c| 0.5 + 0.1 * along(r, c);
-                let close = |found: f32, expected: f32| (found - expected).abs() < 1e-6;
-                match site {
-                    Site::Colored(site) => {
-                        // A parabola, with each color off by its own amount.
-                        let bent = |r, c| {
-                            let x = along(r, c);
-                            0.5 + 0.1 * x
-                                + 0.03 * x * x
-                                + if color(r, c) == GREEN { 0.0 } else { 0.2 }
-                        };
-                        assert!(
-                            close(apply(site.green[direction], STRIDE, bent), 0.5),
-                            "{at}"
-                        );
-                        for mix in [site.others[direction], site.refined[direction]] {
-                            assert!(close(apply(mix, STRIDE, slope), 0.5), "{at}");
-                        }
-                        for (distance, _) in site.others[direction] {
-                            let row = (distance + STRIDE / 2).div_euclid(STRIDE);
-                            assert_eq!(color(row, distance - row * STRIDE), site.other);
-                        }
+            let sum = |mix: &[(isize, f32)]| mix.iter().map(|(_, weight)| weight).sum::<f32>();
+            match site {
+                Site::Colored(site) => {
+                    for mix in site.green {
+                        let (greens, own): (Vec<_>, Vec<_>) = mix
+                            .into_iter()
+                            .partition(|(distance, _)| color(*distance) == GREEN);
+                        assert_eq!((sum(&greens), sum(&own)), (1.0, 0.0), "{at}");
+                        assert!(own.iter().all(|(distance, _)| color(*distance) == site.own));
                     }
-                    Site::Lone(mixes) => {
-                        for (mix, wanted) in mixes[direction].into_iter().zip([RED, BLUE]) {
-                            assert!(close(apply(mix, STRIDE, slope), 0.5), "{at}");
-                            for (distance, _) in mix {
-                                let row = (distance + STRIDE / 2).div_euclid(STRIDE);
-                                assert_eq!(color(row, distance - row * STRIDE), wanted);
-                            }
-                        }
+                    assert!(site.around.iter().all(|distance| color(*distance) == GREEN));
+                    for side in [-1, 1] {
+                        assert_eq!(color(side * site.on_cross_line), site.other, "{at}");
                     }
-                    Site::Block(mixes) => {
-                        assert!(close(apply(mixes[direction], STRIDE, slope), 0.5), "{at}");
+                    let mut ends = [-1, 1].map(|side| color(side * site.on_lone_line));
+                    ends.sort_unstable_by_key(|color| *color == GREEN);
+                    assert_eq!(ends, [site.other, GREEN], "{at}");
+                }
+                Site::Lone(lines) => {
+                    for (distance, recorded) in lines.iter().flatten() {
+                        assert_eq!([color(-distance), color(*distance)], [*recorded; 2], "{at}");
+                    }
+                }
+                Site::Block(mixes) => {
+                    for mix in mixes {
+                        assert!((sum(mix) - 1.0).abs() < 1e-6, "{at}");
                     }
                 }
             }

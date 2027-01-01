@@ -91,6 +91,12 @@ fn amplification(levels: &WhiteBalance) -> [f32; 3] {
     [levels.red, levels.green, levels.blue].map(|level| level / levels.green)
 }
 
+/// The lowest level at which one of the colors is full after [`balance`].
+fn lowest_full_level(white_balance: &WhiteBalance) -> f32 {
+    let [red, green, blue] = amplification(white_balance);
+    red.min(green).min(blue)
+}
+
 /// Balances the sensor values, then finds the missing colors with this method, or with the default for
 /// the filter layout if there is none or it does not suit the layout.
 fn demosaic(
@@ -105,8 +111,12 @@ fn demosaic(
         crop: sensor.crop(),
         layout: &calibration.layout,
     };
+    // For the algorithm, 1 is where the first of the three colors is full.
+    let full = lowest_full_level(white_balance);
+    let to_xyz = calibration.colors.to_xyz();
+    let to_xyz = to_xyz.map(|row| row.map(|number| number / full));
     // Markesteijn's algorithm is the default wherever it works, and so far the only method to ask for.
-    let pixels = markesteijn(&mosaic, &calibration.colors.to_xyz()).unwrap_or_else(|| {
+    let pixels = markesteijn(&mosaic, &to_xyz).unwrap_or_else(|| {
         warnings.extend(method.map(Warning::OtherLayout));
         Average::new(mosaic.layout).all(&mosaic)
     });
@@ -152,8 +162,7 @@ fn limit_highlights(
     image: Image<LinearCamera>,
     white_balance: &WhiteBalance,
 ) -> Image<LinearCamera> {
-    let [red, green, blue] = amplification(white_balance);
-    let limit = red.min(green).min(blue);
+    let limit = lowest_full_level(white_balance);
     image.map(|pixel| pixel.map(|value| value.min(limit)))
 }
 

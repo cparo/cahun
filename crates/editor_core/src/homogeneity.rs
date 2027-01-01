@@ -1,8 +1,10 @@
 //! Choosing between several versions of an image by how smooth each is along its direction.
 
+use std::cmp::Ordering;
 use std::ops::Range;
 
 use crate::markesteijn::{Area, Colors, STRIDE};
+use crate::x_trans::DIRECTIONS;
 
 /// How far from a pixel its choice depends on the versions, in rows and columns.
 pub const REACH: usize = 4;
@@ -12,10 +14,10 @@ const TOLERANCE: f32 = 8.0;
 
 /// The smoothness of every version at every pixel, with room to work it out.
 pub struct Homogeneity {
-    /// The pixels converted to CIELAB.
+    /// The pixels as lightness in CIELAB, and a* and b* with a part of the lightness mixed in.
     lab: Colors,
     /// For each version, how unevenly the color changes along its direction: the squared second
-    /// difference, added up over CIELAB's three numbers.
+    /// difference, added up over those three numbers.
     change: Vec<Vec<f32>>,
     /// For each version, how many pixels of the 3x3 block around each one are smooth.
     smooth: Vec<Vec<u8>>,
@@ -52,9 +54,11 @@ impl Homogeneity {
                 let pixel = [red[at], green[at], blue[at]];
                 let [x, y, z] =
                     to_xyz.map(|m| root(m[0] * pixel[0] + m[1] * pixel[1] + m[2] * pixel[2]));
+                // The published measure for L*, a* and b* is dL² + (da + 500/232 dL)² + (db - 500/580 dL)².
+                // With these three numbers the same is a plain sum of squares.
                 l[at] = 116.0 * y;
-                a[at] = 500.0 * (x - y);
-                b[at] = 200.0 * (y - z);
+                a[at] = 500.0 * (x - 0.5 * y);
+                b[at] = 200.0 * (0.5 * y - z);
             }
         }
         for row in area.rows.clone() {
@@ -121,16 +125,30 @@ impl Homogeneity {
     }
 }
 
-/// Whether a version with this many smooth pixels around is close enough to the one with the most to be used:
-/// at least 7/8 of it.
-pub fn is_close(sum: u8, most: u8) -> bool {
-    8 * u16::from(sum) >= 7 * u16::from(most)
+/// Which versions to average at a pixel, given the sum of smooth pixels for each. With more than one pass,
+/// those of the first come first, and then as many of the last, in the same order.
+///
+/// Of each direction's two versions, the one with the lower sum counts as having none. Then all those
+/// are kept that are at most 1/8 below the highest, rounded down.
+pub fn choose(sums: &mut [u8]) -> impl Fn(u8) -> bool + use<> {
+    if sums.len() > DIRECTIONS {
+        let (first, last) = sums.split_at_mut(DIRECTIONS);
+        for (first, last) in first.iter_mut().zip(last) {
+            match (*first).cmp(last) {
+                Ordering::Less => *first = 0,
+                Ordering::Greater => *last = 0,
+                Ordering::Equal => {}
+            }
+        }
+    }
+    let most = sums.iter().fold(0, |most, sum| most.max(*sum));
+    move |sum| sum >= most - most / 8
 }
 
 /// CIELAB's curve: close to the cube root of light, and a straight line near black and below.
 fn root(light: f32) -> f32 {
-    const KNEE: f32 = 216.0 / 24389.0;
-    const SLOPE: f32 = 24389.0 / 27.0 / 116.0;
+    const KNEE: f32 = 0.008_856;
+    const SLOPE: f32 = 7.787;
     // Written out, since the standard library's cube root would take as long as the rest of the algorithm.
     // Read as an integer, a float is close to its logarithm, so dividing that by 3 gives a guess. Each
     // round of Newton's method then about squares its error.
@@ -151,10 +169,10 @@ mod tests {
     #[test]
     fn test_root_is_close_to_cielabs_curve() {
         for light in (-100..=4000).map(|step| step as f32 / 200.0) {
-            let expected = if light > 216.0 / 24389.0 {
+            let expected = if light > 0.008_856 {
                 light.cbrt()
             } else {
-                (24389.0 / 27.0 * light + 16.0) / 116.0
+                7.787 * light + 16.0 / 116.0
             };
             let found = root(light);
             assert!(
@@ -164,13 +182,51 @@ mod tests {
         }
     }
 
+    /// Which versions are averaged, by their place.
+    fn chosen(mut sums: Vec<u8>) -> Vec<usize> {
+        let is_chosen = choose(&mut sums);
+        let places = sums.iter().enumerate();
+        places
+            .filter(|(_, sum)| is_chosen(**sum))
+            .map(|(place, _)| place)
+            .collect()
+    }
+
     #[test]
-    fn test_is_close_from_7_eighths_of_the_most() {
-        assert!(is_close(0, 0));
-        assert!(is_close(7, 8));
-        assert!(!is_close(6, 8));
-        assert!(is_close(197, 225));
-        assert!(!is_close(196, 225));
+    fn test_choose_keeps_the_versions_close_to_the_best() {
+        // 225 / 8 is 28 and a bit.
+        assert_eq!(chosen(vec![225, 197, 196, 0]), [0, 1]);
+        assert_eq!(chosen(vec![7, 6, 7, 5]), [0, 2]);
+        assert_eq!(chosen(vec![8, 7, 6, 0]), [0, 1]);
+        assert_eq!(chosen(vec![0; 4]), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn test_choose_drops_the_weaker_of_each_pair() {
+        // Each close to the best, but weaker than the other version of its direction.
+        assert_eq!(chosen(vec![100, 99, 90, 0, 99, 100, 90, 0]), [0, 2, 5, 6]);
+    }
+
+    #[test]
+    fn test_measure_mixes_lightness_into_the_colors() {
+        // Light whose cube roots are 0.5 everywhere but at one pixel.
+        let mut colors = [(); 3].map(|()| vec![0.125; STRIDE * STRIDE]);
+        let at = 10 * STRIDE + 10;
+        for (plane, root) in colors.iter_mut().zip([0.6_f32, 0.7, 0.9]) {
+            plane[at] = root.powi(3);
+        }
+        let same = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let area = Area {
+            rows: 10..11,
+            columns: 10..11,
+        };
+        let mut homogeneity = Homogeneity::new(1, STRIDE * STRIDE);
+        homogeneity.measure(0, &colors, &same, &area, 1);
+        // Second differences of L*, a* and b*.
+        let (l, a, b) = (2.0 * 116.0 * 0.2, 2.0 * 500.0 * -0.1, 2.0 * 200.0 * -0.2);
+        let (a, b): (f32, f32) = (a + 500.0 / 232.0 * l, b - 500.0 / 580.0 * l);
+        let expected = l * l + a * a + b * b;
+        assert!((homogeneity.change[0][at] / expected - 1.0).abs() < 1e-3);
     }
 
     #[test]

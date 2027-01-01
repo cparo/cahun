@@ -1,5 +1,5 @@
 //! Frank Markesteijn's algorithm for demosaicing X-Trans sensors, written from the description in
-//! `docs/research/x-trans-demosaicing-patents.md`.
+//! `docs/research/x-trans-demosaicing-method.md`.
 //!
 //! Every missing color is estimated along each of four directions, which gives four versions of the
 //! image. More passes then refine them. At each pixel, the versions in which the colors around it change
@@ -25,7 +25,14 @@ const VERSIONS: usize = if PASSES > 1 {
     DIRECTIONS
 };
 
-/// How far the red and blue pixels can be that a green one in a 2x2 block takes its colors from.
+/// How many pixels along each side of the image are averaged instead.
+const BORDER: usize = 8;
+
+/// How far from the image's sides smooth pixels are counted. So the first pixels inside the border have
+/// one line less to go by.
+const COUNTED_FROM: usize = BORDER - 1;
+
+/// How far the red and blue pixels can be that a green one in a 2x2 block takes its colors from. Some of them are lone greens.
 const BLOCK_REACH: usize = 2;
 
 /// How much further out a pass needs green than it gives finished colors.
@@ -111,7 +118,7 @@ impl Area {
 
 /// Finds the missing colors of an X-Trans image. `None` if the sensor has another layout.
 ///
-/// Close to the edges, pixels that lack some of those to mix get an average instead. `to_xyz` turns white-balanced camera colors into CIE XYZ where white is (1, 1, 1). No value is limited,
+/// The outer 8 pixels on each side are averaged instead. `to_xyz` turns white-balanced camera colors into CIE XYZ where white is (1, 1, 1). No value is limited,
 /// other than each estimate of green to the range of the greens around it. The color a pixel recorded is
 /// kept as it is.
 pub fn markesteijn(mosaic: &Mosaic<'_>, to_xyz: &[[f32; 3]; 3]) -> Option<Vec<[f32; 3]>> {
@@ -176,7 +183,8 @@ impl<'a> Block<'a> {
             rows: 0..self.mosaic.crop.height,
             columns: 0..self.mosaic.crop.width,
         };
-        // These pixels have all those to mix around them. The others are the border.
+        // These pixels have all those to mix around them. The others get averaged colors from the start, and
+        // the border at the end.
         let inner = image.shrunk(x_trans::REACH);
         self.load(&area.grown(MARGIN).within(&image), &inner);
         let origin = self.origin;
@@ -205,7 +213,10 @@ impl<'a> Block<'a> {
                     first,
                     &around(reach + GREEN_REACH, &inner),
                 );
-                self.estimate_others(version, direction, &around(reach + BLOCK_REACH, &inner));
+                // Each step uses the one before. Red and blue pixels have lone greens at their sides.
+                let needed = reach + BLOCK_REACH;
+                self.estimate_lone(version, direction, &around(needed + 1, &inner));
+                self.estimate_opposite(version, direction, &around(needed, &inner));
                 self.estimate_in_blocks(version, direction, &around(reach, &inner));
                 if first || pass == PASSES - 1 {
                     // A change is measured between neighbors, so one pixel further in.
@@ -217,8 +228,8 @@ impl<'a> Block<'a> {
             }
         }
         self.homogeneity
-            .count(&around(homogeneity::REACH - 2, &image.shrunk(2)));
-        self.average_smoothest(area, &inner, finish);
+            .count(&around(homogeneity::REACH - 2, &image.shrunk(COUNTED_FROM)));
+        self.average_smoothest(area, &image.shrunk(BORDER), finish);
     }
 
     /// Starts a block with the sensor values of `window`. Pixels outside `inner` get averaged colors, in
@@ -265,7 +276,7 @@ impl<'a> Block<'a> {
     }
 
     /// Estimates green at the red and blue pixels of `area`: from the sensor values in the first pass, and
-    /// from the colors of the pass before in later ones.
+    /// from the colors of the pass before in later ones. Along a cross line, the first estimate stays.
     fn estimate_green(&mut self, version: usize, direction: usize, first: bool, area: &Area) {
         let mut colors = std::mem::take(&mut self.versions[version]);
         let [red, green, blue] = &mut colors;
@@ -273,6 +284,9 @@ impl<'a> Block<'a> {
             let Site::Colored(site) = site else {
                 continue;
             };
+            if !first && direction == site.cross {
+                continue;
+            }
             let own = if site.own == RED { &*red } else { &*blue };
             for at in positions {
                 let estimate = if first {
@@ -295,31 +309,76 @@ impl<'a> Block<'a> {
         self.versions[version] = colors;
     }
 
-    /// Estimates red at the blue pixels of `area`, blue at the red ones, and both at the lone greens.
-    fn estimate_others(&mut self, version: usize, direction: usize, area: &Area) {
+    /// Estimates red and blue at the lone green pixels of `area`. The row and the column each use their own
+    /// line. The diagonals hold only green nearby, so they use whichever of the two is smoother.
+    fn estimate_lone(&mut self, version: usize, direction: usize, area: &Area) {
         let mut colors = std::mem::take(&mut self.versions[version]);
         let [red, green, blue] = &mut colors;
-        let fill = |plane: &mut [f32], positions: Positions, mix: &Mix<2>| {
-            for at in positions {
-                plane[at] = green[at] + mix_differences(&self.values, green, at, mix);
+        // The red and blue that a line gives, and how rough it is.
+        let along = |at: usize, line: &[(isize, usize); 2]| {
+            let (mut pixel, mut roughness) = ([0.0; 3], 0.0);
+            for (distance, color) in line {
+                let (before, after) = (near(at, -distance), near(at, *distance));
+                let above_before = green[before] - self.values[before];
+                let above_after = green[after] - self.values[after];
+                pixel[*color] = green[at] - (above_before + above_after) / 2.0;
+                let change = above_after - above_before;
+                let bend = 2.0 * green[at] - green[before] - green[after];
+                roughness += change * change + bend * bend;
             }
+            (pixel, roughness)
         };
         for (site, positions) in self.each_site(area) {
-            match site {
-                Site::Colored(site) => {
-                    let plane = if site.other == RED {
-                        &mut *red
-                    } else {
-                        &mut *blue
-                    };
-                    fill(plane, positions, &site.others[direction]);
-                }
-                Site::Lone(mixes) => {
-                    let [for_red, for_blue] = &mixes[direction];
-                    fill(red, positions.clone(), for_red);
-                    fill(blue, positions, for_blue);
-                }
-                Site::Block(_) => {}
+            let Site::Lone([row, column]) = site else {
+                continue;
+            };
+            for at in positions {
+                let pixel = match direction {
+                    0 => along(at, row).0,
+                    1 => along(at, column).0,
+                    _ => {
+                        let (row, column) = (along(at, row), along(at, column));
+                        if row.1 < column.1 { row.0 } else { column.0 }
+                    }
+                };
+                [red[at], _, blue[at]] = pixel;
+            }
+        }
+        self.versions[version] = colors;
+    }
+
+    /// Estimates red at the blue pixels of `area`, and blue at the red ones, from two pixels evenly around
+    /// each: next to it on its lone line, or 3 away on its cross line. Only the direction along the
+    /// cross line has a choice, and takes the line on which green differs less. That avoids a zipper pattern
+    /// along edges.
+    fn estimate_opposite(&mut self, version: usize, direction: usize, area: &Area) {
+        let mut colors = std::mem::take(&mut self.versions[version]);
+        let [red, green, blue] = &mut colors;
+        let differences = |at: usize, distance: isize| {
+            let [a, b] = [near(at, -distance), near(at, distance)];
+            (green[at] - green[a]).abs() + (green[at] - green[b]).abs()
+        };
+        for (site, positions) in self.each_site(area) {
+            let Site::Colored(site) = site else {
+                continue;
+            };
+            let plane = if site.other == RED {
+                &mut *red
+            } else {
+                &mut *blue
+            };
+            for at in positions {
+                // The pixels next to it get the benefit of the doubt: up to twice the difference.
+                let cross = direction == site.cross
+                    && differences(at, site.on_lone_line)
+                        >= 2.0 * differences(at, site.on_cross_line);
+                let distance = if cross {
+                    site.on_cross_line
+                } else {
+                    site.on_lone_line
+                };
+                let mix = [(-distance, 0.5), (distance, 0.5)];
+                plane[at] = green[at] + mix_differences(plane, green, at, &mix);
             }
         }
         self.versions[version] = colors;
@@ -342,29 +401,37 @@ impl<'a> Block<'a> {
         self.versions[version] = colors;
     }
 
-    /// Averages the versions that are smoothest around each pixel of `area`. Pixels outside `inner` have
-    /// the same color in all of them.
+    /// Averages the versions that are smoothest around each pixel of `area`. Outside `inner`, each pixel gets
+    /// the average of those near it.
     fn average_smoothest(
         &self,
         area: &Area,
         inner: &Area,
         mut finish: impl FnMut(usize, usize, &[[f32; 3]]),
     ) {
-        let mut sums = vec![Vec::new(); VERSIONS];
+        let mut line_sums = vec![Vec::new(); VERSIONS];
         let mut finished = Vec::with_capacity(BLOCK);
         let inside = area.within(inner);
         for row in area.rows.clone() {
-            let run = Area::run(row - self.origin.0, &area.seen_from(self.origin).columns);
+            let average = |columns: Range<usize>| {
+                columns.map(move |column| self.average.at(self.mosaic, row, column))
+            };
             finished.clear();
-            finished.extend(run.map(|at| self.versions[0].each_ref().map(|plane| plane[at])));
-            if inside.rows.contains(&row) && !inside.columns.is_empty() {
+            if !inside.rows.contains(&row) || inside.columns.is_empty() {
+                finished.extend(average(area.columns.clone()));
+            } else {
+                finished.extend(average(area.columns.start..inside.columns.start));
                 let run = Area::run(row - self.origin.0, &inside.seen_from(self.origin).columns);
-                self.homogeneity.sums(run.clone(), &mut sums);
+                self.homogeneity.sums(run.clone(), &mut line_sums);
                 for (place, (at, column)) in run.zip(inside.columns.clone()).enumerate() {
-                    let most = sums.iter().fold(0, |most, sums| sums[place].max(most));
+                    let mut sums = [0; VERSIONS];
+                    for (sum, line) in sums.iter_mut().zip(&line_sums) {
+                        *sum = line[place];
+                    }
+                    let is_chosen = homogeneity::choose(&mut sums);
                     let (mut total, mut count) = ([0.0; 3], 0.0);
-                    for (sums, colors) in sums.iter().zip(&self.versions) {
-                        if homogeneity::is_close(sums[place], most) {
+                    for (sum, colors) in sums.iter().zip(&self.versions) {
+                        if is_chosen(*sum) {
                             for (total, plane) in total.iter_mut().zip(colors) {
                                 *total += plane[at];
                             }
@@ -373,8 +440,9 @@ impl<'a> Block<'a> {
                     }
                     let mut pixel = total.map(|total| total / count);
                     pixel[self.mosaic.color(row, column)] = self.values[at];
-                    finished[column - area.columns.start] = pixel;
+                    finished.push(pixel);
                 }
+                finished.extend(average(inside.columns.end..area.columns.end));
             }
             finish(row, area.columns.start, &finished);
         }
@@ -578,11 +646,138 @@ mod tests {
                 } else {
                     // A diagonal of green pixels has no red or blue of its own to go by.
                     assert!(
-                        sharp.1 < 0.6 * soft.1,
+                        sharp.1 < 0.9 * soft.1,
                         "{direction}, {start}: {sharp:?} {soft:?}"
                     );
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Red and blue at one pixel after `estimate`, when the sensor recorded these values and the green of
+    /// every direction is 0.5 except where `greens` says otherwise. Places are rows and columns.
+    fn estimate_at(
+        (row, column): (usize, usize),
+        recorded: &[((usize, usize), f32)],
+        greens: &[((usize, usize), f32)],
+        estimate: impl Fn(&mut Block<'_>, &Area),
+    ) -> Result<[f32; 2], Box<dyn Error>> {
+        const SIZE: usize = 13;
+        let layout = x_trans()?;
+        let mut values = vec![0.5; SIZE * SIZE];
+        for ((row, column), value) in recorded {
+            values[row * SIZE + column] = *value;
+        }
+        let mosaic = Mosaic {
+            values: &values,
+            crop: crop(0, 0, SIZE, SIZE),
+            layout: &layout,
+        };
+        let mut block = Block::new(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
+        let all = Area {
+            rows: 0..SIZE,
+            columns: 0..SIZE,
+        };
+        block.load(&all, &all);
+        for version in &mut block.versions {
+            version[1].fill(0.5);
+            for ((row, column), value) in greens {
+                version[1][row * STRIDE + column] = *value;
+            }
+        }
+        estimate(
+            &mut block,
+            &Area {
+                rows: row..row + 1,
+                columns: column..column + 1,
+            },
+        );
+        let at = row * STRIDE + column;
+        // Every direction's results go to its own version, and the tests fill one.
+        let [red, _, blue] = &block.versions[0];
+        Ok([red[at], blue[at]])
+    }
+
+    #[test]
+    fn test_estimate_opposite_uses_the_cross_line_from_half_the_difference()
+    -> Result<(), Box<dyn Error>> {
+        // A red pixel with a lone green at its left and blue at its right. Blue is also 3 above and below.
+        // The blue pixel at its right is at 0.25 less than green, and those on the cross line at 0.25 more.
+        for (direction, right_green, expected) in [
+            // Green differs by exactly twice as much on the lone line: the cross line.
+            (1, 0.75, 0.75),
+            // By less than that: the lone line.
+            (1, 0.6875, 0.375),
+            // Every other direction: always the lone line.
+            (0, 0.75, 0.375),
+            (2, 0.75, 0.375),
+        ] {
+            let found = estimate_at(
+                (6, 6),
+                &[
+                    ((6, 7), right_green - 0.25),
+                    ((3, 6), 0.8125),
+                    ((9, 6), 0.6875),
+                ],
+                &[((6, 7), right_green), ((3, 6), 0.5625), ((9, 6), 0.4375)],
+                |block, area| {
+                    // The blue of the lone green, which another step gives.
+                    block.versions[0][2][6 * STRIDE + 5] = 0.5;
+                    block.estimate_opposite(0, direction, area);
+                },
+            )?;
+            assert_eq!(found[1], expected, "{direction}, {right_green}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_estimate_lone_takes_the_smoother_line_on_diagonals() -> Result<(), Box<dyn Error>> {
+        // A lone green with blue at its left and right, and red 2 away. The column is the other way round.
+        let row = [
+            ((6, 7), 0.25),
+            ((6, 9), 0.25),
+            ((6, 6), 0.75),
+            ((6, 10), 0.75),
+        ];
+        let column = [((5, 8), 0.0), ((7, 8), 0.0), ((4, 8), 1.0), ((8, 8), 1.0)];
+        let (from_row, from_column) = ([0.75, 0.25], [0.0, 1.0]);
+        // One side of the column's first pair brighter and the other darker, which makes it rough.
+        let rough_column = [((5, 8), -0.25), ((7, 8), 0.25), column[2], column[3]];
+        for (direction, column, expected) in [
+            (0, column, from_row),
+            (1, column, from_column),
+            // Equally smooth: the column.
+            (2, column, from_column),
+            (3, column, from_column),
+            (1, rough_column, from_column),
+            (2, rough_column, from_row),
+            (3, rough_column, from_row),
+        ] {
+            let found = estimate_at((6, 8), &[row, column].concat(), &[], |block, area| {
+                block.estimate_lone(0, direction, area);
+            })?;
+            assert_eq!(found, expected, "{direction}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_markesteijn_averages_the_outer_8_pixels() -> Result<(), Box<dyn Error>> {
+        let layout = x_trans()?;
+        let values = noise(40 * 30);
+        let mosaic = Mosaic {
+            values: &values,
+            crop: crop(0, 0, 40, 30),
+            layout: &layout,
+        };
+        let pixels = markesteijn(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
+        let averaged = Average::new(&layout).all(&mosaic);
+        for (at, (pixel, average)) in pixels.iter().zip(averaged).enumerate() {
+            let (row, column) = (at / 40, at % 40);
+            let inside = (8..22).contains(&row) && (8..32).contains(&column);
+            assert_eq!(*pixel != average, inside, "{row}, {column}");
         }
         Ok(())
     }

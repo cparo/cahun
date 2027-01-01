@@ -11,6 +11,10 @@ The main method, E4 to E8, is Frank Markesteijn's published X-Trans algorithm, t
 this description. The decision that followed this note is
 [ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md).
 
+E4 to E8 were corrected on 2027-01-01 from a [full description of the method](x-trans-demosaicing-method.md).
+**The claim analysis below was made on the earlier wording**, which that file keeps, with a list of what the
+corrections may change. No verdict has been changed.
+
 Demosaicing in a raw photo editor that runs on a computer, not in a camera. Neural or learned
 demosaicing is out of scope.
 
@@ -22,25 +26,28 @@ an uncompressed raw file. Output: a full-size RGB image in 32-bit floating point
   colors, with 2x2 green blocks. Software only; the project makes no sensor or color filter array.
 - **E2. Balance first.** Each sensor value has its black level subtracted, is scaled by a per-color
   white balance factor, and is kept in floating point without clipping before interpolation.
-- **E3. Basic method**, used for image borders and as a quick, lower-quality option. Each missing
+- **E3. Basic method**, used for the outer 8 pixels of the image and as a quick, lower-quality option. Each missing
   color is the distance-weighted average of the same-color samples in a 5x5 window around the pixel,
   with weights proportional to 1/distance squared, normalized per color over the samples present.
 - **E4. Directional green estimates.** At each red or blue pixel, green is estimated separately
-  along several directions (horizontal, vertical and two diagonals) from nearby green samples in
-  that direction, plus a correction from the second difference of the same-color (red or blue)
-  samples along it. Each estimate is limited to the range of the surrounding green samples.
-- **E5. Red and blue from color differences.** For each direction, missing red and blue values are
-  found by interpolating the differences red minus green and blue minus green, then adding green
-  back.
-- **E6. Optional refinement.** One or more further passes recompute green from the red and blue
-  estimates of the previous pass, then repeat E5.
-- **E7. Homogeneity.** Each direction's full-color candidate is converted to CIELAB, as published (the
-  claim analysis was made for a YPbPr-like space; no verdict turned on the choice). A local derivative
-  along its direction is computed, and for each pixel the number of neighbors in a 3x3 window whose
-  derivative is below a threshold of 8 times the smallest derivative over all directions is counted,
-  then summed over a 5x5 window.
-- **E8. Selection.** The output pixel is the average of the candidates from the directions whose
-  homogeneity is at least 7/8 of the maximum.
+  along the row, the column and two diagonals from nearby green samples in that direction. Except
+  along the line with two greens on each side, a correction is added from same-color (red or blue)
+  samples along it. Each estimate is limited to the range of the six surrounding green samples.
+- **E5. Red and blue from color differences.** In each direction's candidate, missing red and blue
+  values are found by interpolating the differences red minus green and blue minus green, then adding
+  green back. The pixels used are not always on that direction's own line: some steps use the row or
+  the column, and two steps choose between these by how little green, or a color difference, changes.
+- **E6. Refinement.** Two further passes recompute green from the red and blue estimates of the
+  previous pass in three of the four directions, then repeat E5. The results of the first pass are
+  kept too, which makes eight candidates.
+- **E7. Homogeneity.** Each candidate is converted to CIELAB, as published (the
+  claim analysis was made for a YPbPr-like space; no verdict turned on the choice). A second difference
+  along its direction is squared and added up, with some lightness mixed into a\* and b\*. For each pixel
+  the number of pixels in a 3x3 window, itself included, whose result is at or below a threshold of 8
+  times the smallest one over all candidates is counted, then summed over a 5x5 window.
+- **E8. Selection.** Of each direction's two candidates, the one with the lower homogeneity is dropped.
+  The output pixel is the average of the candidates whose homogeneity is at least the maximum less
+  the whole part of an eighth of it.
 - **E9. Optional false color suppression.** A median filter over the color differences (red minus
   green, blue minus green) of the finished image, with green added back.
 - **E10. Fast preview.** For on-screen preview only, each 3x3 block of the mosaic (every such block
