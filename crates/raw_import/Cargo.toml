@@ -14,3 +14,6 @@ workspace = true
 [dependencies]
 editor_core = { path = "../editor_core" }
 thiserror = "2"
+
+[dev-dependencies]
+test_files = { path = "../test_files" }

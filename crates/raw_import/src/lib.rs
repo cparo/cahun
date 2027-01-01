@@ -18,8 +18,6 @@ mod raf;
 mod reader;
 mod sensor;
 mod tags;
-#[cfg(test)]
-mod test_file;
 mod tiff;
 
 use std::fs::File;
@@ -30,6 +28,8 @@ use editor_core::metadata::Metadata;
 use editor_core::sensor::SensorValues;
 
 pub use error::RawError;
+#[cfg(test)]
+use test_files::raw as test_file;
 
 /// The largest file that is read, to keep memory use bounded. An X-E3 raw file is about 50 MB.
 const MAX_FILE_BYTES: u64 = 1 << 30;

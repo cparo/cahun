@@ -13,7 +13,11 @@ workspace = true
 
 [dependencies]
 anyhow = "=1.0.105"
+edit_files = { path = "../edit_files" }
 editor_core = { path = "../editor_core" }
 image_export = { path = "../image_export" }
 lexopt = "=0.3.2"
 raw_import = { path = "../raw_import" }
+
+[dev-dependencies]
+test_files = { path = "../test_files" }

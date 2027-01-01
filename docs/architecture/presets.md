@@ -92,6 +92,10 @@ removed edit, setting, method or version, a wrong type, a value out of range, or
 
 - All mistakes that can be found must be listed at once, each with its line, what is wrong and what is allowed. An unknown
   name or version must be said to come perhaps from a newer Cahun.
+- Reading must ask the `toml` crate's own values for each setting by name, and must not use `serde`. The names asked for are the
+  names allowed.
+- When the TOML is invalid, only the first error on each line must be listed. An edit's settings must not be checked when its
+  version is unknown.
 - The command line must create no image and fail.
 - The window must ask whether to skip every faulty edit or not use the preset. Skipping a faulty sensor stage setting uses its
   default. Where a newer version of a removed one exists, using it must be a third choice.
@@ -101,7 +105,8 @@ removed edit, setting, method or version, a wrong type, a value out of range, or
 - Reading a preset must never change its file.
 
 ([ADR-0055](../adrs/0055-a-mistake-in-a-preset-stops-the-command-line-and.md), [ADR-0058](../adrs/0058-a-released-edit-setting-or-version-may-be-removed.md),
-[ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md))
+[ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md),
+[ADR-0112](../adrs/0112-presets-are-read-setting-by-setting-without-serde.md))
 
 ## Fallbacks
 

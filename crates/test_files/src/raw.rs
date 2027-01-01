@@ -1,5 +1,8 @@
 //! Builds small made-up raw files for the tests, so that no real photo is needed.
 
+/// What every one of Fujifilm's raw files starts with.
+const MAGIC: &[u8] = b"FUJIFILMCCD-RAW ";
+
 /// One field to put in a directory.
 pub struct Entry {
     tag: u16,
@@ -216,7 +219,7 @@ pub fn raf_with_preview(preview: &[u8]) -> Vec<u8> {
     rest.extend(values);
     let sensor = tiff(&[Entry::long(0xf000, sensor_at)], 0, &rest);
 
-    let mut out = crate::raf::MAGIC.to_vec();
+    let mut out = MAGIC.to_vec();
     out.extend(b"0201AB000000");
     out.extend(b"X-E3");
     out.resize(0x3c, 0);

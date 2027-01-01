@@ -205,7 +205,7 @@ impl Fields<'_, '_> {
 mod tests {
     use std::error::Error;
 
-    use editor_core::develop::develop;
+    use editor_core::develop::{SensorStage, develop};
 
     use super::*;
     use crate::raf::read_sensor_values;
@@ -354,7 +354,7 @@ mod tests {
                 file[at] = value;
                 // Either result is right; a panic or endless loop is not.
                 if let Ok(sensor) = read_sensor_values(&file) {
-                    let image = develop(&sensor);
+                    let image = develop(&sensor, &SensorStage::default());
                     assert!(image.pixels().iter().flatten().all(|v| v.is_finite()));
                 }
             }

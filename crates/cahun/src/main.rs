@@ -1,28 +1,32 @@
 //! Cahun, an old-school photo editor. One program serves both uses: editing in a window, and
 //! applying a preset to a file from the command line.
 //!
-//! So far it can turn a raw file into an image without any edits, and show its metadata. Modules:
+//! So far it can turn a raw file into an image, with or without a preset, and show its metadata. Modules:
 //!
 //! - `arguments`: what the command line asks for.
+//! - `develop`: turning a raw file into an image file.
 //! - `metadata_text`: metadata as text for a person to read.
 
 #![forbid(unsafe_code)]
 
 mod arguments;
+mod develop;
 mod metadata_text;
 
 use std::io::Write;
-use std::path::Path;
 
 use anyhow::{Context, Result};
 
 use arguments::Command;
-use editor_core::color::{encode_srgb, fit_to_srgb};
 
 fn main() -> Result<()> {
     match arguments::parse(lexopt::Parser::from_env())? {
-        Command::Develop { raw, output } => develop(&raw, &output)?,
-        Command::Edit => println!("Cahun cannot edit photographs yet."),
+        Command::Develop {
+            raw,
+            preset,
+            output,
+        } => develop::develop(&raw, preset.as_deref(), &output)?,
+        Command::Edit => println!("Cahun has no window yet. `cahun --help` lists what it can do."),
         Command::Help => print!("{}", arguments::HELP),
         Command::Metadata(path) => {
             let metadata = raw_import::read_metadata(&path)
@@ -34,13 +38,4 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// Turns the raw file at `raw` into a TIFF file at `output`, which must not exist yet.
-fn develop(raw: &Path, output: &Path) -> Result<()> {
-    let sensor = raw_import::read_sensor_values(raw)
-        .with_context(|| format!("cannot develop {}", raw.display()))?;
-    let image = encode_srgb(fit_to_srgb(editor_core::develop::develop(&sensor)));
-    image_export::write_tiff(output, &image)
-        .with_context(|| format!("cannot create {}", output.display()))
 }

@@ -1,19 +1,36 @@
-//! The sensor stage: the steps from sensor values to an upright color image that edits can work on. So
-//! far there are no settings to choose.
+//! The sensor stage: the steps from sensor values to an upright color image that edits can work on.
 
 use crate::color::to_oklab;
 use crate::demosaic::average_same_color;
 use crate::image::{Image, LinearCamera, Oklab};
 use crate::sensor::{SensorValues, TILE, WhiteBalance};
 
-/// Turns sensor values into a color image, with the camera's own white balance and brightness.
+/// The settings of the sensor stage.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SensorStage {
+    /// Which light is made neutral.
+    pub white_balance: WhiteBalanceSetting,
+}
+
+/// How the white balance is chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum WhiteBalanceSetting {
+    /// The levels the camera recorded, used exactly.
+    #[default]
+    AsShot,
+}
+
+/// Turns sensor values into a color image with these settings.
 ///
 /// Highlights are limited to the lowest level at which any of the camera's colors is full, so that
 /// blown ones come out neutral. After that the image is brightened by the dynamic range push, so it
 /// can hold values brighter than white. It is turned upright.
-pub fn develop(sensor: &SensorValues) -> Image<Oklab> {
+pub fn develop(sensor: &SensorValues, settings: &SensorStage) -> Image<Oklab> {
     let calibration = sensor.calibration();
-    let camera = limit_highlights(demosaic(sensor), &calibration.white_balance);
+    let white_balance = match settings.white_balance {
+        WhiteBalanceSetting::AsShot => calibration.white_balance,
+    };
+    let camera = limit_highlights(demosaic(sensor, &white_balance), &white_balance);
     let image = calibration.colors.to_linear_srgb(camera);
     let gain = calibration.dynamic_range_push.exp2();
     let brightened = image.map(|pixel| pixel.map(|value| value * gain));
@@ -27,19 +44,23 @@ fn amplification(levels: &WhiteBalance) -> [f32; 3] {
 }
 
 /// Balances the sensor values, then finds the missing colors.
-fn demosaic(sensor: &SensorValues) -> Image<LinearCamera> {
+fn demosaic(sensor: &SensorValues, white_balance: &WhiteBalance) -> Image<LinearCamera> {
     let crop = sensor.crop();
-    let pixels = average_same_color(&balance(sensor), crop, &sensor.calibration().layout);
+    let pixels = average_same_color(
+        &balance(sensor, white_balance),
+        crop,
+        &sensor.calibration().layout,
+    );
     Image::from_complete_rows(crop.width, pixels)
 }
 
 /// The values inside the crop with the black level subtracted, scaled so that a full green pixel is
 /// 1, and with the white balance applied. Values are not limited: noise can be below zero, and full
 /// red and blue pixels are usually above 1.
-fn balance(sensor: &SensorValues) -> Vec<f32> {
+fn balance(sensor: &SensorValues, white_balance: &WhiteBalance) -> Vec<f32> {
     let calibration = sensor.calibration();
     let crop = sensor.crop();
-    let amplify = amplification(&calibration.white_balance);
+    let amplify = amplification(white_balance);
     let white = f32::from(calibration.white_level);
     // The black level and the scale of each pixel of the tile.
     let tile: [[(f32, f32); TILE]; TILE] = std::array::from_fn(|row| {
@@ -92,6 +113,11 @@ mod tests {
         width: 8,
         height: 7,
     };
+
+    /// Develops with the default settings.
+    fn develop(sensor: &SensorValues) -> Image<Oklab> {
+        super::develop(sensor, &SensorStage::default())
+    }
 
     /// A sensor where each filter color recorded one value everywhere, and 0 outside the crop.
     fn sensor(
@@ -206,7 +232,7 @@ mod tests {
     fn test_balance_uses_the_black_level_of_each_pixel() -> Result<(), Box<dyn Error>> {
         let mut calibration = calibration()?;
         calibration.black_levels[4][5] = 2600;
-        let balanced = balance(&sensor(calibration, [2600; 3])?);
+        let balanced = balance(&sensor(calibration, [2600; 3])?, &calibration.white_balance);
         assert_eq!(balanced[0], 0.0);
         assert!(balanced[1..6].iter().all(|value| *value > 0.1));
         Ok(())
