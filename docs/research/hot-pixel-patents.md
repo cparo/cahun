@@ -425,6 +425,9 @@ text, OCR** from page images. Independent claims 1 (apparatus), 11 (system), 16 
 | "determining that the pixel forms a feature of the region" | Met by H3: a touching pixel is also raised above its own color nearby, so the brightness belongs to the scene |
 | "determining that the pixel is correct in response to the pixel forming the feature of the region, wherein the feature includes a peak of the region or a valley of the region" | Met by H3, which then keeps the pixel. "Peak" is not defined in the claim. The description uses it as H3 does: "If it is detected that a signal peak is also present in the other channels, then no correction of the central pixel 470 is applied" |
 
+- Claim 19, which depends on claim 18, adds that "pixels adjacent to the single-color pixel but belonging to
+  other color channels of pixels are utilized in determining whether the single-color pixel is defective".
+  H3 looks at touching pixels of any color, so this is close to it too.
 - Claim 20 has "a detector", "a corrector" and "a determiner", where the corrector will "leave the pixel
   uncorrected in response to the determiner indicating that the pixel is correct": met by H1, H4 and H3, if
   software on a computer is "An apparatus". The description allows "hardware, software, firmware".
@@ -1271,7 +1274,7 @@ extended mode. About ten links each, no total.
 | USPTO | patent PDF 8854511 | scanned images; no PDF renderer on the machine |
 | USPTO (claim stage) | patent PDFs, read whole as page images: 7580589, 7590301, 7671909, 7683948, 7796806, 7929798, 8035704, 8134616, 8154632, 8885077, 8902336, 9077873, 9094565, 9124832, 9179038, 10404930, 10404931, 10417747, 12244979, 12634601, 12713149, 12776013 | claims read; 12776013 loaded on a second try |
 | USPTO (claim stage) | patent PDF 12348885 | loaded, not read; its claims were taken from Google Patents |
-| USPTO (claim stage) | patent PDFs 8953882 (C13), 9131196 (C97) | not obtained: aborted 3 times; over the 10 MB limit |
+| USPTO (claim stage) | patent PDFs 8953882 (C13), 9131196 (C97) | not obtained: aborted 3 times; over the 10 MB limit. Four later direct downloads, two each, were cut off by the server after about 60 seconds, partway through |
 | EPO publication server (claim stage) | EP4241438 B1 (twice: claims, description), EP2373048 B1 | claims quoted |
 | GP page (claim stage, one at a time) | US7920186 (twice), US8036483, US8971659, US8976161, US9762827, US9779490, US12348885, US12684261, CN107248147, KR101444850, JP6095350, with the later parts of long pages | claims quoted; no refusal |
 | GP page (claim stage) | US8953882 (twice), US9131196 | page text ends before the claims |
@@ -1302,7 +1305,7 @@ to one of these sites, the facts came from the search tool's summary, not a fetc
 - **C45 claim 8** is kept out only by "configuring an image sensor". Decide whether that gap is enough.
 - **The design leaves open** whose brightness sets H1's noise, whether the noise curve is one or one per
   color, how H2 measures it, and whether H4's median includes the hot pixel. Settle these first.
-- **Deferred: C13 and C97.** Open the linked PDFs and compare all independent claims, C13 before H2 is built.
+- **Deferred: C13 and C97.** Automated downloads are cut off partway. Open the linked PDFs in a browser and compare all independent claims, C13 before H2 is built.
 - **Claim wording.** 24 verdicts rest only on a paraphrase: C6, C8, C9, C15, C16, C18, C29, C31a, C36, C43,
   C44, C48, C53, C61a, C61b, C63f, C63g, C67, C73, C76, C84, C85, C86, C87. Of these, C8, C48, C67, C84 and
   C85 paraphrase a machine translation. C49 is an exact quote of one.
