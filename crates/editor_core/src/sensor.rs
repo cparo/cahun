@@ -7,8 +7,8 @@ use crate::error::SensorError;
 /// The rows and columns after which a color filter layout repeats.
 pub const TILE: usize = 6;
 
-/// The largest plausible exposure bias, in stops either way.
-const MAX_EXPOSURE_BIAS: f32 = 10.0;
+/// The largest plausible dynamic range push, in stops either way.
+const MAX_DYNAMIC_RANGE_PUSH: f32 = 10.0;
 
 /// The color of the filter over one pixel of the sensor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +78,20 @@ pub struct WhiteBalance {
     pub blue: f32,
 }
 
-/// What the numbers from the sensor mean.
+/// How far to turn an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// Not at all.
+    None,
+    /// A quarter turn clockwise.
+    Clockwise,
+    /// Half a turn.
+    Half,
+    /// A quarter turn counterclockwise.
+    Counterclockwise,
+}
+
+/// What the numbers from the sensor mean, and how the camera was held.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Calibration {
     /// Which color each pixel records.
@@ -92,9 +105,12 @@ pub struct Calibration {
     pub white_balance: WhiteBalance,
     /// The camera's colors.
     pub colors: CameraColors,
-    /// How much brighter the camera recorded the scene than it is meant to look, in stops. Below
-    /// zero when the camera held back exposure to protect the highlights.
-    pub exposure_bias: f32,
+    /// How much to brighten the image, in stops, to make up for a sensor exposed darker to protect
+    /// highlights. It is not exposure compensation, the photographer's own choice, which changes
+    /// nothing here.
+    pub dynamic_range_push: f32,
+    /// How to turn the image upright.
+    pub turn: Turn,
 }
 
 /// The numbers the camera's sensor recorded, one color for each pixel, exactly as recorded.
@@ -140,8 +156,10 @@ impl SensorValues {
             return Err(SensorError::BadWhiteBalance);
         }
         // Written so that it also rejects NaN.
-        if !(-MAX_EXPOSURE_BIAS..=MAX_EXPOSURE_BIAS).contains(&calibration.exposure_bias) {
-            return Err(SensorError::BadExposureBias);
+        if !(-MAX_DYNAMIC_RANGE_PUSH..=MAX_DYNAMIC_RANGE_PUSH)
+            .contains(&calibration.dynamic_range_push)
+        {
+            return Err(SensorError::BadDynamicRangePush);
         }
         Ok(Self {
             values,
@@ -210,7 +228,8 @@ pub(crate) mod tests {
                 [-0.9689, 1.8758, 0.0415],
                 [0.0557, -0.2040, 1.0570],
             ])?,
-            exposure_bias: 0.0,
+            dynamic_range_push: 0.0,
+            turn: Turn::None,
         })
     }
 
@@ -264,12 +283,12 @@ pub(crate) mod tests {
             balance.white_balance.blue = level;
             assert_eq!(make(balance), Err(SensorError::BadWhiteBalance), "{level}");
         }
-        for exposure_bias in [-11.0, f32::NAN] {
-            let bias = Calibration {
-                exposure_bias,
+        for dynamic_range_push in [-11.0, f32::NAN] {
+            let push = Calibration {
+                dynamic_range_push,
                 ..good
             };
-            assert_eq!(make(bias), Err(SensorError::BadExposureBias));
+            assert_eq!(make(push), Err(SensorError::BadDynamicRangePush));
         }
         Ok(())
     }

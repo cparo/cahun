@@ -20,9 +20,9 @@ pub enum SensorError {
     /// A white balance level is zero or not a number.
     #[error("a white balance level is not above zero")]
     BadWhiteBalance,
-    /// The exposure bias is not a plausible number of stops.
-    #[error("the exposure bias is out of range")]
-    BadExposureBias,
+    /// The dynamic range push is not a plausible number of stops.
+    #[error("the dynamic range push is out of range")]
+    BadDynamicRangePush,
     /// The camera's colors cannot be converted to a standard color space.
     #[error("the camera's color matrix cannot be inverted")]
     BadColors,

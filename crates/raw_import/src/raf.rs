@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use editor_core::metadata::{Metadata, Name, Place, Value};
-use editor_core::sensor::SensorValues;
+use editor_core::sensor::{SensorValues, Turn};
 
 use crate::error::RawError;
 use crate::reader::{ByteOrder, Reader, data, text_or_data};
@@ -18,6 +18,9 @@ const PARTS_AT: usize = 0x54;
 
 /// Where the header names the camera model.
 const MODEL_AT: usize = 0x1c;
+/// The tag of the field that says how the camera was held.
+const ORIENTATION: u16 = 0x0112;
+
 /// The bytes set aside for the camera model, which ends in zeros.
 const MODEL_LENGTH: usize = 32;
 
@@ -42,8 +45,8 @@ pub fn read_metadata(file: &[u8]) -> Result<Metadata, RawError> {
     reader.finish()
 }
 
-/// Reads the sensor values of the RAF file whose whole content is `file`. Metadata that they do not
-/// need is not read, so damage to it does not matter here.
+/// Reads the sensor values of the RAF file whose whole content is `file`. Damage to
+/// metadata that they do not need does not matter here.
 pub fn read_sensor_values(file: &[u8]) -> Result<SensorValues, RawError> {
     if !file.starts_with(MAGIC) {
         return Err(RawError::NotSupported);
@@ -62,7 +65,43 @@ pub fn read_sensor_values(file: &[u8]) -> Result<SensorValues, RawError> {
     let block = part(&mut reader, 2, "the block of sensor values")?;
     read_directory(&mut reader, &directory)?;
     tiff::read(&mut reader, block.clone(), Place::SensorValues, 0)?;
-    sensor::read(&reader, &block)
+    let turn = read_turn(file, part(&mut reader, 0, "the embedded preview")?)?;
+    sensor::read(&reader, &block, turn)
+}
+
+/// How to turn the photo upright, which only the embedded preview that fills `preview` records.
+/// Without an orientation the photo is taken to be upright.
+fn read_turn(file: &[u8], preview: Range<usize>) -> Result<Turn, RawError> {
+    if preview.is_empty() {
+        return Ok(Turn::None);
+    }
+    let position = preview.start;
+    let mut reader = Reader::new(file);
+    let result = jpeg::read(&mut reader, preview, Place::EmbeddedPreview, 0);
+    let name = tags::Table::Image.name(ORIENTATION);
+    let orientation = reader.fields().iter().find(|field| {
+        field.place == Place::EmbeddedPreview
+            && matches!(field.name, Name::Known(known) if Some(known) == name)
+    });
+    let Some(orientation) = orientation else {
+        // Damage may be what hides it.
+        return result.map(|()| Turn::None);
+    };
+    // The meaning of the codes is from the Exif standard.
+    match &orientation.value {
+        Value::Integers(codes) => match codes[..] {
+            [1] => Ok(Turn::None),
+            [3] => Ok(Turn::Half),
+            [6] => Ok(Turn::Clockwise),
+            [8] => Ok(Turn::Counterclockwise),
+            [2 | 4 | 5 | 7] => Err(RawError::Mirrored),
+            _ => Err(RawError::damaged("its orientation is unknown", position)),
+        },
+        _ => Err(RawError::damaged(
+            "its orientation is not a number",
+            position,
+        )),
+    }
 }
 
 /// Reads the fields at fixed positions in the header. Its other bytes are left unclaimed, so any
@@ -141,7 +180,7 @@ fn directory_value(tag: u16, bytes: &[u8]) -> Value {
             .map(|pair| ByteOrder::Big.signed(pair))
     };
     match tag {
-        // Exposure bias.
+        // Dynamic range push.
         0x9650 if bytes.len() == 4 => {
             let pair: Vec<i64> = numbers().collect();
             Value::Fractions(vec![(pair[0], pair[1])])
@@ -194,8 +233,12 @@ mod tests {
             "Full sensor size (height, width)",
         );
         assert_eq!(size, Some(&Value::Integers(vec![4, 6])));
-        let bias = known(&metadata, Place::RawFile, "Raw exposure bias (stops)");
-        assert_eq!(bias, Some(&Value::Fractions(vec![(-172, 100)])));
+        let push = known(
+            &metadata,
+            Place::RawFile,
+            "Dynamic range push (stops, negated)",
+        );
+        assert_eq!(push, Some(&Value::Fractions(vec![(-172, 100)])));
         let artist = known(&metadata, Place::EmbeddedPreview, "Photographer");
         assert_eq!(artist, Some(&text("A. Tester")));
         let time = known(&metadata, Place::EmbeddedPreview, "Exposure time (s)");

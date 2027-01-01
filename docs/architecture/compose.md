@@ -6,6 +6,7 @@ The sensor stage must end by turning the image upright, by whole quarter turns, 
 
 - It must be applied in the window and on the command line alike, and must move pixels without changing them.
 - It is not an edit, and a preset must not hold it.
+- A raw file that records no orientation must be taken to be upright. One that records a mirrored photo must be refused.
 - Everything after it, including the edit chain and every stored position, must use the upright photo.
 
 ([ADR-0050](../adrs/0050-photos-are-turned-upright-at-the-end-of-the-sensor.md))

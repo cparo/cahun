@@ -6,7 +6,7 @@ use std::ops::Range;
 use editor_core::color::CameraColors;
 use editor_core::metadata::{Name, Place, Value};
 use editor_core::sensor::{
-    Calibration, Crop, FilterColor, FilterLayout, SensorValues, TILE, WhiteBalance,
+    Calibration, Crop, FilterColor, FilterLayout, SensorValues, TILE, Turn, WhiteBalance,
 };
 
 use crate::error::RawError;
@@ -42,8 +42,12 @@ struct Fields<'r, 'a> {
 }
 
 /// Reads the sensor values that fill part of `block`, given a `reader` that has already read the
-/// fields of the raw file's directory and of `block`.
-pub fn read(reader: &Reader<'_>, block: &Range<usize>) -> Result<SensorValues, RawError> {
+/// fields of the raw file's directory and of `block`. The photo needs this `turn` to be upright.
+pub fn read(
+    reader: &Reader<'_>,
+    block: &Range<usize>,
+    turn: Turn,
+) -> Result<SensorValues, RawError> {
     let fields = Fields {
         reader,
         position: block.start,
@@ -83,7 +87,8 @@ pub fn read(reader: &Reader<'_>, block: &Range<usize>) -> Result<SensorValues, R
         white_level: WHITE_LEVEL,
         white_balance: WhiteBalance { red, green, blue },
         colors: CameraColors::from_xyz_to_camera(XYZ_TO_CAMERA)?,
-        exposure_bias: fields.exposure_bias()?,
+        dynamic_range_push: fields.dynamic_range_push()?,
+        turn,
     };
     Ok(SensorValues::new(values, width, crop, calibration)?)
 }
@@ -184,12 +189,12 @@ impl Fields<'_, '_> {
         Ok(FilterLayout::new(tile(colors))?)
     }
 
-    /// The exposure bias, in stops.
-    fn exposure_bias(&self) -> Result<f32, RawError> {
+    /// The dynamic range push, in stops. The file records it as a negative number.
+    fn dynamic_range_push(&self) -> Result<f32, RawError> {
         let name = tags::raf(0x9650);
         match self.value(Place::RawFile, name)? {
             Value::Fractions(fractions) if fractions.len() == 1 && fractions[0].1 != 0 => {
-                Ok((fractions[0].0 as f64 / fractions[0].1 as f64) as f32)
+                Ok((-fractions[0].0 as f64 / fractions[0].1 as f64) as f32)
             }
             _ => Err(self.wrong(name)),
         }
@@ -204,7 +209,7 @@ mod tests {
 
     use super::*;
     use crate::raf::read_sensor_values;
-    use crate::test_file;
+    use crate::test_file::{self, Entry};
 
     #[test]
     fn test_read_sensor_values_decodes_values_and_description() -> Result<(), Box<dyn Error>> {
@@ -228,7 +233,8 @@ mod tests {
             blue: 1000.0,
         };
         assert_eq!(calibration.white_balance, balance);
-        assert_eq!(calibration.exposure_bias, -1.72);
+        assert_eq!(calibration.dynamic_range_push, 1.72);
+        assert_eq!(calibration.turn, Turn::None);
         Ok(())
     }
 
@@ -249,6 +255,57 @@ mod tests {
             .collect();
         let expected = ["RBGBRG", "GGRGGB", "GGBGGR", "BRGRBG", "GGBGGR", "GGRGGB"];
         assert_eq!(rows, expected);
+        Ok(())
+    }
+
+    /// A raw file whose preview has only this orientation code.
+    fn with_orientation(code: u16) -> Vec<u8> {
+        let exif = test_file::tiff(&[Entry::short(0x0112, code)], 0, &[]);
+        test_file::raf_with_preview(&test_file::jpeg(&exif, &[]))
+    }
+
+    #[test]
+    fn test_read_sensor_values_finds_how_to_turn_the_photo() -> Result<(), Box<dyn Error>> {
+        for (code, turn) in [
+            (1, Turn::None),
+            (3, Turn::Half),
+            (6, Turn::Clockwise),
+            (8, Turn::Counterclockwise),
+        ] {
+            let sensor = read_sensor_values(&with_orientation(code))?;
+            assert_eq!(sensor.calibration().turn, turn, "code {code}");
+        }
+        // No preview at all.
+        let sensor = read_sensor_values(&test_file::raf_with_preview(&[]))?;
+        assert_eq!(sensor.calibration().turn, Turn::None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_sensor_values_refuses_mirrored_and_unknown_orientations() {
+        for code in [2, 4, 5, 7] {
+            let result = read_sensor_values(&with_orientation(code));
+            assert!(matches!(result, Err(RawError::Mirrored)), "{code}");
+        }
+        for code in [0, 9, 65535] {
+            let result = read_sensor_values(&with_orientation(code));
+            assert!(matches!(result, Err(RawError::Damaged { .. })), "{code}");
+        }
+    }
+
+    #[test]
+    fn test_read_sensor_values_needs_only_the_orientation_from_the_preview()
+    -> Result<(), Box<dyn Error>> {
+        let exif = test_file::tiff(&[Entry::short(0x0112, 6)], 0, &[]);
+        let mut preview = test_file::jpeg(&exif, &[]);
+        // Cut off after the orientation.
+        preview.truncate(preview.len() - 8);
+        let sensor = read_sensor_values(&test_file::raf_with_preview(&preview))?;
+        assert_eq!(sensor.calibration().turn, Turn::Clockwise);
+        // Cut off before it, so that nobody can tell.
+        preview.truncate(20);
+        let result = read_sensor_values(&test_file::raf_with_preview(&preview));
+        assert!(matches!(result, Err(RawError::Damaged { .. })));
         Ok(())
     }
 

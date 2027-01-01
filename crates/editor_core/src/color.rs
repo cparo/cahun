@@ -1,7 +1,7 @@
 //! Color spaces and the conversions between them.
 
 use crate::error::SensorError;
-use crate::image::{EncodedSrgb, LinearCamera, LinearSrgb, RgbImage};
+use crate::image::{EncodedSrgb, Image, LinearCamera, LinearSrgb, Oklab};
 
 /// Three rows of three numbers that turn one kind of color into another.
 type Matrix = [[f64; 3]; 3];
@@ -12,6 +12,39 @@ const SRGB_TO_XYZ: Matrix = [
     [0.2126, 0.7152, 0.0722],
     [0.0193, 0.1192, 0.9505],
 ];
+
+/// Linear sRGB to the responses of the eye's three kinds of cone, as Oklab models them. These four
+/// matrices are those its author published (<https://bottosson.github.io/posts/oklab/>).
+const SRGB_TO_CONES: [[f32; 3]; 3] = [
+    [0.412_221_46, 0.536_332_55, 0.051_445_995],
+    [0.211_903_5, 0.680_699_5, 0.107_396_96],
+    [0.088_302_46, 0.281_718_85, 0.629_978_7],
+];
+
+/// The cube roots of the cone responses to Oklab.
+const CONE_ROOTS_TO_OKLAB: [[f32; 3]; 3] = [
+    [0.210_454_26, 0.793_617_8, -0.004_072_047],
+    [1.977_998_5, -2.428_592_2, 0.450_593_7],
+    [0.025_904_037, 0.782_771_77, -0.808_675_77],
+];
+
+/// Oklab to the cube roots of the cone responses.
+const OKLAB_TO_CONE_ROOTS: [[f32; 3]; 3] = [
+    [1.0, 0.396_337_78, 0.215_803_76],
+    [1.0, -0.105_561_346, -0.063_854_17],
+    [1.0, -0.089_484_18, -1.291_485_5],
+];
+
+/// The cone responses to linear sRGB.
+const CONES_TO_SRGB: [[f32; 3]; 3] = [
+    [4.076_741_7, -3.307_711_6, 0.230_969_94],
+    [-1.268_438, 2.609_757_4, -0.341_319_38],
+    [-0.004_196_086_3, -0.703_418_6, 1.707_614_7],
+];
+
+/// How far outside 0 to 1 a linear value may be from rounding alone. Without this, rounding could push
+/// a strong blue out of range and cost it much of its chroma.
+const ROUNDING: f32 = 1e-5;
 
 /// How one camera model's colors relate to standard ones.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,8 +73,146 @@ impl CameraColors {
     }
 
     /// Converts white-balanced camera colors to sRGB, still linear.
-    pub(crate) fn to_linear_srgb(self, image: RgbImage<LinearCamera>) -> RgbImage<LinearSrgb> {
-        image.map(|[r, g, b]| self.to_srgb.map(|row| row[0] * r + row[1] * g + row[2] * b))
+    pub(crate) fn to_linear_srgb(self, image: Image<LinearCamera>) -> Image<LinearSrgb> {
+        image.map(|pixel| apply(&self.to_srgb, pixel))
+    }
+}
+
+/// The color that a matrix turns this one into.
+fn apply(matrix: &[[f32; 3]; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
+    matrix.map(|row| row[0] * x + row[1] * y + row[2] * z)
+}
+
+/// Converts linear sRGB to Oklab. No value is limited.
+pub(crate) fn to_oklab(image: Image<LinearSrgb>) -> Image<Oklab> {
+    image.map(oklab_from_srgb)
+}
+
+/// The Oklab color of one linear sRGB color, which may lie outside sRGB.
+fn oklab_from_srgb(srgb: [f32; 3]) -> [f32; 3] {
+    apply(
+        &CONE_ROOTS_TO_OKLAB,
+        apply(&SRGB_TO_CONES, srgb).map(f32::cbrt),
+    )
+}
+
+/// The linear sRGB color of one Oklab color. Colors outside sRGB give values below 0 or above 1.
+pub(crate) fn srgb_from_oklab(oklab: [f32; 3]) -> [f32; 3] {
+    apply(
+        &CONES_TO_SRGB,
+        apply(&OKLAB_TO_CONE_ROOTS, oklab).map(|root| root * root * root),
+    )
+}
+
+/// Converts a finished image to linear sRGB for export, with every value from 0 to 1.
+///
+/// A color outside sRGB keeps its lightness and hue, and its chroma is lowered only until it just
+/// fits. Lightness above white becomes white, and below black, black. Other colors do not change.
+pub fn fit_to_srgb(image: Image<Oklab>) -> Image<LinearSrgb> {
+    image.map(fit_color)
+}
+
+/// [`fit_to_srgb`] for one color.
+fn fit_color([lightness, a, b]: [f32; 3]) -> [f32; 3] {
+    let limited = |srgb: [f32; 3]| srgb.map(|value| value.clamp(0.0, 1.0));
+    let unchanged = srgb_from_oklab([lightness, a, b]);
+    let range = -ROUNDING..=1.0 + ROUNDING;
+    if unchanged.iter().all(|value| range.contains(value)) {
+        return limited(unchanged);
+    }
+    if lightness >= 1.0 {
+        return [1.0; 3];
+    }
+    if lightness <= 0.0 {
+        return [0.0; 3];
+    }
+    let share = strongest_share([lightness, a, b]) as f32;
+    // Only rounding is left to limit.
+    limited(srgb_from_oklab([lightness, share * a, share * b]))
+}
+
+/// The largest share of this color's chroma, from 0 to 1, with which it fits sRGB. Its lightness must be
+/// between 0 and 1.
+///
+/// Going from gray to a strong color, a value can leave the range and come back, most of all near
+/// blue. So this starts at the full chroma and goes down from crossing to crossing.
+fn strongest_share([lightness, a, b]: [f32; 3]) -> f64 {
+    let lightness = f64::from(lightness);
+    // How fast each cone root changes with the share.
+    let slopes = OKLAB_TO_CONE_ROOTS
+        .map(|row| f64::from(row[1]) * f64::from(a) + f64::from(row[2]) * f64::from(b));
+    // Red, green and blue are each a cubic in the share. These are its coefficients, constant first.
+    let cubics = CONES_TO_SRGB.map(|row| {
+        let sum = |power: i32| -> f64 {
+            let terms = row.iter().zip(slopes);
+            terms
+                .map(|(cone, slope)| f64::from(*cone) * slope.powi(power))
+                .sum()
+        };
+        [
+            sum(0) * lightness.powi(3),
+            sum(1) * 3.0 * lightness.powi(2),
+            sum(2) * 3.0 * lightness,
+            sum(3),
+        ]
+    });
+    let rounding = f64::from(ROUNDING);
+    let mut share = 1.0;
+    loop {
+        let before = share;
+        for cubic in &cubics {
+            let value = evaluate(cubic, share);
+            if value < -rounding {
+                share = last_crossing(cubic, -rounding, share);
+            } else if value > 1.0 + rounding {
+                share = last_crossing(cubic, 1.0 + rounding, share);
+            }
+        }
+        // Each round that changes the share passes a crossing, of which the cubics have few.
+        if share == before {
+            return share;
+        }
+    }
+}
+
+/// The value of a cubic, given its coefficients with the constant first.
+fn evaluate([c0, c1, c2, c3]: &[f64; 4], at: f64) -> f64 {
+    c0 + at * (c1 + at * (c2 + at * c3))
+}
+
+/// The last place before `end` where the cubic crosses `bound`, which lies between its values at 0 and at
+/// `end`. The place returned is on the near side, where the cubic has not crossed it yet.
+fn last_crossing(cubic: &[f64; 4], bound: f64, end: f64) -> f64 {
+    let above = evaluate(cubic, end) > bound;
+    let beyond = |at: f64| (evaluate(cubic, at) > bound) == above;
+    // Between the places where its slope is zero, the cubic crosses the bound at most once.
+    let [_, c1, c2, c3] = *cubic;
+    let root = (c2 * c2 - 3.0 * c1 * c3).max(0.0).sqrt();
+    // Written so that it loses no precision when the cubic is nearly flat.
+    let q = -(c2 + root.copysign(c2));
+    let mut turns = [q / (3.0 * c3), c1 / q].map(|at| if at > 0.0 && at < end { at } else { 0.0 });
+    turns.sort_by(|one, other| other.total_cmp(one));
+    let mut high = end;
+    let mut low = 0.0;
+    for turn in turns {
+        if beyond(turn) {
+            high = turn;
+        } else {
+            low = turn;
+            break;
+        }
+    }
+    // Halves the range until no number lies between its ends.
+    loop {
+        let middle = (low + high) / 2.0;
+        if middle <= low || middle >= high {
+            return low;
+        }
+        if beyond(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
     }
 }
 
@@ -66,7 +237,7 @@ fn invert(m: &Matrix) -> Option<Matrix> {
 }
 
 /// Applies sRGB's tone encoding. Values below 0 and above 1 are kept.
-pub fn encode_srgb(image: RgbImage<LinearSrgb>) -> RgbImage<EncodedSrgb> {
+pub fn encode_srgb(image: Image<LinearSrgb>) -> Image<EncodedSrgb> {
     image.map(|pixel| pixel.map(encode_value))
 }
 
@@ -113,7 +284,7 @@ mod tests {
         // What this camera records for pure sRGB red, balanced so that white is (1, 1, 1).
         let to_camera = multiply(&CAMERA, &SRGB_TO_XYZ);
         let red = to_camera.map(|row| (row[0] / row.iter().sum::<f64>()) as f32);
-        let image = RgbImage::new(2, vec![[0.5; 3], red]).ok_or("no image")?;
+        let image = Image::new(2, vec![[0.5; 3], red]).ok_or("no image")?;
         let converted = colors.to_linear_srgb(image);
         for (pixel, expected) in converted.pixels().iter().zip([[0.5; 3], [1.0, 0.0, 0.0]]) {
             for (value, expected) in pixel.iter().zip(expected) {
@@ -121,6 +292,121 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    fn assert_close(actual: [f32; 3], expected: [f32; 3], tolerance: f32) {
+        for (value, wanted) in actual.iter().zip(expected) {
+            assert!(
+                (value - wanted).abs() <= tolerance,
+                "{actual:?}, not {expected:?}"
+            );
+        }
+    }
+
+    /// Every combination of these values.
+    fn grid(values: &[f32]) -> impl Iterator<Item = [f32; 3]> {
+        values.iter().flat_map(move |x| {
+            values
+                .iter()
+                .flat_map(move |y| values.iter().map(move |z| [*x, *y, *z]))
+        })
+    }
+
+    #[test]
+    fn test_oklab_from_srgb_matches_published_colors() {
+        for (srgb, oklab) in [
+            ([0.0; 3], [0.0; 3]),
+            ([1.0; 3], [1.0, 0.0, 0.0]),
+            ([1.0, 0.0, 0.0], [0.627_96, 0.224_86, 0.125_85]),
+            ([0.0, 1.0, 0.0], [0.866_44, -0.233_89, 0.179_50]),
+            ([0.0, 0.0, 1.0], [0.452_01, -0.032_46, -0.311_53]),
+        ] {
+            assert_close(oklab_from_srgb(srgb), oklab, 2e-5);
+        }
+    }
+
+    #[test]
+    fn test_srgb_from_oklab_gives_back_any_color() {
+        for srgb in grid(&[-0.5, -0.01, 0.0, 0.001, 0.2, 1.0, 1.5, 8.0]) {
+            let size = srgb
+                .iter()
+                .fold(1.0_f32, |size, value| size.max(value.abs()));
+            assert_close(srgb_from_oklab(oklab_from_srgb(srgb)), srgb, 1e-5 * size);
+        }
+    }
+
+    #[test]
+    fn test_oklab_from_srgb_keeps_gray_neutral() {
+        for gray in [0.0, 0.001, 0.18, 1.0, 3.3] {
+            let [lightness, a, b] = oklab_from_srgb([gray; 3]);
+            assert!((lightness - gray.cbrt()).abs() < 1e-5, "{gray}");
+            assert!(a.abs() < 1e-5 && b.abs() < 1e-5, "{gray}: {a}, {b}");
+        }
+    }
+
+    #[test]
+    fn test_fit_color_leaves_srgb_colors_alone() {
+        for srgb in grid(&[0.0, 1e-4, 0.01, 0.2, 0.5, 0.9, 0.9999, 1.0]) {
+            assert_close(fit_color(oklab_from_srgb(srgb)), srgb, 1e-5);
+        }
+        // Well inside, so not even rounding may differ.
+        let inside = oklab_from_srgb([0.99, 0.01, 0.01]);
+        assert_eq!(fit_color(inside), srgb_from_oklab(inside));
+    }
+
+    /// Checks that fitting this color keeps its lightness and hue, and the most chroma possible.
+    fn check_fit([lightness, a, b]: [f32; 3]) {
+        let fits = |srgb: [f32; 3]| srgb.iter().all(|value| (0.0..=1.0).contains(value));
+        let fitted = fit_color([lightness, a, b]);
+        assert!(fits(fitted), "{fitted:?}");
+        let [new_lightness, new_a, new_b] = oklab_from_srgb(fitted);
+        let at = format!("({lightness}, {a}, {b}) to ({new_lightness}, {new_a}, {new_b})");
+        assert!((new_lightness - lightness).abs() < 1e-3, "{at}");
+        let chroma = a.hypot(b);
+        // How far the new color is from the line between gray and the old one, and how far along it.
+        assert!((new_a * b - new_b * a).abs() / chroma < 1e-3, "{at}");
+        let share = (new_a * a + new_b * b) / (chroma * chroma);
+        for stronger in (0..=2000).map(|i| i as f32 / 2000.0) {
+            if stronger > share + 2e-3 {
+                let srgb = srgb_from_oklab([lightness, stronger * a, stronger * b]);
+                assert!(!fits(srgb), "{at}: {stronger} of the chroma fits too");
+            }
+        }
+    }
+
+    #[test]
+    fn test_fit_color_lowers_only_the_chroma_and_only_as_needed() {
+        for lightness in [0.1, 0.3, 0.45, 0.6, 0.8, 0.97] {
+            for degrees in (0..360).step_by(5) {
+                let (sin, cos) = (degrees as f32).to_radians().sin_cos();
+                check_fit([lightness, 0.5 * cos, 0.5 * sin]);
+            }
+        }
+    }
+
+    #[test]
+    fn test_fit_color_keeps_the_strongest_chroma_near_blue() {
+        // Toward blue, colors leave sRGB and come back before they leave it for good.
+        for blue in [0.3, 0.7, 0.9] {
+            let [lightness, a, b] = oklab_from_srgb([0.0, 0.0, blue]);
+            for change in [0.95, 0.99, 1.0, 1.01, 1.1, 1.5] {
+                for turn in [-0.02, -0.001, 0.0, 0.001, 0.02_f32] {
+                    let (sin, cos) = turn.sin_cos();
+                    let (a, b) = (change * (a * cos - b * sin), change * (a * sin + b * cos));
+                    check_fit([lightness, a, b]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_fit_color_limits_lightness_to_white_and_black() {
+        for color in [[1.0, 0.1, 0.0], [1.3, 0.0, 0.0], [2.0, -0.2, 0.3]] {
+            assert_eq!(fit_color(color), [1.0; 3], "{color:?}");
+        }
+        for color in [[0.0, 0.1, 0.0], [-0.2, 0.0, 0.0]] {
+            assert_eq!(fit_color(color), [0.0; 3], "{color:?}");
+        }
     }
 
     #[test]

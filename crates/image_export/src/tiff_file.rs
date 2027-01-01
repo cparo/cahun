@@ -2,14 +2,14 @@
 
 use std::io::{Seek, Write};
 
-use editor_core::image::{EncodedSrgb, RgbImage};
+use editor_core::image::{EncodedSrgb, Image};
 use tiff::TiffError;
 use tiff::encoder::{TiffEncoder, colortype::RGB16};
 
 use crate::error::ExportError;
 
 /// Writes `image` to `out` as a TIFF file with 16 bits for each color.
-pub fn write(out: impl Write + Seek, image: &RgbImage<EncodedSrgb>) -> Result<(), ExportError> {
+pub fn write(out: impl Write + Seek, image: &Image<EncodedSrgb>) -> Result<(), ExportError> {
     let size = |length: usize| u32::try_from(length).map_err(|_| ExportError::TooLarge);
     let (width, height) = (size(image.width())?, size(image.height())?);
     let mut encoder = TiffEncoder::new(out).map_err(failed)?;
@@ -61,7 +61,7 @@ mod tests {
         let pixels: Vec<[f32; 3]> = (0..width * height)
             .map(|at| [0, 1, 2].map(|color| ((3 * at + color) % 65536) as f32 / 65535.0))
             .collect();
-        let image = RgbImage::new(width, pixels).ok_or("no image")?;
+        let image = Image::new(width, pixels).ok_or("no image")?;
         let mut file = Cursor::new(Vec::new());
         write(&mut file, &image)?;
         file.set_position(0);

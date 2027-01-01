@@ -358,7 +358,7 @@ pub fn raf(tag: u16) -> Option<&'static str> {
         0x0130 => "Color filter arrangement",
         0x0131 => "X-Trans color filter layout",
         0x2ff0 => "White balance levels (green, red, green, blue)",
-        0x9650 => "Raw exposure bias (stops)",
+        0x9650 => "Dynamic range push (stops, negated)",
         _ => return None,
     })
 }

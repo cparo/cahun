@@ -1,27 +1,36 @@
-//! The steps from sensor values to a color image. So far there are no settings to choose.
+//! The sensor stage: the steps from sensor values to an upright color image that edits can work on. So
+//! far there are no settings to choose.
 
+use crate::color::to_oklab;
 use crate::demosaic::average_same_color;
-use crate::image::{LinearCamera, LinearSrgb, RgbImage};
-use crate::sensor::{SensorValues, TILE};
+use crate::image::{Image, LinearCamera, Oklab};
+use crate::sensor::{SensorValues, TILE, WhiteBalance};
 
 /// Turns sensor values into a color image, with the camera's own white balance and brightness.
 ///
-/// Highlights are limited to the brightness at which the sensor's green pixels are full, so that
-/// blown ones come out white. After that the image is brightened by the exposure bias, so its
-/// values can be above 1.
-pub fn develop(sensor: &SensorValues) -> RgbImage<LinearSrgb> {
+/// Highlights are limited to the lowest level at which any of the camera's colors is full, so that
+/// blown ones come out neutral. After that the image is brightened by the dynamic range push, so it
+/// can hold values brighter than white. It is turned upright.
+pub fn develop(sensor: &SensorValues) -> Image<Oklab> {
     let calibration = sensor.calibration();
-    let camera = limit_highlights(demosaic(sensor));
+    let camera = limit_highlights(demosaic(sensor), &calibration.white_balance);
     let image = calibration.colors.to_linear_srgb(camera);
-    let gain = (-calibration.exposure_bias).exp2();
-    image.map(|pixel| pixel.map(|value| value * gain))
+    let gain = calibration.dynamic_range_push.exp2();
+    let brightened = image.map(|pixel| pixel.map(|value| value * gain));
+    to_oklab(brightened).turned(calibration.turn)
+}
+
+/// How much to amplify red, green and blue for this white balance, where green stays as it is. It is
+/// also the value of a full pixel of each color after [`balance`].
+fn amplification(levels: &WhiteBalance) -> [f32; 3] {
+    [levels.red, levels.green, levels.blue].map(|level| level / levels.green)
 }
 
 /// Balances the sensor values, then finds the missing colors.
-fn demosaic(sensor: &SensorValues) -> RgbImage<LinearCamera> {
+fn demosaic(sensor: &SensorValues) -> Image<LinearCamera> {
     let crop = sensor.crop();
     let pixels = average_same_color(&balance(sensor), crop, &sensor.calibration().layout);
-    RgbImage::from_complete_rows(crop.width, pixels)
+    Image::from_complete_rows(crop.width, pixels)
 }
 
 /// The values inside the crop with the black level subtracted, scaled so that a full green pixel is
@@ -30,8 +39,7 @@ fn demosaic(sensor: &SensorValues) -> RgbImage<LinearCamera> {
 fn balance(sensor: &SensorValues) -> Vec<f32> {
     let calibration = sensor.calibration();
     let crop = sensor.crop();
-    let levels = calibration.white_balance;
-    let amplify = [levels.red, levels.green, levels.blue].map(|level| level / levels.green);
+    let amplify = amplification(&calibration.white_balance);
     let white = f32::from(calibration.white_level);
     // The black level and the scale of each pixel of the tile.
     let tile: [[(f32, f32); TILE]; TILE] = std::array::from_fn(|row| {
@@ -58,10 +66,15 @@ fn balance(sensor: &SensorValues) -> Vec<f32> {
     balanced
 }
 
-/// Limits every color to 1. Above that green is full, so the true color is not known, and what red
-/// and blue recorded on their own would tint the highlights.
-fn limit_highlights(image: RgbImage<LinearCamera>) -> RgbImage<LinearCamera> {
-    image.map(|pixel| pixel.map(|value| value.min(1.0)))
+/// Limits every color to the lowest level at which one of them is full. Above that the true color is
+/// not known, and what the others recorded on their own would tint the highlights.
+fn limit_highlights(
+    image: Image<LinearCamera>,
+    white_balance: &WhiteBalance,
+) -> Image<LinearCamera> {
+    let [red, green, blue] = amplification(white_balance);
+    let limit = red.min(green).min(blue);
+    image.map(|pixel| pixel.map(|value| value.min(limit)))
 }
 
 #[cfg(test)]
@@ -69,8 +82,9 @@ mod tests {
     use std::error::Error;
 
     use super::*;
+    use crate::color::srgb_from_oklab;
     use crate::sensor::tests::calibration;
-    use crate::sensor::{Calibration, Crop};
+    use crate::sensor::{Calibration, Crop, Turn};
 
     const CROP: Crop = Crop {
         top: 4,
@@ -97,9 +111,11 @@ mod tests {
         SensorValues::new(values, width, CROP, calibration)
     }
 
-    fn assert_all(image: &RgbImage<LinearSrgb>, expected: [f32; 3]) {
+    /// Checks that every pixel is this linear sRGB color.
+    fn assert_all(image: &Image<Oklab>, expected: [f32; 3]) {
         assert_eq!((image.width(), image.height()), (CROP.width, CROP.height));
         for pixel in image.pixels() {
+            let pixel = srgb_from_oklab(*pixel);
             for (value, expected) in pixel.iter().zip(expected) {
                 assert!((value - expected).abs() < 1e-3, "{pixel:?}, not {expected}");
             }
@@ -122,9 +138,10 @@ mod tests {
     }
 
     #[test]
-    fn test_develop_undoes_the_exposure_bias_and_keeps_highlights() -> Result<(), Box<dyn Error>> {
+    fn test_develop_applies_the_dynamic_range_push_and_keeps_highlights()
+    -> Result<(), Box<dyn Error>> {
         let calibration = Calibration {
-            exposure_bias: -2.0,
+            dynamic_range_push: 2.0,
             ..calibration()?
         };
         assert_all(
@@ -137,6 +154,51 @@ mod tests {
     #[test]
     fn test_develop_makes_blown_highlights_white() -> Result<(), Box<dyn Error>> {
         assert_all(&develop(&sensor(calibration()?, [9000; 3])?), [1.0; 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_makes_blown_highlights_neutral_whichever_color_is_full_first()
+    -> Result<(), Box<dyn Error>> {
+        let level = |red, blue| WhiteBalance {
+            red,
+            green: 200.0,
+            blue,
+        };
+        for (white_balance, limit) in [
+            (level(100.0, 600.0), 0.5),
+            (level(600.0, 50.0), 0.25),
+            (level(300.0, 600.0), 1.0),
+        ] {
+            let calibration = Calibration {
+                white_balance,
+                ..calibration()?
+            };
+            let image = develop(&sensor(calibration, [9000; 3])?);
+            assert_all(&image, [limit; 3]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_turns_the_photo_upright() -> Result<(), Box<dyn Error>> {
+        let flat = sensor(calibration()?, [0; 3])?;
+        // Different everywhere, so that any pixel out of place shows.
+        let values: Vec<u16> = (0..flat.values().len())
+            .map(|at| 1000 + 37 * at as u16)
+            .collect();
+        let developed = |turn| {
+            let calibration = Calibration {
+                turn,
+                ..*flat.calibration()
+            };
+            SensorValues::new(values.clone(), flat.width(), CROP, calibration)
+                .map(|sensor| develop(&sensor))
+        };
+        let lying = developed(Turn::None)?;
+        for turn in [Turn::Clockwise, Turn::Half, Turn::Counterclockwise] {
+            assert_eq!(developed(turn)?, lying.clone().turned(turn), "{turn:?}");
+        }
         Ok(())
     }
 
