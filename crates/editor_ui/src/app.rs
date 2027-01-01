@@ -112,6 +112,7 @@ impl App {
 /// What the system asks, for the window to act on.
 fn asked(request: Request) -> Message {
     Message::State(match request {
+        Request::Open(files) => Event::OpenedTogether(files),
         Request::Quit => Event::QuitAsked,
     })
 }

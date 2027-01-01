@@ -36,6 +36,7 @@ site's answers); **No**.
 | Action pin updates proposed (Cargo excluded) | [dependabot.yml](../../.github/dependabot.yml) | Weekly schedule; blocks nothing | Yes\* |
 | Pinned toolchain with rustfmt and clippy | [rust-toolchain.toml](../../rust-toolchain.toml) | Every cargo call | Yes |
 | LF line endings | [.gitattributes](../../.gitattributes) | Git checkout | Yes |
+| The app bundle's signature is valid; [rule](releases.md#app-bundle) | [bundle.rs](../../crates/xtask/src/bundle.rs) | `cargo xtask dist`, in CI on a tag; `cargo test` on macOS | Yes |
 | Third-party licence notices in each release | [notices.rs](../../crates/xtask/src/notices.rs) | `cargo xtask dist`, in CI on a tag | Yes |
 
 ## Agent-followed checks

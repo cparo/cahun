@@ -12,6 +12,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 | `raw_import` | I/O | Reading camera raw files and their metadata |
 | `image_export` | I/O | Writing JPEG and TIFF files |
 | `edit_files` | I/O | Reading and writing presets, projects and the [settings file](window.md#settings-file) ([ADR-0079](../adrs/0079-one-crate-reads-and-writes-both-presets-and.md)) |
+| `macos_platform` | platform | Receiving files from the Finder, and holding back quitting until the window agrees |
 | `editor_ui` | UI | The window, drawn with `iced` |
 | `cahun` | binary | The program, for both editing in a window and applying a preset from the command line |
 | `test_files` | test support | Made-up raw files, and temporary folders, for the tests of other crates |
@@ -56,8 +57,7 @@ The window must be drawn with `iced` 0.14, in a UI crate named `editor_ui`, the 
 may have only the features `wgpu`, `thread-pool` and `x11`, and `rfd` only `xdg-portal`
 ([ADR-0126](../adrs/0126-iced-and-rfd-are-built-with-as-few-features-as.md)).
 
-Opening files from the Finder and holding back Cmd+Q must be in a platform crate named `macos_platform`, added with the
-first code that needs it. It may use `unsafe` in one module only, and only for these two, through `objc2` 0.6,
+Opening files from the Finder and holding back Cmd+Q must be in a platform crate named `macos_platform`. It may use `unsafe` in one module only, and only for these two, through `objc2` 0.6,
 `objc2-foundation` 0.3, `objc2-app-kit` 0.3 and `block2` 0.6 ([ADR-0098](../adrs/0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md)).
 
 `raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading

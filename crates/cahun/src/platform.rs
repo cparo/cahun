@@ -8,7 +8,8 @@ pub struct Platform;
 #[cfg(target_os = "macos")]
 impl System for Platform {
     fn connect(&self, requests: Requests) {
-        macos_platform::on_quit(move || requests.quit());
+        let files = requests.clone();
+        macos_platform::connect(move |paths| files.open(paths), move || requests.quit());
     }
 
     fn agree_to_quit(&self) {

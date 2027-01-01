@@ -2,6 +2,7 @@
 //! `xtask` stays generic. Each table mirrors a section of the architecture documents; change both
 //! together.
 
+use crate::bundle::{Bundle, FileType};
 use crate::crate_rules::{Kind, Platform};
 use crate::dist::ReleaseTarget;
 
@@ -64,6 +65,27 @@ pub const RELEASE_TARGETS: &[ReleaseTarget] = &[ReleaseTarget {
     triple: "aarch64-apple-darwin",
     label: "macos-arm64",
 }];
+
+/// The application bundle that a release for macOS holds in place of the bare program, as in
+/// docs/architecture/releases.md "App bundle". The identifiers must never change: files would lose
+/// the application that opens them.
+pub const BUNDLE: Bundle = Bundle {
+    name: DISPLAY_NAME,
+    identifier: "io.github.cparo.cahun",
+    file_types: &[
+        FileType::Own {
+            name: "Cahun Project",
+            identifier: "io.github.cparo.cahun.project",
+            extension: "cahun",
+        },
+        FileType::Offered {
+            name: "Camera Raw Image",
+            // What macOS counts `.RAF` files among. Naming their own type, com.fuji.raw-image, would
+            // make Cahun their default application (ADR-0127).
+            identifier: "public.camera-raw-image",
+        },
+    ],
+};
 
 /// Crates whose licence ships no file and needs no text, by name, with the reason. Such a crate
 /// gets a header and the reason in the notices, but no text.

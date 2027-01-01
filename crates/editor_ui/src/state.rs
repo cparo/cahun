@@ -26,6 +26,8 @@ pub enum Event {
     Chosen(Option<PathBuf>),
     /// This file is to be opened.
     Opened(PathBuf),
+    /// These files are to be opened, which the user chose together.
+    OpenedTogether(Vec<PathBuf>),
     /// A file is held over the window. Each of several held together has its own event.
     Hovered,
     /// A file was dropped on the window. Each of several dropped together has its own event.
@@ -111,7 +113,7 @@ pub struct State {
     error: Option<Error>,
     /// What developing the open photo gave to warn about.
     warnings: Vec<String>,
-    /// The names of the files dropped together with the one opened last.
+    /// The names of the files that came together with the one opened last.
     left_out: Vec<String>,
     /// Whether the next file dropped belongs with the last.
     is_same_drop: bool,
@@ -212,6 +214,12 @@ impl State {
                 return Some(self.open(path?));
             }
             Event::Opened(path) => return Some(self.open(path)),
+            Event::OpenedTogether(paths) => {
+                let mut paths = paths.into_iter();
+                let first = self.open(paths.next()?);
+                self.left_out.extend(paths.map(|path| name(&path)));
+                return Some(first);
+            }
             Event::Hovered => self.is_same_drop = false,
             Event::Dropped(path) => {
                 if !std::mem::replace(&mut self.is_same_drop, true) {
@@ -613,6 +621,35 @@ pub(crate) mod tests {
         let action = state.handle(Event::Dropped("four.raf".into()));
         assert!(matches!(action, Some(Action::Read(..))));
         assert!(state.warnings().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn test_handle_of_several_files_from_the_system_opens_the_first()
+    -> Result<(), Box<dyn StdError>> {
+        let (mut state, _) = with_photo()?;
+        assert!(state.handle(Event::OpenedTogether(Vec::new())).is_none());
+        let files = ["a/bad.raf", "a/two.raf", "a/three.raf"];
+        let action = state.handle(Event::OpenedTogether(files.map(PathBuf::from).into()));
+        let Some(Action::Read(id, path)) = action else {
+            return Err("nothing to read".into());
+        };
+        assert_eq!(path, Path::new("a/bad.raf"));
+        state.handle(Event::Read(id, Err("damaged".into())));
+        // The photo that was open stays.
+        assert_eq!(state.photo_name(), Some("first.raf"));
+        assert_eq!(
+            state.error().map(|error| error.file.as_str()),
+            Some("bad.raf")
+        );
+        let warnings = state.warnings();
+        assert!(
+            warnings[0].ends_with("left out: two.raf, three.raf."),
+            "{warnings:?}"
+        );
+        // A single file leaves nothing out.
+        state.handle(Event::OpenedTogether(vec!["one.raf".into()]));
+        assert!(!state.warnings()[0].contains("left out"));
         Ok(())
     }
 

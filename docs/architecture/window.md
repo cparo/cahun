@@ -68,15 +68,21 @@ read or write.
 - Closing the window, by any means, must quit Cahun. So must Cmd+Q.
 - Closing a photo, opening another and quitting must first wait for the last [save](projects.md#saving) and any running export.
   While an export runs, "Finishing the export…" must be shown, with a button to cancel it.
+- macOS must ask the window before Cmd+Q, Quit in the Dock's menu or logging out ends the program, and wait for its answer. The
+  window must agree at once if nothing is pending, and otherwise when the work is done. `macos_platform` must leave winit's
+  application delegate in place to do so.
+- After each upgrade of `iced`, a person must try every way of quitting with work pending.
 - After a failed save, each of them must first ask as
   [Protecting the saved project](projects.md#protecting-the-saved-project) requires.
 
-([ADR-0097](../adrs/0097-closing-and-quitting-wait-for-saves-and-exports.md))
+([ADR-0097](../adrs/0097-closing-and-quitting-wait-for-saves-and-exports.md),
+[ADR-0128](../adrs/0128-quitting-waits-by-extending-the-application.md))
 
 ## Files opened from the Finder
 
 `macos_platform` must receive the files that macOS asks Cahun to open, and pass their paths to the window. They are untrusted,
-and must go through the same checks as a file chosen with "Open…".
+and must go through the same checks as a file chosen with "Open…". Several files sent at once count as opened together. macOS sends
+files only to a Cahun that runs from its [app bundle](releases.md#app-bundle).
 
 ([ADR-0098](../adrs/0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md))
 
