@@ -1,7 +1,7 @@
 # ADR-0113 — Close to black, a tone curve changes lightness alone and without a jump
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #101
 - **Architecture:** [Tone curve](../architecture/editing.md#tone-curve)
