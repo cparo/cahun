@@ -48,6 +48,7 @@ pub fn develop(
 mod tests {
     use std::error::Error;
 
+    use editor_core::develop::LeftOut;
     use editor_core::export::{ChromaSubsampling, ExportFormat, JpegQuality};
     use test_files::folder::TemporaryFolder;
 
@@ -140,6 +141,7 @@ mod tests {
     fn test_develop_warns_about_a_method_for_another_sensor_and_goes_on()
     -> Result<(), Box<dyn Error>> {
         let preset = "format_version = 1\n[sensor_stage]\n\
+            fix_hot_pixels = { enabled = false }\n\
             demosaicing = { method = \"markesteijn\", version = 1 }\n";
         let (result, image) = run(Some(preset))?;
         assert_eq!(result?, []);
@@ -169,22 +171,34 @@ mod tests {
     #[test]
     fn test_develop_warns_when_noise_cannot_be_measured_and_goes_on() -> Result<(), Box<dyn Error>>
     {
-        let preset = |amount| {
+        let preset = |enabled, amount| {
             format!(
-                "format_version = 1\n[sensor_stage]\nnoise_reduction = {{ amount = {amount} }}\n"
+                "format_version = 1\n[sensor_stage]\nfix_hot_pixels = {{ enabled = {enabled} }}\n\
+                 noise_reduction = {{ amount = {amount} }}\n"
             )
         };
-        // The made-up file is too small to measure.
-        let (result, image) = run(Some(&preset("0.4")))?;
-        let warnings: Vec<String> = result?.iter().map(Warning::to_string).collect();
-        assert_eq!(
-            warnings,
-            ["the noise in this photo could not be measured, so noise reduction was left out"]
-        );
-        let (result, unchanged) = run(Some(&preset("0")))?;
+        let (result, unchanged) = run(Some(&preset(false, 0.0)))?;
         assert_eq!(result?, []);
-        assert!(image.is_some());
-        assert!(image == unchanged);
+        // The made-up file is too small to measure.
+        for (enabled, amount, steps) in [
+            (true, 0.0, "hot pixels were not fixed"),
+            (false, 0.4, "noise reduction was left out"),
+            (
+                true,
+                0.4,
+                "hot pixels were not fixed and noise reduction was left out",
+            ),
+        ] {
+            let (result, image) = run(Some(&preset(enabled, amount)))?;
+            let warnings: Vec<String> = result?.iter().map(Warning::to_string).collect();
+            let expected = format!("the noise in this photo could not be measured, so {steps}");
+            assert_eq!(warnings, [expected]);
+            assert!(image.is_some());
+            assert!(image == unchanged);
+        }
+        // The fix is on without a preset too.
+        let (result, _) = run(None)?;
+        assert_eq!(result?, [Warning::UnknownNoise(LeftOut::HotPixelFix)]);
         Ok(())
     }
 

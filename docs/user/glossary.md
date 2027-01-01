@@ -28,6 +28,11 @@ Working out the full color of every pixel from a sensor whose pixels each record
 Software for developing and finishing photographs, as a [darkroom](https://en.wikipedia.org/wiki/Darkroom)
 is for film.
 
+### Hot pixel
+
+A pixel of the camera's sensor that reads far too bright whatever the light, and so shows as a bright dot.
+[Read more](https://en.wikipedia.org/wiki/Defective_pixel).
+
 ### JPEG
 
 An image file format that makes small files by leaving out detail that is hard to see.

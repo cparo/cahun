@@ -1,5 +1,5 @@
 //! The edit settings of a photograph, and the processing that applies them: demosaicing, white
-//! balance, exposure, tone curve, crop, sharpening and noise reduction.
+//! balance, exposure, tone curve, crop, sharpening, the hot pixel fix and noise reduction.
 //!
 //! This crate reads and writes no files, draws nothing on screen, and holds no platform-specific
 //! code. [`develop::develop`] turns sensor values into a first color image, and
@@ -9,6 +9,7 @@
 //! - [`sensor`]: sensor values, and what is needed to use them.
 //! - [`develop`]: the steps from sensor values to a color image.
 //! - [`edit`]: the edit chain, and every kind of edit in it.
+//! - [`hot_pixels`]: the hot pixel fix of the sensor stage.
 //! - [`noise_reduction`]: the noise reduction step of the sensor stage.
 //! - `noise`: how strong a photo's noise is.
 //! - [`exposure`]: the exposure edit.
@@ -36,6 +37,7 @@ mod error;
 pub mod export;
 pub mod exposure;
 mod homogeneity;
+pub mod hot_pixels;
 pub mod image;
 mod markesteijn;
 pub mod metadata;

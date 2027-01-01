@@ -65,6 +65,8 @@ level and before noise reduction.
   its own color nearby. A pixel that fails it must never be tested for being hot.
 - A pixel that passes is hot when it is far brighter than every pixel of its own color within 2 pixels, compared with the
   noise expected at the brightest of them. That noise must never be taken from the pixel being tested.
+- "Far brighter" means above 1.5 times the brightest of them plus 8 times the noise. A touching pixel is raised when it is above the
+  median of its color nearby by more than 15% of what the pixel being checked is above its own.
 - The noise must be measured as for [noise reduction](#noise-reduction). One rule, one noise curve and one window must serve
   all colors, with no stored pattern of places for each color.
 - When the noise cannot be measured, the step must be skipped and the image still made. The command line must print a

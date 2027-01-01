@@ -14,6 +14,7 @@ use editor_core::export::{
     ChromaSubsampling, ExportFormat, ExportSettings, JpegQuality, JpegSettings,
 };
 use editor_core::exposure::Exposure;
+use editor_core::hot_pixels::HotPixelFix;
 use editor_core::noise_reduction::NoiseReduction;
 use editor_core::tone_curve::ToneCurve;
 use toml::Spanned;
@@ -236,7 +237,32 @@ fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorSt
         &[("as shot", WhiteBalanceSetting::AsShot)],
         WhiteBalanceSetting::default(),
     );
-    let noise_reduction = read_noise_reduction(table, mistakes);
+    let hot_pixel_fix = read_step(
+        table,
+        mistakes,
+        &StepFormat {
+            name: "fix_hot_pixels",
+            allowed: "a version and a switch, as in { version = 1, enabled = true }",
+            versions: HotPixelFix::VERSIONS,
+            read: |table, mistakes, version| {
+                let default = HotPixelFix::default().enabled();
+                HotPixelFix::new(version, table.switch(mistakes, "enabled", default))
+            },
+        },
+    );
+    let noise_reduction = read_step(
+        table,
+        mistakes,
+        &StepFormat {
+            name: "noise_reduction",
+            allowed: "a version and an amount, as in { version = 1, amount = 0.4 }",
+            versions: NoiseReduction::VERSIONS,
+            read: |table, mistakes, version| {
+                let amount = table.number(mistakes, "amount", &NoiseReduction::AMOUNT);
+                NoiseReduction::new(version, amount)
+            },
+        },
+    );
     let demosaicing = table.get("demosaicing").and_then(|value| {
         if let DeValue::Table(entries) = value.get_ref() {
             read_demosaicing(entries, value.span(), mistakes)
@@ -248,30 +274,47 @@ fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorSt
         }
     });
     SensorStage {
+        hot_pixel_fix,
         noise_reduction,
         white_balance,
         demosaicing,
     }
 }
 
-/// Reads the noise reduction step, or gives the default if there is none or its version is unknown.
-fn read_noise_reduction(table: &mut Table<'_>, mistakes: &mut Mistakes) -> NoiseReduction {
-    let Some(value) = table.get("noise_reduction") else {
-        return NoiseReduction::default();
+/// How one step of the sensor stage is written.
+struct StepFormat<T> {
+    /// Its name in the `[sensor_stage]` table.
+    name: &'static str,
+    /// What it must be, for a message.
+    allowed: &'static str,
+    /// The versions this Cahun has.
+    versions: &'static [u32],
+    /// Reads the settings of one of those versions.
+    read: fn(&mut Table<'_>, &mut Mistakes, u32) -> Result<T, EditError>,
+}
+
+/// Reads one step of the sensor stage, or gives the default if there is none or its version is unknown.
+fn read_step<T: Default>(
+    table: &mut Table<'_>,
+    mistakes: &mut Mistakes,
+    format: &StepFormat<T>,
+) -> T {
+    let Some(value) = table.get(format.name) else {
+        return T::default();
     };
     let DeValue::Table(entries) = value.get_ref() else {
-        let allowed = "a version and an amount, as in { version = 1, amount = 0.4 }";
-        table.add_wrong(mistakes, "noise_reduction", value, allowed);
-        return NoiseReduction::default();
+        table.add_wrong(mistakes, format.name, value, format.allowed);
+        return T::default();
     };
-    let mut table = Table::new(entries, value.span(), "sensor stage: noise reduction");
-    let Some(version) = table.version(mistakes, NoiseReduction::VERSIONS) else {
-        return NoiseReduction::default();
+    let place = format!("{}: {}", table.place(), format.name.replace('_', " "));
+    let mut table = Table::new(entries, value.span(), place);
+    let Some(version) = table.version(mistakes, format.versions) else {
+        return T::default();
     };
-    let amount = table.number(mistakes, "amount", &NoiseReduction::AMOUNT);
+    let step = (format.read)(&mut table, mistakes, version);
     table.finish(mistakes);
-    // Always valid, as both were just checked.
-    NoiseReduction::new(version, amount).unwrap_or_default()
+    // Always valid, as the version and every setting were just checked.
+    step.unwrap_or_default()
 }
 
 /// Reads the demosaicing method. `None` if there is none, which leaves the choice to the photo's filter
@@ -521,7 +564,8 @@ mod tests {
                  \"edit\"",
                 "line 4: sensor stage: \"white_balance\" is 5600, but must be \"as shot\"",
                 "line 5: sensor stage: \"sharpness\" is unknown, perhaps from a newer Cahun; the names \
-                 allowed here are \"white_balance\", \"noise_reduction\" and \"demosaicing\"",
+                 allowed here are \"white_balance\", \"fix_hot_pixels\", \"noise_reduction\" and \
+                 \"demosaicing\"",
                 "line 8: edit 1 (exposure): \"version\" is 1.5, but must be 1",
                 "line 9: edit 1 (exposure): \"stops\" is 5.5, but must be a number from -5 to 5",
                 "line 10: edit 1 (exposure): \"stpos\" is unknown, perhaps from a newer Cahun; the \
@@ -554,6 +598,54 @@ mod tests {
             let preset =
                 parse(format!("format_version = 1\n[sensor_stage]\n{written}").as_bytes())?;
             assert_eq!(preset.sensor_stage.demosaicing, expected, "{written}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_the_hot_pixel_fix() -> Result<(), Box<dyn Error>> {
+        for (written, enabled) in [
+            ("", true),
+            ("fix_hot_pixels = {}", true),
+            ("fix_hot_pixels = { version = 1 }", true),
+            ("fix_hot_pixels = { enabled = false }", false),
+            ("fix_hot_pixels = { version = 1, enabled = true }", true),
+        ] {
+            let preset =
+                parse(format!("format_version = 1\n[sensor_stage]\n{written}").as_bytes())?;
+            let expected = HotPixelFix::new(1, enabled)?;
+            assert_eq!(preset.sensor_stage.hot_pixel_fix, expected, "{written}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_lists_mistakes_in_the_hot_pixel_fix() -> Result<(), Box<dyn Error>> {
+        for (written, expected) in [
+            (
+                "false",
+                "sensor stage: \"fix_hot_pixels\" is false, but must be a version and a switch, as in \
+                 { version = 1, enabled = true }",
+            ),
+            (
+                "{ enabled = 1 }",
+                "sensor stage: fix hot pixels: \"enabled\" is 1, but must be true or false",
+            ),
+            (
+                "{ version = 2, enabled = 1, limit = 3 }",
+                "sensor stage: fix hot pixels: \"version\" is 2, which is unknown, perhaps from a newer \
+                 Cahun; it must be 1",
+            ),
+            (
+                "{ limit = 3 }",
+                "sensor stage: fix hot pixels: \"limit\" is unknown, perhaps from a newer Cahun; the \
+                 names allowed here are \"version\" and \"enabled\"",
+            ),
+        ] {
+            let found = mistakes(&format!(
+                "format_version = 1\n[sensor_stage]\nfix_hot_pixels = {written}"
+            ))?;
+            assert_eq!(found, [format!("line 3: {expected}")], "{written}");
         }
         Ok(())
     }
