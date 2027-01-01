@@ -1,7 +1,7 @@
 # ADR-0119 — Both steps that compare with the noise share one measurement and one warning
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #106
 - **Architecture:** [Hot pixels](../architecture/editing.md#hot-pixels)
