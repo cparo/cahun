@@ -16,7 +16,6 @@
 mod app;
 mod error;
 mod files;
-mod made_up;
 mod photo_view;
 mod picture;
 mod state;

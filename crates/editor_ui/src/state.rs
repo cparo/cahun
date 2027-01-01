@@ -37,8 +37,22 @@ pub enum Event {
     /// The system wants to end the program, and waits for an answer.
     QuitAsked,
     /// Work began that must not be cut off.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "saving and exporting, which are to send it, are not built yet"
+        )
+    )]
     WorkBegan,
     /// Such work ended.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "saving and exporting, which are to send it, are not built yet"
+        )
+    )]
     WorkEnded,
     /// The user pressed the name of the menu.
     MenuToggled,

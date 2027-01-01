@@ -9,7 +9,6 @@ use iced::{Element, Size, Subscription, Task, Theme, window};
 
 use crate::error::WindowError;
 use crate::files::Files;
-use crate::made_up;
 use crate::state::{Action, Event, State};
 use crate::system::{Request, Requests, System};
 use crate::view::view;
@@ -62,7 +61,7 @@ pub fn run(
             Some(path) => app.update(Message::State(Event::Opened(path))),
             None => Task::none(),
         };
-        (app, Task::batch([requests, task, made_up::start()]))
+        (app, Task::batch([requests, task]))
     };
     iced::application(start, App::update, App::view)
         .title(|app: &App| match app.state.photo_name() {
@@ -92,21 +91,16 @@ impl App {
             }
             Message::State(event) => event,
         };
-        let made_up = made_up::after(&event);
         let Some(action) = self.state.handle(event) else {
-            return made_up;
+            return Task::none();
         };
         let task = match action {
             Action::ChooseFile => Task::perform(self.files.choose_photo(), Event::Chosen),
             Action::Read(id, path) => work::read(id, path, &self.files),
             Action::Develop(id, sensor) => work::develop(id, sensor),
             Action::Reduce(id, image, size) => work::reduce(id, image, size),
-            Action::Quit => {
-                made_up::log("Cahun closes its window");
-                return iced::exit();
-            }
+            Action::Quit => return iced::exit(),
             Action::AgreeToQuit => {
-                made_up::log("agreed to quit");
                 self.system.agree_to_quit();
                 return Task::none();
             }
