@@ -12,8 +12,8 @@ this description. The decision that followed this note is
 [ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md).
 
 E4 to E8 were corrected on 2027-01-01 from a [full description of the method](x-trans-demosaicing-method.md).
-**The claim analysis below was made on the earlier wording**, which that file keeps, with a list of what the
-corrections may change. No verdict has been changed.
+The claims of rows 3, 7 and 43 were read again that day against the corrected method, with three passes; their
+verdicts did not change. **The analysis of every other row was made on the earlier wording**, which that file keeps.
 
 Demosaicing in a raw photo editor that runs on a computer, not in a camera. Neural or learned
 demosaicing is out of scope.
@@ -58,7 +58,8 @@ an uncompressed raw file. Output: a full-size RGB image in 32-bit floating point
 
 Stage 2 has read the independent claims of 14 rows: 43, 1, 2, 3, 6, 7, 8, 9, 12, 10, 14, 49, 44 and 50.
 None reads on the design. Two are **Unclear**: row 43 (E7 with E8) and row 44 (one step of E4). The
-other 12 do not read. **This clears no element:** every element still has candidate rows whose
+other 12 do not read. Rows 3, 7 and 43 were read again on 2027-01-01 against the corrected E4 to E8, and
+kept their verdicts with new reasons. **This clears no element:** every element still has candidate rows whose
 claims were not read, and the candidate search is unfinished (Open uncertainties).
 
 | Technique | Verdict on the rows read | Confidence in that verdict |
@@ -147,11 +148,11 @@ given for unread claims come from the title or a search excerpt and are provisio
 |---|---|---|---|---|---|---|---|---|
 | 1 | US8704922B2, mosaic processing method (weighted averages, color ratio or difference) | Fujifilm | pri. 2011-02-28; filed 2013-07-25 | 2031-07-29 | E1, E3, E5 | [link](https://patents.google.com/patent/US8704922B2/en) | **In force** | agent (Google Patents), 2026-12-27 |
 | 2 | US8531563B2, color imaging apparatus with demosaicing | Fujifilm | pri. 2011-02-28; filed 2012-07-27 | 2031-07-29 | E1, E3, E5 | [link](https://patents.google.com/patent/US8531563B2/en) | **In force** | agent (Google Patents), 2026-12-27 |
-| 3 | US9288454B2, color imaging apparatus (direction determination and demosaicing) | Fujifilm | pri. 2011-02-28 | not read | E1, E4, E5, E8 | [link](https://patents.google.com/patent/US9288454B2/en) | | fetch refused (HTTP 503) on the first pass and 3 more times, 2026-12-27 |
+| 3 | US9288454B2, color imaging apparatus (direction determination and demosaicing) | Fujifilm | pri. 2011-02-28; filed 2014-09-30 | 2031-07-29 | E1, E4, E5, E8 | [link](https://patents.google.com/patent/US9288454B2/en) | **In force** | agent (Google Patents), 2027-01-01 |
 | 4 | US9313466B2, color imaging element | Fujifilm | pri. 2011-03-09 | not read | E1, E4 | [link](https://patents.google.com/patent/US9313466B2/en) | | fetch refused (HTTP 503), 2026-12-27 |
 | 5 | US9204020B2, color imaging apparatus | Fujifilm | pri. 2011-12-27 | not read | E1, E4 | [link](https://patents.google.com/patent/US9204020B2/en) | | fetch refused (HTTP 503), 2026-12-27 |
 | 6 | US9363491B2, imaging device, image processing device, method and program | Fujifilm | pri. 2013-03-05 | not read | E1, E4, E9 | [link](https://patents.google.com/patent/US9363491B2/en) | | fetch refused (HTTP 503), 2026-12-27 |
-| 7 | US9363493B2, image processing apparatus, method, medium | Fujifilm | pri. 2012-08-27 | not read | E1, E4 to E9 | [link](https://patents.google.com/patent/US9363493B2/en) | | fetch refused (HTTP 503), 2026-12-27 |
+| 7 | US9363493B2, image processing apparatus, method, medium | Fujifilm | pri. 2012-08-27; filed 2015-02-26 | 2033-08-21 | E1, E4 to E9 | [link](https://patents.google.com/patent/US9363493B2/en) | **In force** | agent (Google Patents), 2027-01-01 |
 | 8 | US9325957B2, image processing device, method, medium | Fujifilm | pri. 2011-12-28 | not read | E1, E4 to E9 | [link](https://patents.google.com/patent/US9325957B2/en) | | fetch refused (HTTP 503), 2026-12-27 |
 | 9 | US9060159B2, image processing device and method | Fujifilm | pri. 2011-12-28 | not read | E1, E3 to E9 | [link](https://patents.google.com/patent/US9060159B2/en) | | fetch refused (HTTP 503), 2026-12-27 |
 | 10 | US8817141B2, image processing device and method | Fujifilm | pri. 2011-09-29 | not read | E1, E9, E10 | [link](https://patents.google.com/patent/US8817141B2/en) | | fetch refused (HTTP 503), 2026-12-27 |
@@ -272,8 +273,9 @@ for completeness and needing no check:
 ## Claim analysis
 
 Stage 2, 2026-12-27: of the 17 rows chosen for this pass, 14 were read and 3 (rows 13, 16, 45)
-were not. A verdict compares claim text with **Planned design**. It is not a legal opinion on
-infringement or validity.
+were not. Rows 3, 7 and 43 were read again on 2027-01-01 against the
+[corrected method](x-trans-demosaicing-method.md), whose section numbers their analysis uses. A verdict
+compares claim text with **Planned design**. It is not a legal opinion on infringement or validity.
 
 Except for row 43, the text is OCR of the USPTO's own PDFs, and **every quote below marked (OCR)
 comes from it**, with line-break hyphens joined and obvious misread letters corrected. Term ends are
@@ -285,8 +287,8 @@ printed adjustment. They ignore unpaid fees and the effect of a terminal disclai
 | 43 | US8340407B2 | In force | **Unclear** | neighborhood that "includes the same pixel locations as" the interpolation region |
 | 1 | US8704922B2 | In force | Does not read | equal color proportions in every line; ratio or difference of weighted averages |
 | 2 | US8531563B2 | In force | Does not read | the same two, and the imaging element |
-| 3 | US9288454B2 | status not checked | Does not read | direction found from adjacent first-color mosaic pixels |
-| 7 | US9363493B2 | status not checked | Does not read | 1:1 weights on every row and column of the mosaic area |
+| 3 | US9288454B2 | In force | Does not read | one of four directions, found from adjacent first-color mosaic pixels |
+| 7 | US9363493B2 | In force | Does not read | 1:1 weights on every row and column of the mosaic area |
 | 8 | US9325957B2 | status not checked | Does not read | extracting a region by spatial frequency; reducing chroma there |
 | 9 | US9060159B2 | status not checked | Does not read | stored color mix ratios |
 | 12 | US8854511B2 | status not checked | Does not read | defective pixel correction |
@@ -365,6 +367,42 @@ contains the five-pixel horizontal and vertical regions of Fig. 3A, also labeled
 US 5,373,322, filed 1993. Markesteijn's 2013 code is later than this patent and is not prior art
 to it.
 
+**Read again on 2027-01-01 against the corrected method: still Unclear, for the same words.** Claims 1, 16
+and 31 were compared as OCR text, which drops a line in 16 and in 31; the 2026-12-27 reading used page images.
+
+- *Which pixels are the region.* The description ties it to green: "the green color values are interpolated
+  first using interpolation regions, and then the red and the blue color values are determined differently"
+  (OCR, col. 8), even "in the same manner regardless of interpolation direction". So taking the diagonals'
+  red and blue from a row or column (sections 3 and 4) does not take the design outside the claims.
+- *Broad reading: met.* The first green estimate reaches 2 pixels on the row and column and 3 on the
+  diagonals; red and blue reach at most 3. E7's 3x3 count and 5x5 sum cover 3 in every direction. The later
+  passes depend on pixels further away, but E7's window includes the pixel itself, so the homogeneity value,
+  traced back the same way, depends on all of them too. The region falls outside the window only if it is
+  traced back and the window is not.
+- *Narrow reading: not met.* E7's window is the same square for every candidate. No region is that square. The
+  description names this as the problem to solve: noise arises "when the interpolation region is different than
+  the neighborhood used to determine homogeneity" (OCR, col. 3). It also says the neighborhood "is the
+  same as the interpolation region" (OCR, cols. 15 to 16).
+- *Homogeneity value.* The description counts pixels whose color is within a threshold of the center's (cols.
+  8 to 9). E7 counts small second differences. Claim 1 does not define the value, and that
+  count appears only in dependent claim 8, so this difference is weak support for "does not read".
+- *Pairing (section 10).* It compares the two sums of one direction's first and refined candidates. Read
+  broadly, this is a second way to meet "greater than the homogeneity value in the second homogeneity array",
+  since claim 1 does not say that the two regions must differ. Read narrowly, the arrays belong to different
+  directions, as in every example. Pairing removes no claimed step, and E8 compares directions anyway.
+- *Output.* Still met only where one candidate is left at the cut-off. Pairing leaves at most four, except
+  on ties, so this may happen more often. It was not measured.
+
+Against the prior art listed in this note (the papers were not read again):
+
+| Part of the method | Difference from the prior art before 2009-01-14 |
+|---|---|
+| Row and column regions | None in kind: Hirakawa and Parks, and Fig. 3A. The weights and the array differ. |
+| Diagonal regions, with red and blue from a row or column | Differs: none listed has diagonal candidates judged by homogeneity. |
+| One window for every direction, and the larger count wins | None in kind: Hirakawa and Parks, and Fig. 3B. |
+| Second differences, 8 times the smallest, 3x3 count, 5x5 sum | Differs in detail: they use distances in color, an adaptive threshold and a 3x3 average. |
+| Pairing a direction's first and refined candidates | Differs: none listed compares the results of two passes. |
+
 ### Row 44: US 10,878,533 B2 (Sony Mobile). Verdict: Unclear, status not checked
 
 Front page: international filing Jan. 21, 2016; adjustment 296 days; no earlier priority and no
@@ -425,7 +463,9 @@ independent claims are claim 1 of each: a method (row 1), and an apparatus with 
 Two elements are missing, so no option of the design triggers these rows. Avoid adding a "local
 average color ratio or difference" variant to E3: that is what they claim.
 
-### Row 7: US 9,363,493 B2 (Fujifilm). Verdict: Does not read, status not checked
+### Row 7: US 9,363,493 B2 (Fujifilm). Verdict: Does not read
+
+Claims 1, 15 and 16 read again on 2027-01-01 against the corrected method. Status: in force.
 
 Priority Aug. 27, 2012 (Japan); continuation of PCT/JP2013/072278, filed Aug. 21, 2013; filed Feb.
 26, 2015; adjustment 0 days. Estimated term end 2033-08-21. Independent claims: 1 (processing
@@ -435,17 +475,30 @@ development software" on a personal computer (OCR, cols. 27 to 28) and shows thi
 | Claim 1 element (OCR, shortened; 15 and 16 match) | Planned design |
 |---|---|
 | "acquire a mosaic image ... from an image pickup element provided with color filters" with first and second colors | Met by the input and E1. |
-| "calculate a product-sum operation value for the first color and ... for each color among the second colors ... on a pixel value of a pixel of the first color and a pixel value of a pixel of each color of the second colors in a local area extracted from the mosaic image" | E3 has such sums. E5 sums red or blue samples with greens **estimated** at those pixels, which are not mosaic pixels of the first color. |
-| "a ratio between a total sum of the first weighting coefficients and a total sum of the second weighting coefficients on pixel lines in the first direction and the second direction in the kernel size is 1:1" | **No such element.** E3 fails as in row 1. In E5, written out in mosaic samples, the greens of one direction do not lie in both the row and the column of the red or blue sample. |
+| "calculate a product-sum operation value for the first color and ... for each color among the second colors ... on a pixel value of a pixel of the first color and a pixel value of a pixel of each color of the second colors in a local area extracted from the mosaic image" | E3 has such sums. Each difference in E5 needs two colors at one pixel, and a mosaic pixel has only one, so at least one of the two is **estimated**, not a mosaic pixel's value. |
+| "a ratio between a total sum of the first weighting coefficients and a total sum of the second weighting coefficients on pixel lines in the first direction and the second direction in the kernel size is 1:1" | **No such element.** E3 fails as in row 1. E5, written out in mosaic samples, fails for every kind of candidate; see below. |
 | "calculate a pixel value of each color of the second colors ... based on the pixel value of the first color at the pixel position, and the product-sum operation value[s]" | Similar in form to E5. |
 
-This is the closest of the "does not read" rows. If an estimated green counted as "a pixel of the
-first color ... extracted from the mosaic image", each difference in E5 would weight green and red
-or blue 1:1 on every line. The description treats estimated greens separately, as G' (cols. 14 and
-23), which supports the verdict. Prior art: color differences with green estimated first, US
-5,373,322, filed 1993.
+E5 in mosaic samples, worked out for red at a solitary green whose two row neighbors are red (section 4):
 
-### Row 3: US 9,288,454 B2 (Fujifilm). Verdict: Does not read, status not checked
+- *Row candidate.* The greens used lie in the same row, so that row can balance. The columns of the two red
+  samples hold red weight and no green weight, so they are not 1:1.
+- *Diagonal candidates, row line.* The reds lie in the row, but the greens estimated at them come from diagonal
+  neighbors in other rows. The row itself now has red weight and no green weight. So color differences
+  along a row or column move the diagonals **further** from the 1:1 condition, not closer.
+- *Later passes* recompute green from measured greens and estimated red or blue. They calculate the first
+  color, while the claims calculate "a pixel value of each color of the second colors" (OCR).
+
+This is the closest of the "does not read" rows. If estimated values counted as pixels "in a local area
+extracted from the mosaic image" (OCR), each difference in E5 would weight green and red or blue 1:1
+on every line, for the diagonals as well. That was so before the correction too. The description treats
+estimated greens separately, as G' (cols. 14 and 23), which supports the verdict. Prior art: color
+differences with green estimated first, US 5,373,322, filed 1993.
+
+### Row 3: US 9,288,454 B2 (Fujifilm). Verdict: Does not read
+
+Claims 1, 11, 12 and 13 read again on 2027-01-01 against the corrected method. Status: in force. The OCR
+drops the first line of claim 1, which its dependent claims call "the color imaging apparatus".
 
 Priority Feb. 28 and Jul. 25, 2011 (Japan); filed Sep. 30, 2014, continuation of 13/560,458 (US
 8,878,970, row 38), itself of PCT/JP2011/067420, filed Jul. 29, 2011; adjustment 0 days; **terminal
@@ -455,13 +508,29 @@ imaging element, which the project does not make); 12 and 13 (methods, no sensor
 | Claim 12 element (OCR, shortened) | Planned design |
 |---|---|
 | array with first filters adjacent to each other horizontally, vertically and on both diagonals; "acquiring a mosaic image" | Met by E1 and the input. |
-| "acquiring ... pixel values which correspond to the first filters near the target pixel and are conterminously arranged in each of the horizontal direction, the vertical direction, the upper right oblique direction and the upper left oblique direction and determining which one ... is a correlation direction of luminance based on the pixel values of the conterminously arranged pixels" | **No such element.** E4 interpolates in every direction without choosing one. E7 and E8 choose afterwards, from interpolated candidates. |
-| "difference absolute values of pixel values of adjacent pixels are calculated ... and a direction with a minimum difference absolute value ... is determined as the correlation direction" | **No such element.** E7 counts neighbors below a threshold. |
-| "a pixel value of a pixel of the another color in the correlation direction ... is used" | Not met: it needs the direction chosen above. |
+| "acquiring ... pixel values which correspond to the first filters near the target pixel and are conterminously arranged in each of the horizontal direction, the vertical direction, the upper right oblique direction and the upper left oblique direction and determining which one ... is a correlation direction of luminance based on the pixel values of the conterminously arranged pixels" | **No such element.** E4 interpolates in every direction without choosing one. E5's two choices are between two lines, and use estimated greens; see below. E7 and E8 choose afterwards, from interpolated candidates. |
+| "difference absolute values of pixel values of adjacent pixels are calculated in each of the horizontal direction, the vertical direction, the upper right oblique direction and the upper left oblique direction, and a direction with a minimum difference absolute value ... is determined as the correlation direction" | **Not met.** One choice in E5 sums absolute differences, but only for two lines, never an oblique one. |
+| "a pixel value of a pixel of the another color in the correlation direction ... is used" | Met in part: E5 takes red and blue from the line it chose. That line is not the claimed "correlation direction". |
 
-Claims 1 and 11 need the same direction determination. Claims 11 and 13 use ratios of adjacent
-pixels in place of differences, which the design also lacks. Choosing a direction from the raw 2x2
-green blocks, for example to save time, would bring this row into play.
+The method's two choices, which the first reading did not know of:
+
+| The claims need | Red at blue, blue at red (section 3) | Solitary greens, diagonal candidates (section 4) |
+|---|---|---|
+| mosaic pixels of the first color | No. The center's green is estimated, and so are the ends', except the solitary green. | No. Only the center is measured. The greens at the ends are estimated. |
+| "conterminously arranged" (adjacent) | In part: one line compares pixels at distance 1, the other at 3. | In part: distances 1 and 2. |
+| one of four directions, two of them oblique | No: row or column. | No: row or column. |
+| smallest absolute difference (claims 1, 12) | In part: sums of absolute differences, one of them doubled before comparing. | No: squares of second differences and of differences between color differences. |
+| ratio closest to 1 (claims 11, 13) | No ratio. | No ratio. |
+
+- *As a whole.* E7 does take second differences in all four directions, but from interpolated candidates in
+  CIELAB, and uses the smallest to set a threshold, not to choose a direction. Adding E5's two choices to it
+  still gives no direction found from adjacent green pixels of the mosaic.
+- *Description.* It uses "the 2×2 G pixels adjacent to each other" (OCR, col. 11), to work "at minimum
+  pixel intervals". This supports reading the words as measured greens that touch.
+
+Claims 1 and 11 need the same direction determination, and the imaging element. Claims 11 and 13 use ratios
+of adjacent pixels in place of differences. Choosing a direction from the raw 2x2 green blocks, for example
+to save time, would bring this row into play.
 
 ### Row 49: US 8,605,164 B2 (Canon). Verdict: Does not read, status not checked
 
@@ -587,7 +656,8 @@ are expectations, not measurements, and unread rows may still touch the changed 
      that line, and drop the 5x5 sum, which would bring the line back. Every directional region
      has samples on that line, so the window does not contain it on either reading. Contrived, but
      the smaller change. Expected cost: moderate. More wrong directions, so more zipper and maze
-     patterns, on one-pixel lines and in noise.
+     patterns, on one-pixel lines and in noise. **Doubtful since 2027-01-01:** at solitary greens the diagonal
+     candidates take red and blue from a row or column, which a window without the diagonal can still contain.
    - **E8: always average at least the two best directions.** The output is then never one
      direction's values, so the last step is missing on either reading. Expected cost: moderate to
      large. Softer edges and some zippering wherever one direction is clearly right.
@@ -598,7 +668,7 @@ Turning off E3, E6, E9 or E10 changes neither Unclear.
 
 ## Search log
 
-All entries are dated 2026-12-27. "Web" is a general web search returning about ten links, with
+All entries are dated 2026-12-27, except the last three. "Web" is a general web search returning about ten links, with
 no total. "GP list" is the Google Patents result list
 (`https://patents.google.com/xhr/query?url=...`); only the first 100,000 characters (about 25 to 30
 results) of each page were read unless stated.
@@ -709,6 +779,9 @@ results) of each page were read unless stated.
 | USPTO | stage 2: patent PDF 8531563 (1 try) | 2026-12-27 | none | no data for 30 seconds; third failure in a row, the agent stopped fetching |
 | USPTO | stage 2: PDFs of 8704922, 8531563, 9288454, 9363493, 9325957, 9060159, 8854511, 8817141, 9432643, 8605164, 10878533 and publication 20080253652, downloaded outside the agent's run with longer waits (as reported to the agent: the server was slow, not refusing) | 2026-12-27 | 12 | OCR text made locally. Front pages and all independent claims read; descriptions read in full for 10878533 and 20080253652, in part for 8704922, 9363493 and 8605164, otherwise not read |
 | USPTO | stage 2: 9363491, 10200663, 20180040108, 8638342 | 2026-12-27 | none | not obtained |
+| GP page | US9288454B2 (status) | 2027-01-01 | 1 | read: Active, anticipated expiration 2031-07-29; first 100,000 characters |
+| GP page | US9363493B2 (status) | 2027-01-01 | 1 | read: Active, anticipated expiration 2033-08-21; first 100,000 characters |
+| USPTO | OCR text of 9288454, 9363493 and 8340407, from the PDFs downloaded earlier | 2027-01-01 | 3 | independent claims and the description pages in the text read again; page images could not be opened |
 
 Refused or failed: Google Patents answered HTTP 503 to most requests after a burst of fetches.
 patents.justia.com, freepatentsonline.com and uspto.report answered 403 to direct fetches.
@@ -720,17 +793,22 @@ PDF timed out before a second succeeded.
 From stage 2, for a person to settle:
 
 - **Status still to check, of the 17 rows in this pass:** row 44 (Unclear), and rows 13, 16 and
-  45 (claims not read). Row 43 (Unclear) already has a status. Rows 3, 7, 8, 9, 10, 12, 14, 49 and
+  45 (claims not read). Rows 3, 7 and 43 have a status. Rows 8, 9, 10, 12, 14, 49 and
   50 do not read, so they need no status check unless the design changes.
 - **Claims still to read:** rows 13, 16 and 45 of this pass, and the rows outside it. Row 16 is an
   application: the number of any granted patent is needed first.
 - **Row 43:** does "a first homogeneity neighborhood that includes the same pixel locations as the
   first interpolation region" cover a larger square window that contains the region, or only a
-  window of the same shape? On the first reading no natural version of E7 avoids it.
+  window of the same shape? On the first reading no natural version of E7 avoids it. Also, may the two
+  "interpolation arrays" be one direction's first and refined candidates, which the pairing compares?
 - **Row 44:** is a "range value" only the difference between the largest and smallest values, as the
   description says, or do the two limits used by E4 also count?
 - **Row 7:** a person may want to confirm that greens estimated at red and blue pixels are not
-  pixels "of the first color ... extracted from the mosaic image". The verdict rests on that.
+  pixels "of the first color ... extracted from the mosaic image". The verdict rests on that, for the
+  diagonal candidates too.
+- **Rows 3 and 7:** the verdicts compare the claims' literal words. Whether a court could treat a
+  different step as equivalent was not considered.
+- **Corrected method:** the other rows, row 44 among them, have not been read again against it.
 - **Design changes or acceptance:** settled. The developer chose the published algorithm unchanged,
   accepting the open questions on rows 43 and 44 ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md)).
 - **Text quality:** the OCR of the deciding claim words was legible, so no PDF page was reread for
@@ -745,8 +823,8 @@ unfinished.** Queries were still turning up new candidates when the step ended.
 
 Status and term:
 
-- Only rows 1, 2, 18 and 43 have a Status. Rows 3 to 17, 19 to 66 were refused by Google Patents
-  (HTTP 503) on the first pass; rows 67 to 89 were never fetched there. On the second pass, three
+- Only rows 1, 2, 3, 7, 18 and 43 have a Status; rows 3 and 7 got theirs on 2027-01-01. Rows 3 to 17, 19 to
+  66 were refused by Google Patents (HTTP 503) on the first pass; rows 67 to 89 were never fetched there. On the second pass, three
   one-at-a-time fetches of row 3 were refused in a row and fetching from Google Patents stopped.
   For the rows stage 2 has not settled, a person needs to open each link. The same pages would give
   filing dates, term adjustments, assignees and claims that are "not read" in the table. For the
