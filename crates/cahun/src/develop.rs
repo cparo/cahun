@@ -6,10 +6,19 @@ use anyhow::{Context, Result};
 use editor_core::color::{encode_srgb, fit_to_srgb};
 use editor_core::develop::SensorStage;
 use editor_core::edit::EditChain;
+use editor_core::export::ExportSettings;
 
-/// Develops the raw file at `raw` into a TIFF file at `output`, which must not exist yet. Uses the
-/// preset in the file at `preset`, or else the starting chain.
-pub fn develop(raw: &Path, preset: Option<&Path>, output: &Path) -> Result<()> {
+use crate::arguments::ExportOptions;
+
+/// Develops the raw file at `raw` into an image file at `output`, which must not exist yet. Uses the
+/// preset in the file at `preset`, or else the starting chain and default export settings. What `options`
+/// says goes before the preset.
+pub fn develop(
+    raw: &Path,
+    preset: Option<&Path>,
+    output: &Path,
+    options: &ExportOptions,
+) -> Result<()> {
     // Read first, so that a mistake in it is reported without waiting for the photo.
     let preset = preset
         .map(|path| {
@@ -19,15 +28,17 @@ pub fn develop(raw: &Path, preset: Option<&Path>, output: &Path) -> Result<()> {
         .transpose()?;
     let sensor = raw_import::read_sensor_values(raw)
         .with_context(|| format!("cannot develop {}", raw.display()))?;
-    let (sensor_stage, chain) = match preset {
-        Some(preset) => (preset.sensor_stage, preset.chain),
+    let (sensor_stage, chain, export) = match preset {
+        Some(preset) => (preset.sensor_stage, preset.chain, preset.export),
         None => (
             SensorStage::default(),
             EditChain::starting(sensor.calibration().highlight_room),
+            ExportSettings::default(),
         ),
     };
     let edited = chain.apply(editor_core::develop::develop(&sensor, &sensor_stage));
-    image_export::write_tiff(output, &encode_srgb(fit_to_srgb(edited)))
+    let image = encode_srgb(fit_to_srgb(edited));
+    image_export::write_new_file(output, &image, &options.apply_to(export))
         .with_context(|| format!("cannot create {}", output.display()))
 }
 
@@ -35,6 +46,7 @@ pub fn develop(raw: &Path, preset: Option<&Path>, output: &Path) -> Result<()> {
 mod tests {
     use std::error::Error;
 
+    use editor_core::export::{ChromaSubsampling, ExportFormat, JpegQuality};
     use test_files::folder::TemporaryFolder;
 
     use super::*;
@@ -42,22 +54,31 @@ mod tests {
     /// What `develop` gave, and the content of the image if it created one.
     type Outcome = (Result<()>, Option<Vec<u8>>);
 
-    /// Develops a made-up raw file with this preset, and checks that neither file changes.
+    /// Develops a made-up raw file into a TIFF file with this preset.
     fn run(preset: Option<&str>) -> Result<Outcome, Box<dyn Error>> {
+        let options = ExportOptions {
+            format: ExportFormat::Tiff,
+            ..ExportOptions::default()
+        };
+        run_with(preset, &options)
+    }
+
+    /// Develops a made-up raw file with this preset and these options, and checks that neither file changes.
+    fn run_with(preset: Option<&str>, options: &ExportOptions) -> Result<Outcome, Box<dyn Error>> {
         let folder = TemporaryFolder::new()?;
         let file = |name| folder.path().join(name);
-        let (raw, output) = (file("photo.raf"), file("photo.tif"));
+        let (raw, output) = (file("photo.raf"), file("photo"));
         let original = test_files::raw::raf();
         std::fs::write(&raw, &original)?;
         let result = match preset {
             Some(contents) => {
                 let path = file("look.toml");
                 std::fs::write(&path, contents)?;
-                let result = develop(&raw, Some(&path), &output);
+                let result = develop(&raw, Some(&path), &output, options);
                 assert_eq!(std::fs::read(&path)?, contents.as_bytes());
                 result
             }
-            None => develop(&raw, None, &output),
+            None => develop(&raw, None, &output, options),
         };
         assert_eq!(std::fs::read(&raw)?, original);
         let image = output.exists().then(|| std::fs::read(&output));
@@ -98,6 +119,66 @@ mod tests {
         };
         assert!(image(None)? == image(Some(curve))?);
         assert!(image(None)? != image(Some("format_version = 1"))?);
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_takes_export_settings_from_the_options_then_the_preset()
+    -> Result<(), Box<dyn Error>> {
+        let image = |preset, options: &ExportOptions| -> Result<Vec<u8>, Box<dyn Error>> {
+            let (result, image) = run_with(Some(preset), options)?;
+            result?;
+            Ok(image.ok_or("no image")?)
+        };
+        let small = "format_version = 1\n[export]\nformat = \"tiff\"\n\
+            [jpeg_export]\nquality = 30\nchroma_subsampling = \"4:1:1\"\n";
+        let plain = "format_version = 1";
+        let given = |quality, ratio| ExportOptions {
+            format: ExportFormat::Jpeg,
+            quality: JpegQuality::new(quality),
+            chroma_subsampling: Some(ratio),
+        };
+        let none = ExportOptions::default();
+        // The preset's settings, in the format that the file's name asks for.
+        let expected = image(plain, &given(30, ChromaSubsampling::Ratio411))?;
+        assert!(expected.starts_with(b"\xff\xd8"));
+        assert!(image(small, &none)? == expected);
+        // One option replaces only its own setting.
+        let quality = ExportOptions {
+            quality: JpegQuality::new(80),
+            ..none
+        };
+        let expected = image(plain, &given(80, ChromaSubsampling::Ratio411))?;
+        assert!(image(small, &quality)? == expected);
+        // The defaults.
+        let expected = image(plain, &given(95, ChromaSubsampling::Ratio444))?;
+        assert!(image(plain, &none)? == expected);
+        // A preset's JPEG settings do not matter to a TIFF file.
+        let tiff = ExportOptions {
+            format: ExportFormat::Tiff,
+            ..none
+        };
+        assert!(image(small, &tiff)? == image(plain, &tiff)?);
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_leaves_an_existing_file_alone() -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let (raw, output) = (folder.path().join("a.raf"), folder.path().join("a.jpg"));
+        std::fs::write(&raw, test_files::raw::raf())?;
+        std::fs::write(&output, "mine")?;
+        for output in [&output, &raw] {
+            let before = std::fs::read(output)?;
+            let result = develop(&raw, None, output, &ExportOptions::default());
+            let message = format!("{:?}", result.err().ok_or("no error")?);
+            assert!(
+                message.contains("there is already a file with that name"),
+                "{message}"
+            );
+            assert_eq!(std::fs::read(output)?, before);
+        }
+        assert_eq!(std::fs::read_dir(folder.path())?.count(), 2);
         Ok(())
     }
 

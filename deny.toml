@@ -35,6 +35,9 @@ allow = [
     # Permissive.
     "BSL-1.0",
 ]
+# The IJG licence, permissive too, for this one crate (ADR-0037). It asks for a credit, which is in the
+# user guide.
+exceptions = [{ crate = "jpeg-encoder", allow = ["IJG"] }]
 confidence-threshold = 0.93
 # The allowlist is policy, not a record of current dependencies.
 unused-allowed-license = "allow"

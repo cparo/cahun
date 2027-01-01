@@ -36,23 +36,21 @@ commands that work.
 ## Developing a photo
 
 ```sh
-target/release/cahun develop DSCF0001.RAF DSCF0001.tif
+target/release/cahun develop DSCF0001.RAF DSCF0001-export.jpg
 ```
 
-This turns a [raw file](glossary.md#raw-file) into a full-size color image, as a 16-bit
-[TIFF](glossary.md#tiff) file in [sRGB](glossary.md#srgb). The raw file is not changed. The
-image has the [white balance](glossary.md#white-balance) the camera chose, and about the brightness it
-intended.
+This turns a [raw file](glossary.md#raw-file) into a full-size color image, as a
+[JPEG or TIFF file](#image-files). The raw file is not changed. The image has the
+[white balance](glossary.md#white-balance) the camera chose, and about the brightness it intended.
 
 To edit the photo as well, name a [preset](#presets):
 
 ```sh
-target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001.tif
+target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001-export.jpg
 ```
 
 - The raw file must come from a Fujifilm X-E3, with raw recording set to uncompressed.
-- The name of the new image must end in `.tif` or `.tiff`. If there is already a file with that name, Cahun
-  stops and leaves it alone.
+- If there is already a file with the new image's name, Cahun stops and leaves it alone.
 - Without a preset, the photo gets a [tone curve](#tone-curve) that follows the brightness of the camera's own JPEG. There
   are two, and Cahun picks one by how much the raw file holds above white, which on the X-E3 depends on
   the dynamic range setting: one for 100%, and one for 200% and 400%.
@@ -60,7 +58,30 @@ target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001.tif
   noise is not reduced.
 - The image covers the whole sensor, whatever aspect ratio the camera was set to.
 - A photo taken with the camera turned on its side comes out upright.
-- Colors too strong for sRGB are made weaker until they fit, keeping their hue and lightness.
+
+### Image files
+
+The ending of the new image's name chooses the kind of file:
+
+- **`.jpg`** or **`.jpeg`** – a [JPEG](glossary.md#jpeg) file, to share or print.
+- **`.tif`** or **`.tiff`** – a 16-bit [TIFF](glossary.md#tiff) file, to edit further in another program. It has no settings.
+
+These options set how a JPEG file is written. They cannot be used with a TIFF file.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **--quality** | 1 – 100 | 95 | How close the file stays to the image. Lower numbers make smaller files with visible flaws. |
+| **--chroma-subsampling** | 4:4:4, 4:2:2, 4:2:0, 4:1:1 | 4:4:4 | How much [detail colors keep](glossary.md#chroma-subsampling). 4:4:4 keeps it all, and each one after it makes a smaller file. |
+
+```sh
+target/release/cahun develop --quality 85 --chroma-subsampling 4:2:0 DSCF0001.RAF DSCF0001-small.jpg
+```
+
+A [preset](#export-settings) can hold these settings too. An option goes before the preset.
+
+Both kinds of file are in [sRGB](glossary.md#srgb), and hold a [color profile](glossary.md#color-profile) that says so. Colors
+too strong for sRGB are made weaker until they fit, keeping their hue and lightness. Nothing else the raw file records, such as
+the date, location or camera, is copied into the image.
 
 ## Presets
 
@@ -83,6 +104,7 @@ stops = 0.33
 - **format_version** is required, and is always `1` for now.
 - **[sensor_stage]** holds settings used before any edit, and can be left out. Its one setting so far is
   **white_balance**, which can only be `"as shot"`: the white balance the camera chose.
+- **[export]**, **[jpeg_export]** and **[tiff_export]** hold the [export settings](#export-settings), and can be left out.
 - Each **[[edit]]** block is one edit. They are applied from top to bottom, and there can be up to 1,000.
   - **type** is required, and says which edit it is. It can be
     [`"exposure"`](#exposure) or [`"tone curve"`](#tone-curve).
@@ -93,6 +115,27 @@ stops = 0.33
 
 If a preset has mistakes, Cahun lists them with their line numbers and creates no image. A name or version it
 does not know may come from a newer version of Cahun. A preset can be at most 1 MiB in size.
+
+### Export settings
+
+These say how to write the finished image, and go before the first edit:
+
+```toml
+[export]
+format = "jpeg"
+
+[jpeg_export]
+quality = 95
+chroma_subsampling = "4:4:4"
+
+[tiff_export]
+```
+
+- **format** (`"jpeg"` / `"tiff"`, default `"jpeg"`) – the kind of file to suggest, once Cahun has a window. For now it has no
+  effect, as the ending of the new image's name decides.
+- **quality** and **chroma_subsampling** – the same as the [options for JPEG files](#image-files), with the same ranges and
+  defaults. They are used for every JPEG file, and ignored for a TIFF file.
+- **[tiff_export]** has no settings yet.
 
 ### Exposure
 
@@ -164,3 +207,7 @@ The list does not cover what can be seen in the picture itself, so look at that 
 damaged, Cahun says so and shows none of it.
 
 The list goes to standard error. To save it to a file, add `2> metadata.txt` to the end of the command.
+
+## Credits
+
+This software is based in part on the work of the Independent JPEG Group.

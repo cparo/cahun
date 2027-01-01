@@ -12,6 +12,9 @@ Every dependency, direct or transitive, built for a supported target must carry 
 allowlist in `deny.toml`. `cargo deny check` enforces this in CI, over the dependency graph of the
 targets `deny.toml` lists only.
 
+`jpeg-encoder` alone may also carry the IJG licence. The user guide must hold the credit which that licence asks for
+([ADR-0037](../adrs/0037-jpeg-files-are-written-with-the-jpeg-encoder-crate.md)).
+
 An advisory may be ignored only by its ID, with its reason, in `deny.toml`, after human review,
 recorded in an ADR and listed here.
 

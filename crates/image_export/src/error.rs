@@ -9,7 +9,7 @@ pub enum ExportError {
     #[error("there is already a file with that name")]
     AlreadyExists,
     /// The image has too many pixels for the format.
-    #[error("the image is too large for a TIFF file")]
+    #[error("the image is too large for this file format")]
     TooLarge,
     /// The system could not write the file.
     #[error("the file could not be written")]

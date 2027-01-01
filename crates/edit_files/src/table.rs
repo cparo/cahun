@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use editor_core::setting::NumberSetting;
+use editor_core::setting::{NumberSetting, WholeNumberSetting};
 use toml::Spanned;
 use toml::de::{DeInteger, DeTable, DeValue};
 
@@ -167,6 +167,23 @@ impl<'a> Table<'a> {
         })
     }
 
+    /// The setting with this name, which is a whole number.
+    pub fn whole_number(
+        &mut self,
+        mistakes: &mut Mistakes,
+        name: &'static str,
+        setting: &WholeNumberSetting,
+    ) -> u8 {
+        let Some(value) = self.get(name) else {
+            return setting.default;
+        };
+        let number = to_number(value.get_ref()).and_then(|number| setting.check(number));
+        number.unwrap_or_else(|| {
+            self.add_wrong(mistakes, name, value, &setting.to_string());
+            setting.default
+        })
+    }
+
     /// The setting with this name, which is on or off.
     pub fn switch(&mut self, mistakes: &mut Mistakes, name: &'static str, default: bool) -> bool {
         let Some(value) = self.get(name) else {
@@ -228,11 +245,13 @@ impl<'a> Table<'a> {
     pub fn finish(self, mistakes: &mut Mistakes) {
         for name in self.entries.keys() {
             if !self.known.contains(&name.get_ref().as_ref()) {
-                let allowed = quoted_list(self.known.iter().copied(), "and");
-                let problem = format!(
-                    "{} is unknown, {NEWER}; the names allowed here are {allowed}",
-                    quote(name.get_ref())
-                );
+                let allowed = if self.known.is_empty() {
+                    "nothing is allowed here yet".to_owned()
+                } else {
+                    let names = quoted_list(self.known.iter().copied(), "and");
+                    format!("the names allowed here are {names}")
+                };
+                let problem = format!("{} is unknown, {NEWER}; {allowed}", quote(name.get_ref()));
                 self.add_at(mistakes, name.span().start, &problem);
             }
         }
@@ -371,6 +390,30 @@ mod tests {
             assert!(mistake.starts_with("line 2: \"a\" is "), "{mistake}");
             assert!(mistake.ends_with(", but must be a number from 0 to 300"));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_whole_number_accepts_no_fractions() -> Result<(), Box<dyn Error>> {
+        const QUALITY: WholeNumberSetting = WholeNumberSetting {
+            min: 1,
+            max: 100,
+            default: 95,
+        };
+        let (values, mistakes) = read_all(
+            "a = 1\nb = 100.0\nc = 80.5\nd = 0\ne = \"90\"",
+            &["a", "b", "c", "d", "e", "missing"],
+            |table, mistakes, name| table.whole_number(mistakes, name, &QUALITY),
+        )?;
+        assert_eq!(values, [1, 100, 95, 95, 95, 95]);
+        assert_eq!(
+            mistakes,
+            [
+                "line 3: \"c\" is 80.5, but must be a whole number from 1 to 100",
+                "line 4: \"d\" is 0, but must be a whole number from 1 to 100",
+                "line 5: \"e\" is \"90\", but must be a whole number from 1 to 100",
+            ]
+        );
         Ok(())
     }
 

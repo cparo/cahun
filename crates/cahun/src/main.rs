@@ -25,9 +25,10 @@ fn main() -> Result<()> {
             raw,
             preset,
             output,
-        } => develop::develop(&raw, preset.as_deref(), &output)?,
+            export,
+        } => develop::develop(&raw, preset.as_deref(), &output, &export)?,
         Command::Edit => println!("Cahun has no window yet. `cahun --help` lists what it can do."),
-        Command::Help => print!("{}", arguments::HELP),
+        Command::Help => print!("{}", arguments::help()),
         Command::Metadata(path) => {
             let metadata = raw_import::read_metadata(&path)
                 .with_context(|| format!("cannot read the metadata of {}", path.display()))?;
