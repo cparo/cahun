@@ -15,6 +15,8 @@
 //! - [`white_balance`]: the light that the sensor stage makes neutral.
 //! - [`exposure`]: the exposure edit.
 //! - [`tone_curve`]: the tone curve edit.
+//! - [`sharpening`]: the sharpening edit.
+//! - `near_black`: how much of a change in lightness colors follow close to black.
 //! - `starting_curve`: the tone curves that photos open with.
 //! - `bezier`: the segments that a tone curve is made of.
 //! - [`export`]: the export settings.
@@ -42,10 +44,12 @@ pub mod hot_pixels;
 pub mod image;
 mod markesteijn;
 pub mod metadata;
+mod near_black;
 mod noise;
 pub mod noise_reduction;
 pub mod sensor;
 pub mod setting;
+pub mod sharpening;
 mod starting_curve;
 pub mod tone_curve;
 pub mod white_balance;

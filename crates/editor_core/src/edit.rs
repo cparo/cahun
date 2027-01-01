@@ -5,6 +5,7 @@
 
 use crate::exposure::Exposure;
 use crate::image::{Image, Oklab};
+use crate::sharpening::Sharpening;
 use crate::tone_curve::ToneCurve;
 
 /// What an edit does, with its version and settings. These are always valid: each kind checks them
@@ -15,6 +16,8 @@ pub enum EditKind {
     Exposure(Exposure),
     /// Sets the output lightness for each input lightness.
     ToneCurve(ToneCurve),
+    /// Makes fine and larger detail stand out more.
+    Sharpening(Sharpening),
 }
 
 /// One entry in an edit chain.
@@ -63,6 +66,7 @@ impl EditChain {
         enabled.fold(image, |image, edit| match &edit.kind {
             EditKind::Exposure(exposure) => exposure.apply(image),
             EditKind::ToneCurve(curve) => curve.apply(image),
+            EditKind::Sharpening(sharpening) => sharpening.apply(image),
         })
     }
 }
@@ -108,6 +112,17 @@ mod tests {
         };
         assert_eq!(with(false)?.apply(image()?), without.apply(image()?));
         assert_ne!(with(true)?.apply(image()?), without.apply(image()?));
+        Ok(())
+    }
+
+    #[test]
+    fn test_apply_sharpens() -> Result<(), Box<dyn Error>> {
+        let chain = EditChain {
+            edits: vec![Edit::new(EditKind::Sharpening(Sharpening::default()))],
+        };
+        let edited = chain.apply(image()?);
+        let [dark, bright] = [edited.pixels()[0][0], edited.pixels()[1][0]];
+        assert!(dark < 0.5 && bright > 1.5, "{dark} and {bright}");
         Ok(())
     }
 

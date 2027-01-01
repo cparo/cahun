@@ -117,6 +117,14 @@ _Avoid_: Saturation (which is relative to lightness), colorfulness
 How strong a color is compared with its lightness.
 _Avoid_: Vibrance, chroma (which is not relative to lightness)
 
+**Sharpening**:
+The edit that makes fine and larger detail of a photo stand out more.
+_Avoid_: Clarity, structure, unsharp mask
+
+**Detail size**:
+The size of detail that sharpening strengthens most. It is counted in scales, each twice the size of the one before.
+_Avoid_: Radius
+
 **Color profile**:
 A standard (ICC) description of the colors of a device or file. Never shortened to "profile".
 

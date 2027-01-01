@@ -143,3 +143,4 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0117](0117-a-light-s-temperature-and-tint-follow-krystek-s.md) | A light's temperature and tint follow Krystek's blackbody formula | Accepted | [White balance](../architecture/editing.md#white-balance) |
 | [ADR-0118](0118-a-hot-pixel-is-above-1-5-times-its-brightest.md) | A hot pixel is above 1.5 times its brightest neighbor plus 6 times the noise | Accepted | [Hot pixels](../architecture/editing.md#hot-pixels) |
 | [ADR-0119](0119-both-steps-that-compare-with-the-noise-share-one.md) | Both steps that compare with the noise share one measurement and one warning | Accepted | [Hot pixels](../architecture/editing.md#hot-pixels) |
+| [ADR-0120](0120-close-to-black-sharpening-changes-lightness-alone.md) | Close to black, sharpening changes lightness alone, and it never reverses a hue | Accepted | [Sharpening](../architecture/editing.md#sharpening) |

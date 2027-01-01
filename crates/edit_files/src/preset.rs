@@ -16,6 +16,7 @@ use editor_core::export::{
 use editor_core::exposure::Exposure;
 use editor_core::hot_pixels::HotPixelFix;
 use editor_core::noise_reduction::NoiseReduction;
+use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::tone_curve::ToneCurve;
 use editor_core::white_balance::ChosenLight;
 use toml::Spanned;
@@ -70,6 +71,23 @@ const EDITS: &[EditFormat] = &[
         versions: ToneCurve::VERSIONS,
         read: |table, mistakes, version| {
             read_tone_curve(table, mistakes, version).map(EditKind::ToneCurve)
+        },
+    },
+    EditFormat {
+        name: "sharpening",
+        versions: Sharpening::VERSIONS,
+        read: |table, mistakes, version| {
+            let settings = SharpeningSettings {
+                amount: table.number(mistakes, "amount", &Sharpening::AMOUNT),
+                detail_size: table.number(mistakes, "detail_size", &Sharpening::DETAIL_SIZE),
+                noise_threshold: table.number(
+                    mistakes,
+                    "noise_threshold",
+                    &Sharpening::NOISE_THRESHOLD,
+                ),
+                detail_limit: table.number(mistakes, "detail_limit", &Sharpening::DETAIL_LIMIT),
+            };
+            Sharpening::new(version, settings).map(EditKind::Sharpening)
         },
     },
 ];
@@ -457,7 +475,7 @@ mod tests {
         Ok(edits
             .filter_map(|edit| match &edit.kind {
                 EditKind::Exposure(exposure) => Some(exposure.stops()),
-                EditKind::ToneCurve(_) => None,
+                EditKind::ToneCurve(_) | EditKind::Sharpening(_) => None,
             })
             .collect())
     }
@@ -531,7 +549,8 @@ mod tests {
             mistakes("[[edit]]\nstops = 1")?,
             [
                 "line 1: \"format_version\" is missing, and must be 1",
-                "line 1: edit 1: \"type\" is missing, and must be \"exposure\" or \"tone curve\"",
+                "line 1: edit 1: \"type\" is missing, and must be \"exposure\", \"tone curve\" or \
+                 \"sharpening\"",
             ]
         );
         Ok(())
@@ -595,8 +614,45 @@ mod tests {
                 "line 14: edit 2 (exposure): \"version\" is 2, which is unknown, perhaps from a newer \
                  Cahun; it must be 1",
                 "line 17: edit 3: \"type\" is \"bloom\", which is unknown, perhaps from a newer Cahun; \
-                 it must be \"exposure\" or \"tone curve\"",
+                 it must be \"exposure\", \"tone curve\" or \"sharpening\"",
                 "line 21: edit 4 (exposure): \"stops\" is \"1\", but must be a number from -5 to 5",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_reads_sharpening() -> Result<(), Box<dyn Error>> {
+        let edits = |settings: &str| {
+            let text = format!("format_version = 1\n[[edit]]\ntype = \"sharpening\"\n{settings}");
+            parse(text.as_bytes()).map(|preset| preset.chain.edits)
+        };
+        let edit = |settings| -> Result<Vec<Edit>, EditError> {
+            let sharpening = Sharpening::new(1, settings)?;
+            Ok(vec![Edit::new(EditKind::Sharpening(sharpening))])
+        };
+        assert_eq!(edits("")?, edit(SharpeningSettings::default())?);
+        let all =
+            "version = 1\namount = 3\ndetail_size = 1.5\nnoise_threshold = 0\ndetail_limit = 20";
+        let expected = SharpeningSettings {
+            amount: 3.0,
+            detail_size: 1.5,
+            noise_threshold: 0.0,
+            detail_limit: 20.0,
+        };
+        assert_eq!(edits(all)?, edit(expected)?);
+        assert_eq!(
+            mistakes(
+                "format_version = 1\n[[edit]]\ntype = \"sharpening\"\namount = 9\n\
+                 detail_limit = 0\nradius = 1"
+            )?,
+            [
+                "line 4: edit 1 (sharpening): \"amount\" is 9, but must be a number from 0 to 8",
+                "line 5: edit 1 (sharpening): \"detail_limit\" is 0, but must be a number from 0.5 to \
+                 20",
+                "line 6: edit 1 (sharpening): \"radius\" is unknown, perhaps from a newer Cahun; the \
+                 names allowed here are \"type\", \"version\", \"amount\", \"detail_size\", \
+                 \"noise_threshold\" and \"detail_limit\"",
             ]
         );
         Ok(())
@@ -911,7 +967,7 @@ mod tests {
             ),
             (
                 "[[edit]]\ntype = 1",
-                "edit 1: \"type\" is 1, but must be \"exposure\" or \"tone curve\"",
+                "edit 1: \"type\" is 1, but must be \"exposure\", \"tone curve\" or \"sharpening\"",
             ),
         ] {
             let found = mistakes(&format!("format_version = 1\n{entry}"))?;
