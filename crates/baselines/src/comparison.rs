@@ -93,14 +93,11 @@ fn psnr(old: &[[f64; 3]], new: &[[f64; 3]]) -> f64 {
     -10.0 * (squares / (3 * old.len()) as f64).log10()
 }
 
-/// What the allowance is where nobody has measured one.
-const NOT_MEASURED: f64 = 0.0;
+/// The allowance on Linux, on x86-64. Unchanged code gave at most 5.2e-13 on Ubuntu in CI.
+const LINUX_ALLOWANCE: f64 = 1e-12;
 
-/// The allowance on Linux, on x86-64. Not measured yet.
-const LINUX_ALLOWANCE: f64 = NOT_MEASURED;
-
-/// The allowance on Windows, on x86-64. Not measured yet.
-const WINDOWS_ALLOWANCE: f64 = NOT_MEASURED;
+/// The allowance on Windows, on x86-64. Unchanged code gave at most 1.45e-10 in CI.
+const WINDOWS_ALLOWANCE: f64 = 2e-10;
 
 /// What is added to every difference threshold on this system: nothing on macOS on Apple silicon, and
 /// elsewhere the largest difference that unchanged code gave there, rounded up.
