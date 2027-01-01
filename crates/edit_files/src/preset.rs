@@ -11,9 +11,11 @@ use editor_core::EditError;
 use editor_core::develop::{SensorStage, WhiteBalanceSetting};
 use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::exposure::Exposure;
+use editor_core::tone_curve::ToneCurve;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
+use crate::curve::read_tone_curve;
 use crate::error::PresetError;
 use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
 
@@ -46,14 +48,23 @@ struct EditFormat {
 }
 
 /// Every kind of edit.
-const EDITS: &[EditFormat] = &[EditFormat {
-    name: "exposure",
-    versions: Exposure::VERSIONS,
-    read: |table, mistakes, version| {
-        let stops = table.number(mistakes, "stops", &Exposure::STOPS);
-        Exposure::new(version, stops).map(EditKind::Exposure)
+const EDITS: &[EditFormat] = &[
+    EditFormat {
+        name: "exposure",
+        versions: Exposure::VERSIONS,
+        read: |table, mistakes, version| {
+            let stops = table.number(mistakes, "stops", &Exposure::STOPS);
+            Exposure::new(version, stops).map(EditKind::Exposure)
+        },
     },
-}];
+    EditFormat {
+        name: "tone curve",
+        versions: ToneCurve::VERSIONS,
+        read: |table, mistakes, version| {
+            read_tone_curve(table, mistakes, version).map(EditKind::ToneCurve)
+        },
+    },
+];
 
 /// Reads the preset at `path`, which is never changed.
 ///
@@ -263,15 +274,53 @@ mod tests {
         }
     }
 
-    /// The stops of every edit of a preset.
+    /// The stops of every exposure edit of a preset.
     fn stops(contents: &str) -> Result<Vec<f32>, PresetError> {
         let preset = parse(contents.as_bytes())?;
         let edits = preset.chain.edits.iter();
         Ok(edits
-            .map(|edit| match &edit.kind {
-                EditKind::Exposure(exposure) => exposure.stops(),
+            .filter_map(|edit| match &edit.kind {
+                EditKind::Exposure(exposure) => Some(exposure.stops()),
+                EditKind::ToneCurve(_) => None,
             })
             .collect())
+    }
+
+    #[test]
+    fn test_parse_reads_the_starting_chain() -> Result<(), Box<dyn Error>> {
+        // The example in `docs/architecture/presets.md`, without the edits that do not exist yet.
+        let preset = parse(
+            b"format_version = 1\n\
+              [[edit]]\ntype = \"exposure\"\n\
+              [[edit]]\ntype = \"tone curve\"\nversion = 1\nchroma = 1\nallow_falling = false\n\
+              points = [\n\
+              { at = [-12, -12], right = [-7.90, -12] },\n\
+              { at = [-4.50, -5.45], left = [-7.40, -11.68], right = [-2.75, -1.69] },\n\
+              { at = [0.72, 0], left = [-0.58, 0], right = [1.72, 0] },\n\
+              { at = [4, 0], left = [3, 0] },\n\
+              ]\n",
+        )?;
+        assert_eq!(preset.chain, EditChain::starting(0.72));
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_lists_mistakes_in_a_tone_curve_once() -> Result<(), Box<dyn Error>> {
+        let found = mistakes(
+            "format_version = 1\n[[edit]]\ntype = \"tone curve\"\npoints = [\n\
+             { at = [-12, 4], right = [0, 4] },\n{ at = [4, -12], left = [0, -12] },\n]\nsplit = 1",
+        )?;
+        assert_eq!(
+            found,
+            [
+                "line 5: edit 1 (tone curve): points 1 and 2: the curve between them falls, but \
+                 falling curves are not allowed",
+                "line 8: edit 1 (tone curve): \"split\" is unknown, perhaps from a newer Cahun; the \
+                 names allowed here are \"type\", \"version\", \"chroma\", \"allow_falling\" and \
+                 \"points\"",
+            ]
+        );
+        Ok(())
     }
 
     #[test]
@@ -304,7 +353,7 @@ mod tests {
             mistakes("[[edit]]\nstops = 1")?,
             [
                 "line 1: \"format_version\" is missing, and must be 1",
-                "line 1: edit 1: \"type\" is missing, and must be \"exposure\"",
+                "line 1: edit 1: \"type\" is missing, and must be \"exposure\" or \"tone curve\"",
             ]
         );
         Ok(())
@@ -365,7 +414,7 @@ mod tests {
                 "line 14: edit 2 (exposure): \"version\" is 2, which is unknown, perhaps from a newer \
                  Cahun; it must be 1",
                 "line 17: edit 3: \"type\" is \"bloom\", which is unknown, perhaps from a newer Cahun; \
-                 it must be \"exposure\"",
+                 it must be \"exposure\" or \"tone curve\"",
                 "line 21: edit 4 (exposure): \"stops\" is \"1\", but must be a number from -5 to 5",
             ]
         );
@@ -402,7 +451,7 @@ mod tests {
             ),
             (
                 "[[edit]]\ntype = 1",
-                "edit 1: \"type\" is 1, but must be \"exposure\"",
+                "edit 1: \"type\" is 1, but must be \"exposure\" or \"tone curve\"",
             ),
         ] {
             let found = mistakes(&format!("format_version = 1\n{entry}"))?;
@@ -437,6 +486,21 @@ mod tests {
         }
         for damaged in [&whole[..3], &whole[..25], &whole[..65], b"\xff\xfe", b""] {
             assert!(matches!(parse(damaged), Err(PresetError::Mistakes(_))));
+        }
+    }
+
+    #[test]
+    fn test_parse_survives_damaged_tone_curves() {
+        let whole: &[u8] = b"format_version = 1\n[[edit]]\ntype = \"tone curve\"\npoints = [\n\
+            { at = [-12, -12], right = [-9, -9] },\n{ at = [4, 4], left = [3, 3] },\n]\n";
+        assert!(parse(whole).is_ok());
+        for length in 0..whole.len() {
+            let _ = parse(&whole[..length]);
+            for byte in [0, b'[', b'}', b',', b'-', b'9', 0xff] {
+                let mut damaged = whole.to_vec();
+                damaged[length] = byte;
+                let _ = parse(&damaged);
+            }
         }
     }
 

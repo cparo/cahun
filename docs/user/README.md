@@ -53,8 +53,11 @@ target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001.tif
 - The raw file must come from a Fujifilm X-E3, with raw recording set to uncompressed.
 - The name of the new image must end in `.tif` or `.tiff`. If there is already a file with that name, Cahun
   stops and leaves it alone.
-- The image has less contrast and weaker colors than the camera's own JPEG, which includes a film
-  simulation, and bright areas turn white sooner. Fine detail is softer, and noise is not reduced.
+- Without a preset, the photo gets a [tone curve](#tone-curve) that follows the brightness of the camera's own JPEG. There
+  are two, and Cahun picks one by how much the raw file holds above white, which on the X-E3 depends on
+  the dynamic range setting: one for 100%, and one for 200% and 400%.
+- Colors differ somewhat from the camera's JPEG, which includes a film simulation. Fine detail is softer, and
+  noise is not reduced.
 - The image covers the whole sensor, whatever aspect ratio the camera was set to.
 - A photo taken with the camera turned on its side comes out upright.
 - Colors too strong for sRGB are made weaker until they fit, keeping their hue and lightness.
@@ -62,7 +65,8 @@ target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001.tif
 ## Presets
 
 A preset is a text file that holds edits to apply to any photo. Write one in a text editor and save it with a
-name ending in `.toml`. Cahun never changes it. This one makes a photo a third of a stop brighter:
+name ending in `.toml`. Cahun never changes it. A preset replaces the tone curve that a photo
+gets without one, so add a [tone curve](#tone-curve) to it unless you want a flat image. This one makes a photo a third of a stop brighter:
 
 ```toml
 format_version = 1
@@ -80,7 +84,8 @@ stops = 0.33
 - **[sensor_stage]** holds settings used before any edit, and can be left out. Its one setting so far is
   **white_balance**, which can only be `"as shot"`: the white balance the camera chose.
 - Each **[[edit]]** block is one edit. They are applied from top to bottom, and there can be up to 1,000.
-  - **type** is required, and says which edit it is. The only one so far is [`"exposure"`](#exposure).
+  - **type** is required, and says which edit it is. It can be
+    [`"exposure"`](#exposure) or [`"tone curve"`](#tone-curve).
   - **version** keeps the edit looking the same in later versions of Cahun. It is 1 if left out, which is the
     only version so far.
   - The other lines are the edit's own settings. Any left out has its default.
@@ -98,6 +103,44 @@ the exposure brings it back.
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | **stops** | -5 – 5 stops | 0 stops | How much brighter the photo becomes. Negative numbers make it darker. |
+
+### Tone curve
+
+A [tone curve](glossary.md#tone-curve) sets how bright each tone of the photo becomes, and so its contrast. This is the curve that photos taken at a dynamic
+range of 100% get without a preset:
+
+```toml
+[[edit]]
+type = "tone curve"
+version = 1
+chroma = 1
+allow_falling = false
+points = [
+  { at = [-12, -12], right = [-7.90, -12] },
+  { at = [-4.50, -5.45], left = [-7.40, -11.68], right = [-2.75, -1.69] },
+  { at = [0.72, 0], left = [-0.58, 0], right = [1.72, 0] },
+  { at = [4, 0], left = [3, 0] },
+]
+```
+
+The curve runs through its points. Each position is two numbers: the brightness before, then the brightness after,
+both in [stops](glossary.md#stop) from white. So 0 is white, -1 is half as bright, and anything above 0 is brighter than the
+image can show until an edit brings it down. Where the curve is steeper than 45 degrees it raises contrast, and
+where it is flatter it lowers it.
+
+- **points** – from 2 to 16 points, in order from dark to bright. If left out, the curve is a straight line that changes
+  nothing. Every number is from -12 to 4.
+  - **at** – where the point is. The first point must start with -12, and the last with 4.
+  - **left** and **right** – the handles that bend the curve on the way to the points before and after, as in a drawing
+    program. They are positions too, not distances from the point. The first point has only a **right** handle,
+    and the last only a **left** one. The curve must not turn back on itself.
+  - **split** (`true` / `false`, default `false`) – the two handles of a point must lie in one straight line through it, to
+    within 1 degree, unless this is `true`. Then the curve can have a corner there.
+- **chroma** (0 – 1, default 1) – how far the [chroma](glossary.md#chroma) of colors follows the curve. At 1,
+  more contrast makes colors stronger, and they fade where the curve levels off. At 0 chroma stays as it was. Close to
+  black it always does.
+- **allow_falling** (`true` / `false`, default `false`) – whether the curve may go down, so that brighter tones come out
+  darker, as in a negative. Colors can then turn into their opposites.
 
 ## Viewing a photo's metadata
 

@@ -5,6 +5,7 @@
 
 use crate::exposure::Exposure;
 use crate::image::{Image, Oklab};
+use crate::tone_curve::ToneCurve;
 
 /// What an edit does, with its version and settings. These are always valid: each kind checks them
 /// when it is made.
@@ -12,6 +13,8 @@ use crate::image::{Image, Oklab};
 pub enum EditKind {
     /// Makes the whole image brighter or darker.
     Exposure(Exposure),
+    /// Sets the output lightness for each input lightness.
+    ToneCurve(ToneCurve),
 }
 
 /// One entry in an edit chain.
@@ -42,10 +45,15 @@ pub struct EditChain {
 }
 
 impl EditChain {
-    /// The chain a photo opens with when no preset is applied.
-    pub fn starting() -> Self {
+    /// The chain a photo opens with when no preset is applied, given how many stops above white its file
+    /// can record.
+    pub fn starting(highlight_room: f32) -> Self {
+        let curve = ToneCurve::starting(highlight_room);
         Self {
-            edits: vec![Edit::new(EditKind::Exposure(Exposure::default()))],
+            edits: vec![
+                Edit::new(EditKind::Exposure(Exposure::default())),
+                Edit::new(EditKind::ToneCurve(curve)),
+            ],
         }
     }
 
@@ -54,6 +62,7 @@ impl EditChain {
         let enabled = self.edits.iter().filter(|edit| edit.enabled);
         enabled.fold(image, |image, edit| match &edit.kind {
             EditKind::Exposure(exposure) => exposure.apply(image),
+            EditKind::ToneCurve(curve) => curve.apply(image),
         })
     }
 }
@@ -103,8 +112,18 @@ mod tests {
     }
 
     #[test]
-    fn test_starting_chain_changes_nothing_yet() -> Result<(), Box<dyn Error>> {
-        assert_eq!(EditChain::starting().apply(image()?), image()?);
+    fn test_starting_chain_is_exposure_at_0_and_then_a_curve() -> Result<(), Box<dyn Error>> {
+        let edits = [0.72, 1.72].map(|room| {
+            let curve = EditKind::ToneCurve(ToneCurve::starting(room));
+            (
+                EditChain::starting(room).edits,
+                vec![exposure(0.0), Ok(Edit::new(curve))],
+            )
+        });
+        for (found, expected) in edits {
+            let expected: Result<Vec<Edit>, _> = expected.into_iter().collect();
+            assert_eq!(found, expected?);
+        }
         assert_eq!(EditChain::default().apply(image()?), image()?);
         Ok(())
     }
