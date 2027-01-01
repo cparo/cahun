@@ -19,6 +19,7 @@
 //! - `near_black`: how much of a change in lightness colors follow close to black.
 //! - `starting_curve`: the tone curves that photos open with.
 //! - `bezier`: the segments that a tone curve is made of.
+//! - [`reduce`]: making a finished image smaller, to show it.
 //! - [`export`]: the export settings.
 //! - [`setting`]: what a setting may be.
 //! - `demosaic`: the sensor values to demosaic, and averaging them to find the colors not recorded.
@@ -47,6 +48,7 @@ pub mod metadata;
 mod near_black;
 mod noise;
 pub mod noise_reduction;
+pub mod reduce;
 pub mod sensor;
 pub mod setting;
 pub mod sharpening;

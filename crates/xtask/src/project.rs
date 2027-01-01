@@ -22,6 +22,7 @@ pub const CRATES: &[(&str, Kind)] = &[
     ("raw_import", Kind::Io),
     ("image_export", Kind::Io),
     ("edit_files", Kind::Io),
+    ("editor_ui", Kind::Ui),
     ("cahun", Kind::Binary),
     ("test_files", Kind::TestSupport),
     ("baselines", Kind::TestSupport),
@@ -61,7 +62,10 @@ pub const RELEASE_TARGETS: &[ReleaseTarget] = &[ReleaseTarget {
 
 /// Crates whose licence ships no file and needs no text, by name, with the reason. Such a crate
 /// gets a header and the reason in the notices, but no text.
-pub const NOTICE_OVERRIDES: &[(&str, &str)] = &[];
+pub const NOTICE_OVERRIDES: &[(&str, &str)] = &[(
+    "hexf-parse",
+    "CC0-1.0, which gives up all rights and asks for no notice.",
+)];
 
 #[cfg(test)]
 mod tests {

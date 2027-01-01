@@ -1,17 +1,20 @@
 //! Cahun, an old-school photo editor. One program serves both uses: editing in a window, and
 //! applying a preset to a file from the command line.
 //!
-//! So far it can turn a raw file into an image, with or without a preset, and show its metadata. Modules:
+//! So far it can show a raw file in a window, turn one into an image, with or without a preset, and show its
+//! metadata. Modules:
 //!
 //! - `arguments`: what the command line asks for.
 //! - `develop`: turning a raw file into an image file.
 //! - `metadata_text`: metadata as text for a person to read.
+//! - `window`: opening the window, with the files and dialogs that it needs.
 
 #![forbid(unsafe_code)]
 
 mod arguments;
 mod develop;
 mod metadata_text;
+mod window;
 
 use std::io::Write;
 
@@ -31,7 +34,7 @@ fn main() -> Result<()> {
                 eprintln!("Warning: {warning}");
             }
         }
-        Command::Edit => println!("Cahun has no window yet. `cahun --help` lists what it can do."),
+        Command::Edit(photo) => window::open(photo)?,
         Command::Help => print!("{}", arguments::help()),
         Command::Metadata(path) => {
             let metadata = raw_import::read_metadata(&path)
