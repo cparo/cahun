@@ -1,0 +1,17 @@
+[package]
+name = "baselines"
+description = "Compares rendered output with approved baselines, for tests and developer tools only."
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+editor_core = { path = "../editor_core" }
+image_export = { path = "../image_export" }
+thiserror = "2"

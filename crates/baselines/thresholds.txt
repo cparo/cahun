@@ -1,0 +1,18 @@
+# The difference threshold of each baseline (docs/architecture/baselines.md "Comparison with baselines").
+# Only a person may raise one. The allowance for other systems is in src/comparison.rs.
+exposure-1-smooth-gray 0
+exposure-1-strong-colors 0
+tone-curve-1-smooth-gray 0
+tone-curve-1-strong-colors 0
+sharpening-1-smooth-gray 0
+sharpening-1-hard-edges 0
+sharpening-1-fine-texture 0
+hot-pixel-fix-1-hot-pixels 0
+noise-reduction-1-detail 0
+markesteijn-1-smooth-gray 0
+markesteijn-1-fine-lines 0
+markesteijn-1-colored-edges 0
+average-1-fine-lines 0
+whole-path-smooth-gray 0
+whole-path-blown-highlight 0
+whole-path-every-step 0
