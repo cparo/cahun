@@ -18,6 +18,11 @@ side by side one color, 4:2:0 every square of 4, and 4:1:1 every 4 in a row.
 A description, inside an image file, of what its color numbers mean, so that every program shows the same colors.
 [Read more](https://en.wikipedia.org/wiki/ICC_profile).
 
+### Color temperature
+
+How warm or cool a light is, in kelvin (K). Candles and light bulbs have a low temperature and look orange, and shade has a high
+one and looks blue. [Read more](https://en.wikipedia.org/wiki/Color_temperature).
+
 ### Demosaicing
 
 Working out the full color of every pixel from a sensor whose pixels each record only red, green or blue.

@@ -41,7 +41,7 @@ target/release/cahun develop DSCF0001.RAF DSCF0001-export.jpg
 
 This turns a [raw file](glossary.md#raw-file) into a full-size color image, as a
 [JPEG or TIFF file](#image-files). The raw file is not changed. The image has the
-[white balance](glossary.md#white-balance) the camera chose, and about the brightness it intended.
+[white balance](glossary.md#white-balance) the camera chose, unless a preset [sets another](#white-balance), and about the brightness it intended.
 
 To edit the photo as well, name a [preset](#presets):
 
@@ -108,7 +108,7 @@ stops = 0.33
 
 - **format_version** is required, and is always `1` for now.
 - **[sensor_stage]** holds settings used before any edit. It can be left out, and so can each of its settings:
-  - **white_balance** can only be `"as shot"`: the white balance the camera chose.
+  - **white_balance** is described under [White balance](#white-balance).
   - **fix_hot_pixels** is described under [Hot pixels](#hot-pixels).
   - **noise_reduction** is described under [Noise reduction](#noise-reduction).
   - **demosaicing** is the [demosaicing](glossary.md#demosaicing) method and its version. The only method is
@@ -234,6 +234,26 @@ where it is flatter it lowers it.
   black it always does.
 - **allow_falling** (`true` / `false`, default `false`) – whether the curve may go down, so that brighter tones come out
   darker, as in a negative. Colors can then turn into their opposites.
+
+### White balance
+
+Sets which light counts as white, and so how warm or cool the photo looks. Without it, or with `"as shot"`, the photo keeps the
+[white balance](glossary.md#white-balance) the camera chose. To set your own, give the
+[temperature](glossary.md#color-temperature) and tint of the light in the **[sensor_stage]** table:
+
+```toml
+white_balance = { temperature = 5600, tint = 8 }
+```
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **temperature** | 2000 – 15000 K | 5500 K | Higher numbers make the photo warmer, and lower ones cooler. |
+| **tint** | -100 – 100 | 0 | Positive numbers shift the photo toward magenta, and negative ones toward green. |
+
+- The defaults are for a setting you leave out while you set the other. They are not what the camera chose.
+- The temperature is that of the light in the scene: about 2800 K for a light bulb, and 5500 K for midday sun.
+- Daylight is a little greener than a tint of 0. Light of 6500 K from an overcast sky has a tint of about 10.
+- Below 2700 K, tints above 50 are greener than any real light, and make the photo very blue and noisy.
 
 ## Viewing a photo's metadata
 

@@ -9,7 +9,8 @@ use crate::image::{Image, LinearCamera, Oklab};
 use crate::markesteijn::markesteijn;
 use crate::noise::Noise;
 use crate::noise_reduction::NoiseReduction;
-use crate::sensor::{SensorValues, TILE, WhiteBalance};
+use crate::sensor::{Calibration, SensorValues, TILE, WhiteBalance};
+use crate::white_balance::ChosenLight;
 use crate::x_trans;
 
 /// The settings of the sensor stage.
@@ -32,6 +33,18 @@ pub enum WhiteBalanceSetting {
     /// The levels the camera recorded, used exactly.
     #[default]
     AsShot,
+    /// The levels that make this light neutral.
+    Light(ChosenLight),
+}
+
+impl WhiteBalanceSetting {
+    /// The levels to use for a photo with this calibration.
+    fn levels(self, calibration: &Calibration) -> WhiteBalance {
+        match self {
+            Self::AsShot => calibration.white_balance,
+            Self::Light(chosen) => chosen.light().levels(&calibration.colors),
+        }
+    }
 }
 
 /// A way to find the two colors that each pixel did not record. Each version of a method is one of
@@ -109,9 +122,7 @@ pub struct Developed {
 /// can hold values brighter than white. It is turned upright.
 pub fn develop(sensor: &SensorValues, settings: &SensorStage) -> Developed {
     let calibration = sensor.calibration();
-    let white_balance = match settings.white_balance {
-        WhiteBalanceSetting::AsShot => calibration.white_balance,
-    };
+    let white_balance = settings.white_balance.levels(calibration);
     let mut warnings = Vec::new();
     let values = subtract_black(sensor);
     let values = clean(sensor, values, settings, &mut warnings);
@@ -278,7 +289,7 @@ mod tests {
     use crate::color::srgb_from_oklab;
     use crate::noise::tests::record;
     use crate::sensor::tests::calibration;
-    use crate::sensor::{Calibration, Crop, FilterColor, FilterLayout, Turn};
+    use crate::sensor::{Crop, FilterColor, FilterLayout, Turn};
 
     const CROP: Crop = Crop {
         top: 4,
@@ -375,6 +386,76 @@ mod tests {
             };
             let image = develop(&sensor(calibration, [9000; 3])?);
             assert_all(&image, [limit; 3]);
+        }
+        Ok(())
+    }
+
+    /// The Oklab color of an even gray, developed with this white balance.
+    fn gray(white_balance: WhiteBalanceSetting) -> Result<[f32; 3], Box<dyn Error>> {
+        let settings = SensorStage {
+            white_balance,
+            ..SensorStage::default()
+        };
+        let sensor = sensor(calibration()?, [2000; 3])?;
+        let image = super::develop(&sensor, &settings).image;
+        Ok(*image.pixels().first().ok_or("no pixels")?)
+    }
+
+    /// A setting for this light.
+    fn light(temperature: f32, tint: f32) -> Result<WhiteBalanceSetting, crate::EditError> {
+        ChosenLight::new(temperature, tint).map(WhiteBalanceSetting::Light)
+    }
+
+    #[test]
+    fn test_develop_at_a_higher_temperature_is_warmer() -> Result<(), Box<dyn Error>> {
+        let mut before = gray(light(2500.0, 0.0)?)?;
+        for temperature in [3500.0, 5500.0, 8000.0, 15_000.0] {
+            let after = gray(light(temperature, 0.0)?)?;
+            // Toward yellow.
+            assert!(after[2] > before[2] + 0.01, "{temperature}: {after:?}");
+            before = after;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_with_a_higher_tint_is_more_magenta() -> Result<(), Box<dyn Error>> {
+        let mut before = gray(light(5500.0, -100.0)?)?;
+        for tint in [-50.0, 0.0, 50.0, 100.0] {
+            let after = gray(light(5500.0, tint)?)?;
+            // Away from green.
+            assert!(after[1] > before[1] + 0.01, "{tint}: {after:?}");
+            before = after;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_makes_blown_highlights_neutral_at_2000_k() -> Result<(), Box<dyn Error>> {
+        let calibration = calibration()?;
+        let settings = SensorStage {
+            white_balance: light(2000.0, 0.0)?,
+            ..SensorStage::default()
+        };
+        let levels = settings.white_balance.levels(&calibration);
+        let limit = levels.red / levels.green;
+        assert!(limit < 0.9, "{limit}");
+        let image = super::develop(&sensor(calibration, [9000; 3])?, &settings).image;
+        assert_all(&image, [limit; 3]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_levels_as_shot_are_exactly_the_cameras() -> Result<(), Box<dyn Error>> {
+        // By way of a temperature and tint, the second could not come out 1e9 times as strong.
+        for (red, green, blue) in [(349.0, 302.0, 1000.1), (1.0, 1e9, 1.0)] {
+            let white_balance = WhiteBalance { red, green, blue };
+            let calibration = Calibration {
+                white_balance,
+                ..calibration()?
+            };
+            let levels = WhiteBalanceSetting::default().levels(&calibration);
+            assert_eq!(levels, white_balance);
         }
         Ok(())
     }
