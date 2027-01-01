@@ -50,10 +50,11 @@ It must write JPEG files with `jpeg-encoder`, without its `simd` feature
 `edit_files` must read and write ZIP archives with `rawzip` ([ADR-0080](../adrs/0080-projects-are-read-and-written-as-zip-archives-with.md)). `cahun` must get the local date and time
 with `jiff`, with only the features needed to read the system's time zone ([ADR-0088](../adrs/0088-the-local-date-and-time-come-from-jiff.md)). Each crate is added with the first code that needs it.
 
-The window must be drawn with `iced` 0.14, in a UI crate named `editor_ui`, the only crate that may depend on it. The
-crate is added with the window's first code
-([ADR-0063](../adrs/0063-the-window-is-built-with-iced-and-shows-srgb.md)). `cahun` must open file dialogs with `rfd`,
-without its default features ([ADR-0065](../adrs/0065-menus-are-drawn-in-the-window-and-file-dialogs-use.md)).
+The window must be drawn with `iced` 0.14, in a UI crate named `editor_ui`, the only crate that may depend on it
+([ADR-0063](../adrs/0063-the-window-is-built-with-iced-and-shows-srgb.md)). `cahun` must open file dialogs with `rfd`
+([ADR-0065](../adrs/0065-menus-are-drawn-in-the-window-and-file-dialogs-use.md)). Both are without their default features. `iced`
+may have only the features `wgpu`, `thread-pool` and `x11`, and `rfd` only `xdg-portal`
+([ADR-0126](../adrs/0126-iced-and-rfd-are-built-with-as-few-features-as.md)).
 
 Opening files from the Finder and holding back Cmd+Q must be in a platform crate named `macos_platform`, added with the
 first code that needs it. It may use `unsafe` in one module only, and only for these two, through `objc2` 0.6,

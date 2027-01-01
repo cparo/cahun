@@ -19,7 +19,7 @@ editor_ui = { path = "../editor_ui" }
 image_export = { path = "../image_export" }
 lexopt = "=0.3.2"
 raw_import = { path = "../raw_import" }
-# Without default features (ADR-0065). "xdg-portal" is one of the two ways to open dialogs on Linux, where
+# Without default features (ADR-0065, ADR-0126). "xdg-portal" is one of the two ways to open dialogs on Linux, where
 # rfd does not build without either, and the one that needs no system library to build. It changes nothing
 # elsewhere.
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }

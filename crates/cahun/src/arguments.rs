@@ -163,11 +163,14 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
             Ok([path]) => Ok(Command::Metadata(path)),
             Err(_) => bail!("`cahun metadata` needs exactly one file"),
         },
-        _ if !files.is_empty() => {
-            bail!("there is no command {command:?}; `cahun --help` lists the commands")
-        }
         _ => {
             let photo = PathBuf::from(&command);
+            if !files.is_empty() {
+                if photo.exists() {
+                    bail!("only one file can be opened at a time");
+                }
+                bail!("there is no command {command:?}; `cahun --help` lists the commands");
+            }
             if !photo.exists() {
                 bail!(
                     "{command:?} is neither a file nor a command; `cahun --help` lists the commands"
@@ -219,6 +222,8 @@ mod tests {
         std::fs::write(&photo, "")?;
         let name = photo.to_str().ok_or("not text")?;
         assert_eq!(parse_words(&[name])?, Command::Edit(Some(photo.clone())));
+        let several = parse_words(&[name, name]).err().ok_or("accepted")?;
+        assert_eq!(several.to_string(), "only one file can be opened at a time");
         let missing = parse_words(&["devlop"]).err().ok_or("accepted")?;
         let message = missing.to_string();
         assert!(
