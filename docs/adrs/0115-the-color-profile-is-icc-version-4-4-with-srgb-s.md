@@ -1,7 +1,7 @@
 # ADR-0115 — The color profile is ICC version 4.4 with sRGB's curve as a formula
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #102
 - **Architecture:** [Exported color](../architecture/export.md#exported-color)
