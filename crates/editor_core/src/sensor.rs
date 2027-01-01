@@ -7,8 +7,8 @@ use crate::error::SensorError;
 /// The rows and columns after which a color filter layout repeats.
 pub const TILE: usize = 6;
 
-/// The largest plausible dynamic range push, in stops either way.
-const MAX_DYNAMIC_RANGE_PUSH: f32 = 10.0;
+/// The largest plausible dynamic range push or highlight room, in stops either way.
+const MAX_STOPS: f32 = 10.0;
 
 /// The color of the filter over one pixel of the sensor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +109,8 @@ pub struct Calibration {
     /// highlights. It is not exposure compensation, the photographer's own choice, which changes
     /// nothing here.
     pub dynamic_range_push: f32,
+    /// How many stops above white the file can record. It chooses the starting tone curve.
+    pub highlight_room: f32,
     /// How to turn the image upright.
     pub turn: Turn,
 }
@@ -156,10 +158,12 @@ impl SensorValues {
             return Err(SensorError::BadWhiteBalance);
         }
         // Written so that it also rejects NaN.
-        if !(-MAX_DYNAMIC_RANGE_PUSH..=MAX_DYNAMIC_RANGE_PUSH)
-            .contains(&calibration.dynamic_range_push)
-        {
+        let plausible = -MAX_STOPS..=MAX_STOPS;
+        if !plausible.contains(&calibration.dynamic_range_push) {
             return Err(SensorError::BadDynamicRangePush);
+        }
+        if !plausible.contains(&calibration.highlight_room) {
+            return Err(SensorError::BadHighlightRoom);
         }
         Ok(Self {
             values,
@@ -229,6 +233,7 @@ pub(crate) mod tests {
                 [0.0557, -0.2040, 1.0570],
             ])?,
             dynamic_range_push: 0.0,
+            highlight_room: 0.0,
             turn: Turn::None,
         })
     }
@@ -289,6 +294,13 @@ pub(crate) mod tests {
                 ..good
             };
             assert_eq!(make(push), Err(SensorError::BadDynamicRangePush));
+        }
+        for highlight_room in [11.0, f32::NAN] {
+            let room = Calibration {
+                highlight_room,
+                ..good
+            };
+            assert_eq!(make(room), Err(SensorError::BadHighlightRoom));
         }
         Ok(())
     }

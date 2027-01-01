@@ -2,6 +2,11 @@
 
 The photographic terms used in this guide, in alphabetical order.
 
+### Chroma
+
+How far a color is from a neutral gray, whatever its brightness.
+[Read more](https://en.wikipedia.org/wiki/Colorfulness).
+
 ### Digital darkroom
 
 Software for developing and finishing photographs, as a [darkroom](https://en.wikipedia.org/wiki/Darkroom)
@@ -26,6 +31,11 @@ A doubling or halving of light.
 
 An image file format that keeps full quality, at the cost of large files.
 [Read more](https://en.wikipedia.org/wiki/TIFF).
+
+### Tone curve
+
+A line that gives the brightness after an edit for each brightness before it.
+[Read more](https://en.wikipedia.org/wiki/Curve_(tonality)).
 
 ### White balance
 

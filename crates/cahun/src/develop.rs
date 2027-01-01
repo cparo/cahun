@@ -10,16 +10,22 @@ use editor_core::edit::EditChain;
 /// Develops the raw file at `raw` into a TIFF file at `output`, which must not exist yet. Uses the
 /// preset in the file at `preset`, or else the starting chain.
 pub fn develop(raw: &Path, preset: Option<&Path>, output: &Path) -> Result<()> {
-    let (sensor_stage, chain) = match preset {
-        Some(path) => {
-            let preset = edit_files::read_preset(path)
-                .with_context(|| format!("cannot use the preset {}", path.display()))?;
-            (preset.sensor_stage, preset.chain)
-        }
-        None => (SensorStage::default(), EditChain::starting()),
-    };
+    // Read first, so that a mistake in it is reported without waiting for the photo.
+    let preset = preset
+        .map(|path| {
+            edit_files::read_preset(path)
+                .with_context(|| format!("cannot use the preset {}", path.display()))
+        })
+        .transpose()?;
     let sensor = raw_import::read_sensor_values(raw)
         .with_context(|| format!("cannot develop {}", raw.display()))?;
+    let (sensor_stage, chain) = match preset {
+        Some(preset) => (preset.sensor_stage, preset.chain),
+        None => (
+            SensorStage::default(),
+            EditChain::starting(sensor.calibration().highlight_room),
+        ),
+    };
     let edited = chain.apply(editor_core::develop::develop(&sensor, &sensor_stage));
     image_export::write_tiff(output, &encode_srgb(fit_to_srgb(edited)))
         .with_context(|| format!("cannot create {}", output.display()))
@@ -67,13 +73,31 @@ mod tests {
         };
         let exposure =
             |stops| format!("format_version = 1\n[[edit]]\ntype = \"exposure\"\nstops = {stops}\n");
-        let plain = image(None)?;
-        assert!(image(Some("format_version = 1"))? == plain);
+        let plain = image(Some("format_version = 1"))?;
         assert!(image(Some(&exposure("0")))? == plain);
         let darker = image(Some(&exposure("-1")))?;
         assert!(darker != plain);
         let there_and_back = exposure("-2") + "[[edit]]\ntype = \"exposure\"\nstops = 1\n";
         assert!(image(Some(&there_and_back))? == darker);
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_without_a_preset_uses_the_starting_curve_for_the_highlight_room()
+    -> Result<(), Box<dyn Error>> {
+        // The made-up file can record 1.72 stops above white.
+        let curve = "format_version = 1\n[[edit]]\ntype = \"tone curve\"\npoints = [\n\
+            { at = [-12, -12], right = [-8.20, -12] },\n\
+            { at = [-4.45, -5.43], left = [-7.33, -12], right = [-2.55, -1.10] },\n\
+            { at = [1.72, 0], left = [-0.28, 0], right = [2.72, 0] },\n\
+            { at = [4, 0], left = [3, 0] },\n]\n";
+        let image = |preset| -> Result<Vec<u8>, Box<dyn Error>> {
+            let (result, image) = run(preset)?;
+            result?;
+            Ok(image.ok_or("no image")?)
+        };
+        assert!(image(None)? == image(Some(curve))?);
+        assert!(image(None)? != image(Some("format_version = 1"))?);
         Ok(())
     }
 

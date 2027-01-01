@@ -3,6 +3,7 @@
 use thiserror::Error;
 
 use crate::setting::NumberSetting;
+use crate::tone_curve::ToneCurve;
 
 /// Why an edit cannot be made with this version or these settings.
 #[derive(Debug, Clone, Copy, PartialEq, Error)]
@@ -18,6 +19,80 @@ pub enum EditError {
         /// What the setting may be.
         allowed: NumberSetting,
     },
+    /// The points of a tone curve do not make a curve.
+    #[error(transparent)]
+    BadCurve(#[from] CurveError),
+}
+
+/// Why points do not make a tone curve. Points are numbered from 1. What concerns two neighbors has the
+/// number of the first.
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+pub enum CurveError {
+    /// There are this many points.
+    #[error(
+        "the number of points is {0}, but must be from {min} to {max}",
+        min = ToneCurve::MIN_POINTS,
+        max = ToneCurve::MAX_POINTS
+    )]
+    PointCount(usize),
+    /// A point or a handle has this value.
+    #[error("point {0}: {1} is not {allowed}", allowed = ToneCurve::GRID)]
+    OffGrid(usize, f32),
+    /// The first point is not at the dark end.
+    #[error("point 1: the input of the first point must be {}", ToneCurve::GRID.min)]
+    FirstInput,
+    /// The last point is not at the bright end.
+    #[error("point {0}: the input of the last point must be {max}", max = ToneCurve::GRID.max)]
+    LastInput(usize),
+    /// The first point has a left handle.
+    #[error("point 1: the first point cannot have a left handle")]
+    HandleBeforeFirst,
+    /// The last point has a right handle.
+    #[error("point {0}: the last point cannot have a right handle")]
+    HandleAfterLast(usize),
+    /// A point other than the first has no left handle.
+    #[error("point {0}: the left handle is missing")]
+    NoLeftHandle(usize),
+    /// A point other than the last has no right handle.
+    #[error("point {0}: the right handle is missing")]
+    NoRightHandle(usize),
+    /// The handles of a point that is not split form a corner.
+    #[error(
+        "point {0}: the handles are more than 1 degree out of line, which only a point with split \
+         handles may have"
+    )]
+    OutOfLine(usize),
+    /// A point's input is not above that of the one before.
+    #[error("points {0} and {next}: the inputs must be in rising order", next = .0 + 1)]
+    OutOfOrder(usize),
+    /// An input has more than one output.
+    #[error("points {0} and {next}: the curve between them turns back on itself", next = .0 + 1)]
+    TurnsBack(usize),
+    /// The curve falls without permission.
+    #[error(
+        "points {0} and {next}: the curve between them falls, but falling curves are not allowed",
+        next = .0 + 1
+    )]
+    Falls(usize),
+}
+
+impl CurveError {
+    /// The number of the point it concerns, or of the first of two. `None` if it concerns them all.
+    pub fn point(&self) -> Option<usize> {
+        match self {
+            Self::PointCount(_) => None,
+            Self::FirstInput | Self::HandleBeforeFirst => Some(1),
+            Self::OffGrid(number, _)
+            | Self::LastInput(number)
+            | Self::HandleAfterLast(number)
+            | Self::NoLeftHandle(number)
+            | Self::NoRightHandle(number)
+            | Self::OutOfLine(number)
+            | Self::OutOfOrder(number)
+            | Self::TurnsBack(number)
+            | Self::Falls(number) => Some(*number),
+        }
+    }
 }
 
 /// Why sensor values, or the description of them, cannot be used.
@@ -41,6 +116,9 @@ pub enum SensorError {
     /// The dynamic range push is not a plausible number of stops.
     #[error("the dynamic range push is out of range")]
     BadDynamicRangePush,
+    /// The highlight room is not a plausible number of stops.
+    #[error("the highlight room is out of range")]
+    BadHighlightRoom,
     /// The camera's colors cannot be converted to a standard color space.
     #[error("the camera's color matrix cannot be inverted")]
     BadColors,

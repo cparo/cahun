@@ -80,6 +80,7 @@ pub fn read(
     };
     let black_levels: [u16; TILE * TILE] = fields.sensor(0xf00a)?;
     let [green, red, blue] = fields.sensor::<u16, 3>(0xf00e)?.map(f32::from);
+    let dynamic_range_push = fields.dynamic_range_push()?;
     let calibration = Calibration {
         layout: fields.layout()?,
         // The black levels of every file examined are all equal, so their order is not confirmed.
@@ -87,7 +88,9 @@ pub fn read(
         white_level: WHITE_LEVEL,
         white_balance: WhiteBalance { red, green, blue },
         colors: CameraColors::from_xyz_to_camera(XYZ_TO_CAMERA)?,
-        dynamic_range_push: fields.dynamic_range_push()?,
+        dynamic_range_push,
+        // A full green pixel is white before the push, which then lifts it this far above.
+        highlight_room: dynamic_range_push,
         turn,
     };
     Ok(SensorValues::new(values, width, crop, calibration)?)
@@ -234,6 +237,7 @@ mod tests {
         };
         assert_eq!(calibration.white_balance, balance);
         assert_eq!(calibration.dynamic_range_push, 1.72);
+        assert_eq!(calibration.highlight_room, 1.72);
         assert_eq!(calibration.turn, Turn::None);
         Ok(())
     }

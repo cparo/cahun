@@ -209,11 +209,15 @@ white, from -12 to +4. For Oklab lightness L, that is 3 × log2(L).
 - The chroma setting, from 0 to 1 with a default of 1, must multiply chroma by 1 + setting × (slope - 1). This slope is
   of output against input as plain Oklab lightness: the curve's slope in stops, limited to between -4 and 4, times output
   lightness over input lightness. A negative result gives the opposite hue.
-- Where lightness is close to 0 or below, the curve must change gradually to altering lightness alone.
+- Where lightness is close to 0 or below, the curve must change gradually to altering lightness alone: chroma must not
+  follow it up to a lightness of 0.03, and must follow it in full from 0.09. Below a lightness of 0.001, lightness must move
+  by as much as it does there.
+- Handles must lie on the grid. Every point must have a handle toward each neighbor, and an end point has one only.
 - A curve must never be derived from a display or from viewing conditions.
 
 ([ADR-0048](../adrs/0048-the-tone-curve-is-a-bezier-curve-in-stops-with-a.md),
-[ADR-0092](../adrs/0092-chroma-follows-the-tone-curve-s-slope-with-patent.md))
+[ADR-0092](../adrs/0092-chroma-follows-the-tone-curve-s-slope-with-patent.md),
+[ADR-0113](../adrs/0113-close-to-black-a-tone-curve-changes-lightness.md))
 
 ## Working color space
 

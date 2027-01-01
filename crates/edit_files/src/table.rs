@@ -85,6 +85,11 @@ impl<'a> Table<'a> {
         self.place = place.into();
     }
 
+    /// What the table is called in messages.
+    pub fn place(&self) -> &str {
+        &self.place
+    }
+
     /// The value with this name, if there is one.
     pub fn get(&mut self, name: &'static str) -> Option<&'a Spanned<DeValue<'a>>> {
         self.known.push(name);
@@ -136,7 +141,8 @@ impl<'a> Table<'a> {
         );
     }
 
-    fn add_at(&self, mistakes: &mut Mistakes, at: usize, problem: &str) {
+    /// Notes a mistake at this many bytes into the file.
+    pub fn add_at(&self, mistakes: &mut Mistakes, at: usize, problem: &str) {
         let problem = if self.place.is_empty() {
             problem.to_owned()
         } else {
@@ -155,14 +161,21 @@ impl<'a> Table<'a> {
         let Some(value) = self.get(name) else {
             return setting.default;
         };
-        let number = to_number(value.get_ref()).map(|number| number as f32);
-        match number.map(|number| setting.check(number)) {
-            Some(Ok(number)) => number,
-            _ => {
-                self.add_wrong(mistakes, name, value, &setting.to_string());
-                setting.default
-            }
-        }
+        to_setting(value.get_ref(), setting).unwrap_or_else(|| {
+            self.add_wrong(mistakes, name, value, &setting.to_string());
+            setting.default
+        })
+    }
+
+    /// The setting with this name, which is on or off.
+    pub fn switch(&mut self, mistakes: &mut Mistakes, name: &'static str, default: bool) -> bool {
+        let Some(value) = self.get(name) else {
+            return default;
+        };
+        value.get_ref().as_bool().unwrap_or_else(|| {
+            self.add_wrong(mistakes, name, value, "true or false");
+            default
+        })
     }
 
     /// The setting with this name, which is one of several texts.
@@ -233,6 +246,11 @@ fn to_number(value: &DeValue<'_>) -> Option<f64> {
         DeValue::Float(number) => number.as_str().parse().ok(),
         _ => None,
     }
+}
+
+/// The value as a number that this setting may have. `None` if it is something else.
+pub fn to_setting(value: &DeValue<'_>, setting: &NumberSetting) -> Option<f32> {
+    setting.check(to_number(value)? as f32).ok()
 }
 
 /// An integer of any size. TOML allows no sign before one that is not decimal.
