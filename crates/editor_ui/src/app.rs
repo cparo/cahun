@@ -1,0 +1,191 @@
+//! Connects the window's state to iced, which runs the window.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use iced::keyboard::key::Named;
+use iced::keyboard::{self, Key, Modifiers};
+use iced::{Element, Size, Subscription, Task, Theme, window};
+
+use crate::error::WindowError;
+use crate::files::Files;
+use crate::state::{Action, Event, State};
+use crate::view::view;
+use crate::work;
+
+/// Something for the window to act on.
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// The window appeared.
+    Appeared(window::Id),
+    /// Something that changes the state.
+    State(Event),
+}
+
+/// The running window.
+struct App {
+    state: State,
+    files: Arc<dyn Files>,
+}
+
+/// Shows the window until the user closes it, with the photo in the file `photo` if there is one.
+///
+/// # Errors
+///
+/// When the system or the graphics processor cannot show a window.
+pub fn run(files: impl Files, photo: Option<PathBuf>) -> Result<(), WindowError> {
+    let files: Arc<dyn Files> = Arc::new(files);
+    let start = move || {
+        let mut app = App {
+            state: State::new(),
+            files: Arc::clone(&files),
+        };
+        let task = match photo.clone() {
+            Some(path) => app.update(Message::State(Event::Opened(path))),
+            None => Task::none(),
+        };
+        (app, task)
+    };
+    iced::application(start, App::update, App::view)
+        .title(|app: &App| match app.state.photo_name() {
+            Some(name) => format!("{name} - Cahun"),
+            None => "Cahun".to_owned(),
+        })
+        .theme(|_: &App| Theme::Dark)
+        .subscription(|_: &App| events())
+        .window_size(Size::new(1200.0, 800.0))
+        .run()
+        .map_err(|error| WindowError::Unavailable(error.to_string()))
+}
+
+impl App {
+    /// What the window looks like now.
+    fn view(&self) -> Element<'_, Message> {
+        view(&self.state)
+    }
+
+    /// Acts on a message, and gives what is still to do.
+    fn update(&mut self, message: Message) -> Task<Message> {
+        let event = match message {
+            Message::Appeared(id) => {
+                return window::scale_factor(id).map(|scale| Message::State(Event::Scale(scale)));
+            }
+            Message::State(event) => event,
+        };
+        let Some(action) = self.state.handle(event) else {
+            return Task::none();
+        };
+        let task = match action {
+            Action::ChooseFile => Task::perform(self.files.choose_photo(), Event::Chosen),
+            Action::Read(id, path) => work::read(id, path, &self.files),
+            Action::Develop(id, sensor) => work::develop(id, sensor),
+            Action::Reduce(id, image, size) => work::reduce(id, image, size),
+            Action::Quit => return iced::exit(),
+        };
+        task.map(Message::State)
+    }
+}
+
+/// The system's events that the window acts on.
+fn events() -> Subscription<Message> {
+    iced::event::listen_with(|event, _, id| {
+        let event = match event {
+            iced::Event::Window(event) => match event {
+                window::Event::Opened { .. } => return Some(Message::Appeared(id)),
+                window::Event::Rescaled(scale) => Event::Scale(scale),
+                window::Event::FileHovered(_) => Event::Hovered,
+                window::Event::FileDropped(path) => Event::Dropped(path),
+                _ => return None,
+            },
+            iced::Event::Keyboard(event) => shortcut(&event)?,
+            _ => return None,
+        };
+        Some(Message::State(event))
+    })
+}
+
+/// What a key does, if anything. A key that is held down acts once.
+fn shortcut(event: &keyboard::Event) -> Option<Event> {
+    let keyboard::Event::KeyPressed {
+        key,
+        physical_key,
+        modifiers,
+        repeat: false,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if *key == Key::Named(Named::Escape) && modifiers.is_empty() {
+        return Some(Event::Escaped);
+    }
+    if *modifiers != Modifiers::COMMAND {
+        return None;
+    }
+    match key.to_latin(*physical_key)? {
+        'o' => Some(Event::ChooseFile),
+        'w' => Some(Event::Close),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::keyboard::key::{Code, Physical};
+
+    use super::*;
+
+    /// The key pressed with these modifiers.
+    fn press(key: Key, code: Code, modifiers: Modifiers, repeat: bool) -> keyboard::Event {
+        keyboard::Event::KeyPressed {
+            modified_key: key.clone(),
+            key,
+            physical_key: Physical::Code(code),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat,
+        }
+    }
+
+    #[test]
+    fn test_shortcut_finds_each_command() {
+        let letter = |text: &str, code, modifiers| {
+            shortcut(&press(Key::Character(text.into()), code, modifiers, false))
+        };
+        let command = Modifiers::COMMAND;
+        assert!(matches!(
+            letter("o", Code::KeyO, command),
+            Some(Event::ChooseFile)
+        ));
+        assert!(matches!(
+            letter("w", Code::KeyW, command),
+            Some(Event::Close)
+        ));
+        // The same key with a Cyrillic layout.
+        assert!(matches!(
+            letter("щ", Code::KeyO, command),
+            Some(Event::ChooseFile)
+        ));
+        assert!(letter("o", Code::KeyO, Modifiers::empty()).is_none());
+        assert!(letter("o", Code::KeyO, command | Modifiers::SHIFT).is_none());
+        let escape = press(
+            Key::Named(Named::Escape),
+            Code::Escape,
+            Modifiers::empty(),
+            false,
+        );
+        assert!(matches!(shortcut(&escape), Some(Event::Escaped)));
+    }
+
+    #[test]
+    fn test_shortcut_ignores_a_key_held_down() {
+        let held = press(
+            Key::Character("w".into()),
+            Code::KeyW,
+            Modifiers::COMMAND,
+            true,
+        );
+        assert!(shortcut(&held).is_none());
+    }
+}

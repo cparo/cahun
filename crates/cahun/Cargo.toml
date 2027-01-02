@@ -15,9 +15,14 @@ workspace = true
 anyhow = "=1.0.105"
 edit_files = { path = "../edit_files" }
 editor_core = { path = "../editor_core" }
+editor_ui = { path = "../editor_ui" }
 image_export = { path = "../image_export" }
 lexopt = "=0.3.2"
 raw_import = { path = "../raw_import" }
+# Without default features (ADR-0065, ADR-0126). "xdg-portal" is one of the two ways to open dialogs on Linux, where
+# rfd does not build without either, and the one that needs no system library to build. It changes nothing
+# elsewhere.
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 
 [dev-dependencies]
 test_files = { path = "../test_files" }

@@ -5,8 +5,8 @@ Cahun is a [digital darkroom](glossary.md#digital-darkroom): an editor for photo
 controls and commands. It assumes you know the basics of photography; the [glossary](glossary.md) has a
 short description of each photographic term used here, with a link to read more.
 
-**Cahun has no window yet.** For now, photos are edited with [presets](presets.md) from the command line. Each
-feature is described here once it works.
+**Cahun's window can only show a photo so far.** For now, photos are edited with [presets](presets.md) from the command line.
+Each feature is described here once it works.
 
 ## Installing
 
@@ -24,14 +24,44 @@ There is no release to download yet, so Cahun has to be built from source, on a 
 
 ## Getting started
 
-Run Cahun from the same folder:
+Run Cahun from the same folder, with a [raw file](glossary.md#raw-file) to look at or without one:
 
 ```sh
-target/release/cahun
+target/release/cahun DSCF0001.RAF
 ```
 
-For now it only says that it has no window yet. `target/release/cahun --help` lists the
-commands that work.
+This opens [the window](#the-window). `target/release/cahun --help` lists what else it can do.
+
+## The window
+
+The window shows one photo, as large as it fits, with the same colors that an [exported image](#image-files) would have. Nothing
+can be adjusted in it yet. The raw file is never changed.
+
+### Opening a photo
+
+There are three ways to open a raw file. Each works whether or not a photo is open already:
+
+- **Open…** in the middle of the empty window or in the [**File** menu](#file-menu), which shows the system's dialog.
+- Dropping the file on the window.
+- Naming it on the command line, as above. This always opens a new window. A file named exactly `develop` or `metadata` is taken for
+  the command of that name, unless you put its folder in front, as in `./develop`.
+
+Developing the photo takes a few seconds. It looks the way [`cahun develop`](#developing-a-photo) makes it without a preset.
+
+- The window holds one photo. Opening another closes the first, but only once Cahun has read and checked the new file. If that
+  fails, the first photo stays open.
+- If you drop several files together, Cahun opens the first and names the others in a bar above the photo.
+- The same bar tells you if something about the photo could not be done, such as measuring its [noise](glossary.md#noise).
+  **Dismiss** closes it.
+- If a file cannot be opened, a message in the middle of the window says why. **OK** or Escape closes it.
+- Projects cannot be opened yet.
+
+### File menu
+
+- **Open…** (Cmd+O) – choose a raw file to open.
+- **Close Photo** (Cmd+W) – close the photo and keep the window. With no photo open, it is called **Close Window**, and quits Cahun.
+
+Closing the window also quits Cahun.
 
 ## Developing a photo
 

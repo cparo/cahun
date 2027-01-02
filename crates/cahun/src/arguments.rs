@@ -14,7 +14,10 @@ pub fn help() -> String {
     let ratio = ChromaSubsampling::default().name();
     format!(
         "\
-Usage: cahun [COMMAND]
+Usage: cahun [FILE]
+       cahun COMMAND
+
+Without a command, opens the window, with the photo in FILE if there is one.
 
 Commands:
   develop FILE OUTPUT   Turn a raw file into an image: a JPEG if OUTPUT ends in .jpg or .jpeg,
@@ -57,8 +60,8 @@ pub enum Command {
         /// What was said about that file.
         export: ExportOptions,
     },
-    /// Open the editor.
-    Edit,
+    /// Open the window, with this photo if there is one.
+    Edit(Option<PathBuf>),
     /// Show the help.
     Help,
     /// Show one raw file's metadata.
@@ -134,7 +137,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
         bail!("{option} can only be used with `cahun develop`");
     }
     let Some(command) = command else {
-        return Ok(Command::Edit);
+        return Ok(Command::Edit(None));
     };
     let files: Vec<PathBuf> = words.map(PathBuf::from).collect();
     match command.to_str() {
@@ -160,7 +163,21 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
             Ok([path]) => Ok(Command::Metadata(path)),
             Err(_) => bail!("`cahun metadata` needs exactly one file"),
         },
-        _ => bail!("there is no command {command:?}; `cahun --help` lists the commands"),
+        _ => {
+            let photo = PathBuf::from(&command);
+            if !files.is_empty() {
+                if photo.exists() {
+                    bail!("only one file can be opened at a time");
+                }
+                bail!("there is no command {command:?}; `cahun --help` lists the commands");
+            }
+            if !photo.exists() {
+                bail!(
+                    "{command:?} is neither a file nor a command; `cahun --help` lists the commands"
+                );
+            }
+            Ok(Command::Edit(Some(photo)))
+        }
     }
 }
 
@@ -188,6 +205,8 @@ fn to_chroma_subsampling(value: &OsStr) -> Result<ChromaSubsampling> {
 mod tests {
     use std::error::Error;
 
+    use test_files::folder::TemporaryFolder;
+
     use editor_core::export::JpegSettings;
 
     use super::*;
@@ -197,8 +216,27 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_opens_a_file_in_the_window() -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let photo = folder.path().join("photo.raf");
+        std::fs::write(&photo, "")?;
+        let name = photo.to_str().ok_or("not text")?;
+        assert_eq!(parse_words(&[name])?, Command::Edit(Some(photo.clone())));
+        let several = parse_words(&[name, name]).err().ok_or("accepted")?;
+        assert_eq!(several.to_string(), "only one file can be opened at a time");
+        let missing = parse_words(&["devlop"]).err().ok_or("accepted")?;
+        let message = missing.to_string();
+        assert!(
+            message.contains("neither a file nor a command"),
+            "{message}"
+        );
+        assert!(message.contains("`cahun --help`"), "{message}");
+        Ok(())
+    }
+
+    #[test]
     fn test_parse_reads_each_command() -> Result<(), Box<dyn Error>> {
-        assert_eq!(parse_words(&[])?, Command::Edit);
+        assert_eq!(parse_words(&[])?, Command::Edit(None));
         assert_eq!(parse_words(&["metadata", "--help"])?, Command::Help);
         assert_eq!(
             parse_words(&["metadata", "a b.RAF"])?,

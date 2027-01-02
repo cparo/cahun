@@ -121,9 +121,18 @@ skipped or enabled again.
 
 - The photo must be drawn with Cahun's own GPU code inside the toolkit's window, from floating-point values.
 - The window must show colors as sRGB, and must not change the image being edited to do so.
+- The finished image must be brought into sRGB at full size, as [for an export](export.md#exported-color), and only then reduced in
+  linear RGB, with the Catmull-Rom kernel widened to cover every pixel that is combined. A photo shown to fit must not be enlarged.
+- The photo must lie on whole physical pixels, and each pixel of the reduced image must fill one of them. While the window changes
+  size, the last reduced image may be stretched until the new one is ready.
+- No code may set the color space of the window's surface, which macOS marks as sRGB itself. After each upgrade of `iced`, and for each
+  new system or major version of macOS, a person must compare a photo with strong colors in the window with its exported TIFF on a
+  wide-gamut screen.
 - Text must use the operating system's own font. No font file may be bundled.
 
-([ADR-0063](../adrs/0063-the-window-is-built-with-iced-and-shows-srgb.md))
+([ADR-0063](../adrs/0063-the-window-is-built-with-iced-and-shows-srgb.md),
+[ADR-0124](../adrs/0124-the-window-fits-a-photo-to-srgb-first-and-then.md),
+[ADR-0125](../adrs/0125-the-window-relies-on-macos-to-mark-its-surface-as.md))
 
 ## Menus and dialogs
 

@@ -58,7 +58,7 @@ chroma_subsampling = "4:4:4"
 [tiff_export]
 ```
 
-- **format** (`"jpeg"` / `"tiff"`, default `"jpeg"`) – the kind of file to suggest, once Cahun has a window. For now it has no
+- **format** (`"jpeg"` / `"tiff"`, default `"jpeg"`) – the kind of file to suggest, once Cahun's window can export. For now it has no
   effect, as the ending of the new image's name decides.
 - **quality** and **chroma_subsampling** – the same as the [options for JPEG files](README.md#image-files), with the same ranges and
   defaults. They are used for every JPEG file, and ignored for a TIFF file.

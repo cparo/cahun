@@ -15,7 +15,10 @@ targets = [
 version = 2
 yanked = "deny"
 # An advisory is ignored only by its ID, with its reason and ADR, after human review.
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "iced 0.14 uses paste, which is unmaintained but only runs while compiling (ADR-0064)" },
+    { id = "RUSTSEC-2026-0192", reason = "iced 0.14 uses ttf-parser, which is unmaintained and reads only the system's fonts (ADR-0064)" },
+]
 
 [licenses]
 version = 2

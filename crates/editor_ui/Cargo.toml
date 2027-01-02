@@ -1,0 +1,21 @@
+[package]
+name = "editor_ui"
+description = "Cahun's window."
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+editor_core = { path = "../editor_core" }
+# Without default features (ADR-0063, ADR-0126). Each one that is turned on is needed to build or to draw:
+# - "wgpu": drawing with the graphics processor, and with it Cahun's own code for the photo.
+# - "thread-pool": iced does not build without something to run its tasks on, and this adds the fewest crates.
+# - "x11": iced does not build for Linux without "x11" or "wayland". It changes nothing elsewhere.
+iced = { version = "=0.14.0", default-features = false, features = ["thread-pool", "wgpu", "x11"] }
+thiserror = "^2"
