@@ -3,10 +3,11 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Instant;
 
 use editor_core::part::Part;
 use iced::widget::shader::{self, Action, Viewport};
-use iced::{Point, Rectangle, mouse, wgpu};
+use iced::{Point, Rectangle, mouse, wgpu, window};
 
 use crate::app::Message;
 use crate::photo_texture::{PhotoTexture, stride};
@@ -14,7 +15,7 @@ use crate::picture::{BYTES_PER_PIXEL, Picture};
 use crate::previews::Size;
 use crate::shapes::{self, Shapes};
 use crate::state::{Event, ShownPhoto};
-use crate::wipe::{Line, Under, under};
+use crate::wipe::{Labels, Line, Under, under};
 use crate::zoom::{Place, physical_room};
 
 /// How far a notch of a mouse wheel moves the photo, in logical pixels. It is what iced scrolls by.
@@ -99,8 +100,19 @@ impl shader::Program<Message> for PhotoView {
         cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
         let publish = |event| Action::publish(Message::State(event));
-        let iced::Event::Mouse(event) = event else {
-            return None;
+        let event = match event {
+            iced::Event::Mouse(event) => event,
+            iced::Event::Window(window::Event::RedrawRequested(now)) => {
+                let Labels::Until(end) = self.0.labels else {
+                    return None;
+                };
+                return Some(if *now < end {
+                    Action::request_redraw_at(end)
+                } else {
+                    publish(Event::WipeLabelsOver)
+                });
+            }
+            _ => return None,
         };
         match event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
@@ -111,8 +123,11 @@ impl shader::Program<Message> for PhotoView {
                     Under::Photo => Some(Hold::Photo(at)),
                     Under::Nothing => None,
                 });
-                // The pointer's shape changes.
-                held.map(|_| Action::request_redraw())
+                // The pointer's shape changes, and the line gets labels.
+                held.map(|hold| match hold {
+                    Hold::Line(_) => publish(Event::WipeHeld),
+                    _ => Action::request_redraw(),
+                })
             }
             mouse::Event::CursorMoved { .. } => {
                 let hold = held.as_mut()?;
@@ -134,6 +149,7 @@ impl shader::Program<Message> for PhotoView {
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) => {
                 let place = match held.take()? {
+                    Hold::Line(_) => return Some(publish(Event::WipeReleased(Instant::now()))),
                     // The picker may have been put away meanwhile.
                     Hold::Place(at) if self.0.is_picking => self.photo_pixel(at, bounds),
                     _ => None,
@@ -558,6 +574,8 @@ mod tests {
         PhotoView(ShownPhoto {
             pictures: pictures.collect(),
             wipe: None,
+            labels: Labels::Hidden,
+            label_places: [None; 2],
             full: FULL,
             zoom,
             can_move: true,
@@ -936,7 +954,8 @@ mod tests {
             view.0.wipe = Some(Wipe::default());
             let mut held = None;
             // The line is at 60. It keeps its distance from the pointer, and does not go beyond the photo.
-            assert!(pass_on(&view, &mut held, press, (62.0, 50.0)).is_none());
+            let pressed = pass_on(&view, &mut held, press, (62.0, 50.0));
+            assert!(matches!(pressed, Some(Event::WipeHeld)));
             for (to, expected) in [(72.0, 0.6), (37.0, 0.25), (500.0, 1.0), (-90.0, 0.0)] {
                 let Some(Event::WipeMoved(wipe)) = pass_on(&view, &mut held, moved, (to, 90.0))
                 else {
@@ -949,7 +968,8 @@ mod tests {
             // Hidden while it is held, it stays where it is.
             view.0.wipe = None;
             assert!(pass_on(&view, &mut held, moved, (72.0, 50.0)).is_none());
-            assert!(pass_on(&view, &mut held, release, (72.0, 50.0)).is_none());
+            let released = pass_on(&view, &mut held, release, (72.0, 50.0));
+            assert!(matches!(released, Some(Event::WipeReleased(_))));
             assert!(held.is_none());
             // Beside the line, the photo moves if it can.
             view.0.wipe = Some(Wipe::default());
@@ -957,6 +977,34 @@ mod tests {
             let dragged = pass_on(&view, &mut held, moved, (81.0, 50.0));
             assert_eq!(matches!(dragged, Some(Event::PhotoDragged(..))), can_move);
         }
+    }
+
+    #[test]
+    fn test_labels_end_on_time() {
+        let mut view = view(&[], Zoom::default());
+        let start = Instant::now();
+        let drawn_at = |view: &PhotoView, seconds| {
+            let now = start + std::time::Duration::from_secs_f32(seconds);
+            let event = iced::Event::Window(window::Event::RedrawRequested(now));
+            let bounds = area(0.0, 0.0, 100.0, 100.0);
+            let action = view.update(&mut None, &event, bounds, mouse::Cursor::Unavailable);
+            action.map(Action::into_inner)
+        };
+        for labels in [Labels::Hidden, Labels::Held] {
+            view.0.labels = labels;
+            assert!(drawn_at(&view, 60.0).is_none());
+        }
+        view.0.labels = Labels::released(start);
+        // Until then, the window is asked to draw again at the end, even if nothing else happens.
+        for seconds in [0.0, 4.9] {
+            let end = window::RedrawRequest::At(start + std::time::Duration::from_secs(5));
+            assert!(matches!(drawn_at(&view, seconds), Some((None, at, _)) if at == end));
+        }
+        let over = drawn_at(&view, 5.0);
+        assert!(matches!(
+            over,
+            Some((Some(Message::State(Event::WipeLabelsOver)), ..))
+        ));
     }
 
     #[test]

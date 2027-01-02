@@ -74,6 +74,8 @@ A line with a round handle divides the photo. To its left, you see the photo as 
 
 - Drag the line or its handle to move it. It starts in the middle for each photo, and stays where you put it when you select another step,
   zoom or move the photo.
+- While you hold the line, and for about 5 seconds after, the labels **at step** and **final image** say which side is which. A label is left
+  out if its side is too narrow for it.
 - To see the whole finished photo, drag the line to the left edge, or select the last step.
 - The line is hidden when both sides would be the same: if no step follows the selected one, or if those that follow are skipped or
   have settings that change nothing, such as an exposure of 0. It is also hidden while you pick a [gray place](projects.md#white-balance).
