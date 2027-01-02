@@ -1,8 +1,8 @@
 //! The tone curve edit.
 //!
 //! A curve comes from the user, a preset or the starting curves. It must never be derived from a
-//! display or from viewing conditions, nor from a photo or its histogram. That is a condition of its patent approval
-//! (`docs/architecture/editing.md` "Tone curve").
+//! display or from viewing conditions, which is a condition of its patent approval (ADR-0092), nor from a photo or its
+//! histogram, which is Cahun's own rule (ADR-0142). See `docs/architecture/editing.md` "Tone curve".
 
 use crate::bezier::{Sample, Sampled, Segment};
 use crate::error::{Abandoned, CurveError, EditError};
