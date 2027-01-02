@@ -1,8 +1,8 @@
 //! What the window looks like.
 
 use iced::widget::{
-    button, center, column, container, mouse_area, opaque, row, scrollable, sensor, shader, space,
-    stack, text,
+    button, center, column, container, mouse_area, opaque, pin, row, scrollable, sensor, shader,
+    space, stack, text,
 };
 use iced::{Center, Color, Element, Fill, Right, Theme};
 
@@ -13,6 +13,7 @@ use crate::photo_view::PhotoView;
 use crate::state::{Content, Error, Event, Failure, Menu, OpeningPanel, Question, State};
 use crate::strip_view;
 use crate::typing::ShortcutFilter;
+use crate::wipe::{LABEL, LABELS};
 use crate::zoom::Level;
 
 /// A neutral gray around the photo, so that it does not change how the photo's colors look.
@@ -284,7 +285,14 @@ fn photo_area(state: &State) -> Element<'_, Message> {
             center(column![open, hint].spacing(12).align_x(Center)).into()
         }
         Content::Busy(words) => center(text(words)).into(),
-        Content::Photo(photo) => shader(PhotoView(photo)).width(Fill).height(Fill).into(),
+        Content::Photo(photo) => {
+            let labels = photo.label_places.into_iter().zip(LABELS);
+            let labels = labels.filter_map(|(place, words)| Some(wipe_label(words, place?)));
+            let labels: Vec<_> = labels.collect();
+            let photo = shader(PhotoView(photo)).width(Fill).height(Fill);
+            // The photo is always the first here, so that iced keeps what the pointer holds.
+            stack![photo].extend(labels).into()
+        }
     };
     let working = state.is_working().then(working);
     let exporting = state.export_sign().map(exporting);
@@ -299,6 +307,19 @@ fn photo_area(state: &State) -> Element<'_, Message> {
     .style(|_: &Theme| container::background(SURROUND));
     let has_room = |size: iced::Size| Message::State(Event::Room(size.width, size.height));
     sensor(area).on_show(has_room).on_resize(has_room).into()
+}
+
+/// What one side of the wipe is, over the photo at this place.
+fn wipe_label(words: &'static str, (x, y): (f32, f32)) -> Element<'static, Message> {
+    let label = container(text(words).size(13))
+        .center_x(LABEL.0)
+        .center_y(LABEL.1)
+        .style(|_: &Theme| {
+            container::background(Color::from_rgba(0.0, 0.0, 0.0, 0.6))
+                .color(Color::from_rgb(0.95, 0.95, 0.95))
+                .border(iced::border::rounded(4))
+        });
+    pin(label).x(x).y(y).into()
 }
 
 /// The sign over the photo that it does not show the latest change yet.

@@ -217,6 +217,64 @@ fn test_wipe_hides_and_comes_back_in_the_same_place() -> Result<(), Box<dyn StdE
     Ok(())
 }
 
+/// Which labels show, of the left and the right side.
+fn labels(state: &State) -> [bool; 2] {
+    match state.content() {
+        Content::Photo(photo) => photo.label_places.map(|place| place.is_some()),
+        _ => [false; 2],
+    }
+}
+
+#[test]
+fn test_labels_show_while_the_line_is_held_and_a_little_longer() -> Result<(), Box<dyn StdError>> {
+    let mut state = with_project()?;
+    // The tiny photo has room for them if a logical pixel is a tenth of a physical one. It is then 48 physical ones wide.
+    let room = (48, 32);
+    state.handle(Event::Scale(0.1));
+    state.handle(Event::Room(480.0, 320.0));
+    state.handle(Event::ZoomedTo(Level::Quadruple));
+    work_off(&mut state)?;
+    assert_eq!(labels(&state), [false; 2]);
+    state.handle(Event::WipeHeld);
+    assert_eq!(labels(&state), [true; 2]);
+    let Content::Photo(photo) = state.content() else {
+        return Err("no photo".into());
+    };
+    let line = Wipe::default().line(&photo.zoom.place(photo.full, room), room);
+    let line = line.ok_or("no line")?;
+    for (x, expected) in [
+        (8.0, [false, true]),
+        (40.0, [true, false]),
+        (30.0, [true; 2]),
+    ] {
+        state.handle(Event::WipeMoved(line.moved_to(x)));
+        assert_eq!(labels(&state), expected, "{x}");
+    }
+    let now = Instant::now();
+    state.handle(Event::WipeReleased(now));
+    assert_eq!(labels(&state), [true; 2]);
+    // Taken again, they do not end.
+    state.handle(Event::WipeHeld);
+    state.handle(Event::WipeLabelsOver);
+    assert_eq!(labels(&state), [true; 2]);
+    state.handle(Event::WipeReleased(now));
+    // They hide with the line. The picker is among the controls of the sensor stage.
+    select(&mut state, 0);
+    work_off(&mut state)?;
+    assert_eq!(labels(&state), [true; 2]);
+    for is_shown in [false, true] {
+        state.handle(Event::PickerToggled);
+        assert!(work_off(&mut state)?.is_empty());
+        assert_eq!(labels(&state), [is_shown; 2]);
+    }
+    state.handle(Event::WipeLabelsOver);
+    assert_eq!(labels(&state), [false; 2]);
+    // None of this needs anything to be made or saved.
+    assert!(due(&mut state).is_empty());
+    assert!(!state.editing().ok_or("no project")?.can_undo());
+    Ok(())
+}
+
 #[test]
 fn test_moving_the_line_and_selecting_change_nothing() -> Result<(), Box<dyn StdError>> {
     let mut state = with_project()?;

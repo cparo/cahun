@@ -30,7 +30,7 @@ use crate::rendering::{
     StepPictures,
 };
 use crate::strip::{Scroll, Strip, StripStep, step_at};
-use crate::wipe::Wipe;
+use crate::wipe::{Labels, Wipe};
 use crate::zoom::{Level, Zoom, physical_room};
 
 /// The most memory that everything kept for an open photo may take, in bytes: 2 GB.
@@ -185,6 +185,12 @@ pub enum Event {
     PhotoScrolled(f32, f32),
     /// The user moved the wipe's line to this place.
     WipeMoved(Wipe),
+    /// The user took hold of the wipe's line.
+    WipeHeld,
+    /// The user let go of it at this time.
+    WipeReleased(Instant),
+    /// The labels of the wipe have been there for long enough since then.
+    WipeLabelsOver,
     /// The area for the photo has this width and height, in logical pixels.
     Room(f32, f32),
     /// A logical pixel is now this many physical pixels wide.
@@ -304,6 +310,8 @@ struct Photo {
     wipe: Wipe,
     /// The export panel, while it is shown.
     export_panel: Option<ExportPanel>,
+    /// When its labels show. They are hidden with the line.
+    labels: Labels,
 }
 
 /// What is kept of a photo once it is developed.
@@ -420,6 +428,10 @@ pub struct ShownPhoto {
     pub pictures: Vec<Sides<Arc<Picture>>>,
     /// Where the line of the wipe is. `None` while it is hidden, and only the right sides are to be drawn.
     pub wipe: Option<Wipe>,
+    /// When the labels of the wipe show.
+    pub labels: Labels,
+    /// Where the label of each side is now, by its top left corner in logical pixels. `None` for one that is hidden.
+    pub label_places: [Option<(f32, f32)>; 2],
     /// The width and height of the full-size photo.
     pub full: Size,
     /// How large it is shown, and which part of it.
@@ -823,6 +835,15 @@ impl State {
                 self.zoom(|zoom, full, room| zoom.move_by((right, down), full, room))?;
             }
             Event::WipeMoved(wipe) => self.photo.as_mut()?.wipe = wipe,
+            Event::WipeHeld => self.photo.as_mut()?.labels = Labels::Held,
+            Event::WipeReleased(now) => self.photo.as_mut()?.labels = Labels::released(now),
+            Event::WipeLabelsOver => {
+                let labels = &mut self.photo.as_mut()?.labels;
+                // The user may have taken the line again meanwhile.
+                if *labels != Labels::Held {
+                    *labels = Labels::Hidden;
+                }
+            }
             Event::Room(width, height) => self.room = (width, height),
             Event::Scale(scale) => self.scale = scale,
             Event::ErrorDismissed => self.error = None,
@@ -1251,6 +1272,7 @@ impl State {
             zoom: Zoom::default(),
             wipe: Wipe::default(),
             export_panel: None,
+            labels: Labels::default(),
         });
         Action::Develop(id, work)
     }
@@ -1295,13 +1317,19 @@ impl State {
             });
             let pictures: Vec<_> = pictures.collect();
             let (full, zoom) = (developed.full(), photo.zoom);
-            let can_move = zoom.can_move(full, physical_room(self.room, self.scale));
+            let room = physical_room(self.room, self.scale);
+            let can_move = zoom.can_move(full, room);
+            let wipe = developed.previews.is_wipe_shown().then_some(photo.wipe);
+            let labeled = wipe.filter(|_| photo.labels != Labels::Hidden);
+            let line = labeled.and_then(|wipe| wipe.line(&zoom.place(full, room), room));
             let is_picking = self
                 .editing()
                 .is_some_and(|editing| editing.picker().is_some());
             (!pictures.is_empty()).then_some(ShownPhoto {
                 pictures,
-                wipe: developed.previews.is_wipe_shown().then_some(photo.wipe),
+                wipe,
+                labels: photo.labels,
+                label_places: line.map_or([None; 2], |line| line.labels(self.scale)),
                 full,
                 zoom,
                 can_move,

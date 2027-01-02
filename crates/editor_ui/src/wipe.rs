@@ -4,6 +4,8 @@
 //!
 //! Places are in physical pixels from the top left corner of the photo's area, as in `zoom`.
 
+use std::time::{Duration, Instant};
+
 use iced::Color;
 
 use crate::previews::Size;
@@ -21,6 +23,18 @@ const HANDLE_REACH: f32 = 3.0;
 
 /// The line and its handle.
 const LIGHT: Color = Color::from_rgb(0.95, 0.95, 0.95);
+
+/// What the labels of the left and the right side say.
+pub const LABELS: [&str; 2] = ["at step", "final image"];
+
+/// The width and height of a label, in logical pixels.
+pub const LABEL: (f32, f32) = (84.0, 24.0);
+
+/// The least space between a label and the edges of its side.
+const LABEL_MARGIN: f32 = 10.0;
+
+/// How long the labels stay after the user lets go of the line.
+const LABELS_STAY: Duration = Duration::from_secs(5);
 
 /// Around the line, and the arrows on the handle, so that both stand out from a bright photo.
 const DARK: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.6);
@@ -57,6 +71,25 @@ impl Wipe {
     }
 }
 
+/// When the labels of both sides show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Labels {
+    /// Not now.
+    #[default]
+    Hidden,
+    /// As long as the user holds the line.
+    Held,
+    /// Until this time.
+    Until(Instant),
+}
+
+impl Labels {
+    /// From when the user lets go of the line.
+    pub fn released(now: Instant) -> Self {
+        Self::Until(now + LABELS_STAY)
+    }
+}
+
 /// The line on the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Line {
@@ -76,6 +109,21 @@ impl Line {
         Wipe {
             share: share.clamp(0.0, 1.0),
         }
+    }
+
+    /// The top left corners of the labels of the left and the right side, in logical pixels: in the top corners of the
+    /// visible photo. `None` for one that does not fit on its side.
+    pub fn labels(&self, scale: f32) -> [Option<(f32, f32)>; 2] {
+        let logical = |at: i64| at as f32 / scale;
+        let (left, right) = (logical(self.columns.0), logical(self.columns.1));
+        let (line, top) = (logical(self.x), logical(self.rows.0) + LABEL_MARGIN);
+        let is_high_enough = top + LABEL.1 + LABEL_MARGIN <= logical(self.rows.1);
+        let fits =
+            |start: f32, end: f32| is_high_enough && end - start >= LABEL.0 + 2.0 * LABEL_MARGIN;
+        [
+            fits(left, line).then_some((left + LABEL_MARGIN, top)),
+            fits(line, right).then_some((right - LABEL_MARGIN - LABEL.0, top)),
+        ]
     }
 
     /// The middle of the handle.
@@ -261,6 +309,36 @@ mod tests {
             assert_eq!(under(at, None, scale, false, true), Under::Photo);
             assert_eq!(under(at, None, scale, false, false), Under::Nothing);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_labels_are_in_the_photos_corners_where_they_fit() -> Result<(), &'static str> {
+        let room = (1500, 1000);
+        let at = |x: f32, scale| -> Result<_, &'static str> {
+            let start = line(0.5, Level::Full, (0.0, 0.0), FULL, room)?;
+            let wipe = start.moved_to(x);
+            let line = line(wipe.share, Level::Full, (0.0, 0.0), FULL, room)?;
+            Ok(line.labels(scale))
+        };
+        let (left, right) = (Some((10.0, 10.0)), Some((1406.0, 10.0)));
+        assert_eq!(at(750.0, 1.0)?, [left, right]);
+        // A label and its margins are 104 wide.
+        assert_eq!(at(104.0, 1.0)?, [left, right]);
+        assert_eq!(at(103.0, 1.0)?, [None, right]);
+        assert_eq!(at(1396.0, 1.0)?, [left, right]);
+        assert_eq!(at(1397.0, 1.0)?, [left, None]);
+        // They take twice as many physical pixels here.
+        assert_eq!(at(207.0, 2.0)?, [None, Some((656.0, 10.0))]);
+        assert_eq!(at(208.0, 2.0)?, [left, Some((656.0, 10.0))]);
+        // A high photo, from 417 to 1084.
+        let high = line(0.5, Level::Fit, (0.0, 0.0), (4000, 6000), room)?;
+        assert_eq!(high.labels(1.0), [Some((427.0, 10.0)), Some((990.0, 10.0))]);
+        // A photo too narrow, and one too low.
+        let narrow = line(0.5, Level::Fit, (0.0, 0.0), (100, 1000), room)?;
+        assert_eq!(narrow.labels(1.0), [None; 2]);
+        let low = line(0.5, Level::Fit, (0.0, 0.0), (6000, 160), room)?;
+        assert_eq!(low.labels(1.0), [None; 2]);
         Ok(())
     }
 
