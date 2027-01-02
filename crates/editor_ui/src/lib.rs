@@ -59,6 +59,7 @@ mod rendering;
 #[cfg(test)]
 mod screen;
 mod shapes;
+mod snapshot_view;
 mod state;
 mod step_picture;
 mod strip;
@@ -75,8 +76,8 @@ pub use app::run;
 pub use error::{MeasureError, WindowError};
 pub use files::{
     CheckedPreset, Choice, ChosenPlace, Export, Files, NewPreset, OpenPhoto, Opened, PlaceChoice,
-    PresetFile, PresetList, PresetProblem, PresetSaveError, Project, RawPhoto, SaveError, SeenFile,
-    Source, StartError,
+    PresetFile, PresetList, PresetProblem, PresetSaveError, Project, RawPhoto, ReadSnapshot,
+    SaveError, SeenFile, Source, StartError, WantedSnapshot,
 };
 pub use preview_times::{PreviewTimes, time_previews};
 pub use system::{Request, Requests, System};

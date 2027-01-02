@@ -5,7 +5,7 @@ A project (`.cahun`) is one file that holds a photo with its edits, so that you 
 Cahun saves everything you do. The raw file is never changed.
 
 A project takes about 50 MB. Besides the photo, it holds everything its raw file records, such as the location and the camera's serial
-number. Whoever gets the project can read that.
+number. Whoever gets the project can read that, and see its [snapshots](saving.md#snapshots) with their names and times.
 
 ## Starting a project
 
@@ -46,7 +46,7 @@ the steps, but not change them.
 ## Undo
 
 **Undo** (Cmd+Z) takes back your last change, and **Redo** (Shift+Cmd+Z) makes it again. Both are also in the **Edit** menu. Each
-change counts as one: a slider, or a point of a tone curve or a [frame](#compose), moved and let go, a number or ratio entered, a ratio or [guide](#guides) chosen, the photo turned by 90° or with the [protractor](#straightening), a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project),
+change counts as one: a slider, or a point of a tone curve or a [frame](#compose), moved and let go, a number or ratio entered, a ratio or [guide](#guides) chosen, the photo turned by 90° or with the [protractor](#straightening), a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project), a [snapshot restored](saving.md#restoring-a-snapshot),
 or an edit added, moved, removed, or turned on or off. Cahun selects the step that changes.
 
 - You can go back to how the photo was when you opened it. Once you close it, its earlier changes can no longer be undone.
@@ -250,37 +250,4 @@ To write a curve as text, use a [preset](presets.md#tone-curve). To use it on ot
 
 ## Saving
 
-Cahun saves the project by itself after each change, undoing included, and you can go on working meanwhile. Closing the photo, opening another and quitting
-all wait until the last change is saved, which also covers a slider you have not let go of and a number you have typed but not
-entered.
-
-- **Save** (Cmd+S) in the **File** menu saves at once. There is seldom a need for it.
-- Opening a project without changing it writes nothing.
-- The settings for [exporting](README.md#exporting-a-photo) are saved in the project too.
-
-Each save replaces the project only once the new version is complete. If a save fails or the power goes out, you still have the project as
-it was before.
-
-### If a project cannot be saved
-
-A bar above the photo says why, and stays until a save succeeds. You can go on editing. Cahun tries again after each change, and when you
-choose **Save**. **Save Elsewhere…** in the bar saves the project in another place, and you go on in that file.
-
-If you close the photo or quit while it is not saved, Cahun asks first:
-
-- **Save Elsewhere…** – choose another place, and then close.
-- **Close Without Saving** – lose the changes since the last save.
-- **Cancel** – go back to editing. This also stops a logout.
-
-If another program has changed the project's file, or it has been moved, renamed or deleted, Cahun does not save over it without asking.
-**Replace It** saves your version in place of the other, and **Create It Again** puts the file back where it was. **Cancel** leaves things as they
-are, and Cahun asks again after the next change.
-
-### Other disks and network drives
-
-On disks in Apple's APFS format, which Macs normally use inside, a project keeps its Finder tags, permissions and creation date
-however often it is saved. There are two limits elsewhere:
-
-- On a disk with another format, such as many memory cards and USB sticks, a project may lose its creation date. Each save also briefly needs
-  room for a second copy of the project.
-- On some network drives, a project may not save at all. Cahun then says so. Save it on your Mac instead.
+Cahun saves the project by itself after each change. [Saving and snapshots](saving.md) says more, and how to keep several versions of a photo.

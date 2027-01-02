@@ -25,6 +25,7 @@ use crate::exporting::{ExportPanel, Exporting};
 use crate::files::{
     CheckedPreset, ChosenPlace, Export, NewPreset, OpenPhoto, Opened, PresetFile, PresetList,
     PresetProblem, PresetSaveError, Project, RawPhoto, SaveError, Source, StartError,
+    WantedSnapshot,
 };
 use crate::kinds::{self, NewEdit};
 use crate::numbers::Number;
@@ -42,10 +43,13 @@ use crate::zoom::{Level, Zoom, physical_room};
 mod composing;
 mod preset_saving;
 mod presets;
+mod snapshots;
 
 use composing::Composing;
 pub use preset_saving::CommentsQuestion;
 use preset_saving::PresetSaving;
+use snapshots::SnapshotStep;
+pub use snapshots::{SnapshotDialog, SnapshotEvent, shown_name};
 
 /// The most memory that everything kept for an open photo may take, in bytes: 2 GB.
 const MAX_KEPT: usize = 2_000_000_000;
@@ -138,7 +142,7 @@ pub enum Event {
     /// A project was started, or says why not.
     Started(PhotoId, Result<Arc<dyn Project>, StartError>),
     /// The dialog for where to save a project was closed, with the place chosen in it, if any.
-    PlaceChosen(PhotoId, Option<PathBuf>),
+    PlaceChosen(PhotoId, Option<ChosenPlace>),
     /// The slider of this number moved to this place.
     NumberMoved(Number, f32),
     /// A slider was let go.
@@ -224,8 +228,12 @@ pub enum Event {
     Saved(PhotoId, Result<Option<Arc<dyn Project>>, SaveError>),
     /// The user wants to save the project whatever somebody else did to its file.
     SaveAnyway,
-    /// The user wants to save the project in another file.
+    /// The user wants to save the project in another file, as the answer to the question or to the warning about a failed save.
     SaveElsewhere,
+    /// The user wants to save the project in another file, and go on there.
+    SaveAsAsked,
+    /// Something about the project's snapshots.
+    Snapshot(SnapshotEvent),
     /// The user wants to close the photo although it is not saved.
     CloseWithoutSaving,
     /// The user wants none of the ways to go on that were offered.
@@ -309,9 +317,17 @@ pub enum Action {
     /// Make only the left side of the wipe: [`Event::LeftMade`]. The switch abandons it.
     MakeLeft(PhotoId, Ticket, LeftWork, AbandonSwitch),
     /// Start a project with this state, at this place if there is one: [`Event::Started`].
-    Start(PhotoId, Arc<dyn RawPhoto>, PhotoState, Option<PathBuf>),
+    Start(PhotoId, Arc<dyn RawPhoto>, PhotoState, Option<ChosenPlace>),
     /// Save the project: [`Event::Saved`].
     Save(PhotoId, Save),
+    /// Find out what time it is: [`SnapshotEvent::Timed`].
+    TellTime(PhotoId),
+    /// Put the cursor into the field for the name of a snapshot, with all of the name selected.
+    TypeSnapshotName,
+    /// Scroll the list of snapshots to this place, in logical pixels: [`SnapshotEvent::Scrolled`].
+    ScrollSnapshots(f32),
+    /// Read this snapshot of this project: [`SnapshotEvent::Read`].
+    ReadSnapshot(PhotoId, Arc<dyn Project>, WantedSnapshot),
     /// Show the system's dialog for where to export the photo from this file, in this format:
     /// [`Event::ExportPlaceChosen`].
     ChooseExport(PhotoId, PathBuf, ExportFormat),
@@ -399,7 +415,9 @@ struct Photo {
     developed: Option<Developed>,
     /// The preset that is being chosen for it, if any.
     preset_step: PresetStep,
-    /// The sensor stage of the last preset it was given, until the warnings about that are shown.
+    /// What the user does with its snapshots.
+    snapshot_step: SnapshotStep,
+    /// The sensor stage of the last preset or snapshot it was given, until the warnings about that are shown.
     unchecked_stage: Option<SensorStage>,
     /// How large it is shown, and which part of it.
     zoom: Zoom,
@@ -521,6 +539,12 @@ pub enum Failure {
     UsingPreset,
     /// It was to be a preset, and was not saved.
     SavingPreset,
+    /// It was to be a copy of the open project, and was not saved.
+    SavingAs,
+    /// It is open, and no snapshot could be taken of it.
+    TakingSnapshot,
+    /// It is the name of a snapshot, which could not be restored.
+    RestoringSnapshot,
     /// It is the presets folder, which could not be shown.
     ShowingPresets,
 }
@@ -528,7 +552,7 @@ pub enum Failure {
 /// Something that could not be done with a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
-    /// The name of the file.
+    /// The name of the file, or of the snapshot.
     pub file: String,
     /// What is wrong, as a whole sentence.
     pub problem: String,
@@ -676,6 +700,8 @@ impl State {
                     return self.answer_comments(false);
                 } else if self.preset_question().is_some() {
                     return self.answer_preset(false);
+                } else if self.is_in_snapshots() {
+                    return self.cancel_snapshots();
                 } else if let Some(photo) = self.photo.as_mut()
                     && let Some(panel) = &mut photo.export_panel
                 {
@@ -888,10 +914,14 @@ impl State {
             Event::PlaceChosen(id, place) => {
                 self.is_choosing = false;
                 let place = place?;
-                match &mut self.photo_mut(id)?.file {
-                    PhotoFile::Raw(_) => return self.start(Some(place)),
-                    PhotoFile::Project(editing) => editing.save_at(place),
+                if let PhotoFile::Raw(_) = self.photo_mut(id)?.file {
+                    return self.start(Some(place));
                 }
+                self.error
+                    .take_if(|error| error.failure == Failure::SavingAs);
+                // What is not finished yet goes only there.
+                self.finish_adjustments();
+                self.editing_mut()?.save_at(place);
             }
             Event::NumberMoved(Number::JpegQuality, place) => {
                 self.export_panel_mut()?.move_quality(place);
@@ -1011,8 +1041,11 @@ impl State {
                 self.saves += u64::from(result.is_ok());
                 let photo = self.photo_mut(id)?;
                 if let PhotoFile::Project(editing) = &mut photo.file {
-                    editing.saved(result);
+                    let failed = editing.saved(result);
                     photo.name = name(&editing.project().path());
+                    if let Some((place, problem)) = failed {
+                        return self.fail(Error::new(Failure::SavingAs, name(&place), &problem));
+                    }
                 }
                 return self.leave();
             }
@@ -1023,6 +1056,11 @@ impl State {
                 }
             }
             Event::SaveElsewhere => return self.choose_place(),
+            Event::SaveAsAsked => {
+                self.menu = None;
+                return self.can_save_as().then(|| self.choose_place())?;
+            }
+            Event::Snapshot(event) => return self.handle_snapshot(event),
             Event::CloseWithoutSaving => {
                 if self.question()?.is_leaving {
                     self.photo = None;
@@ -1120,7 +1158,7 @@ impl State {
     /// The sensor stage was made again, and `last` is what was kept of it before. In the bar, the warnings about it are
     /// brought up to date. Those about noise are not added there while the user works: the controls that they
     /// concern have a note ([`noise_note`](Self::noise_note)), and a bar that comes and goes would move the photo.
-    /// Once the sensor stage is that of a preset that the photo was just given, all warnings are added.
+    /// Once the sensor stage is that of a preset or a snapshot that the photo was just given, all warnings are added.
     fn update_warnings(&mut self, last: Option<Arc<KeptStage>>) {
         let Some(photo) = &mut self.photo else {
             return;
@@ -1230,6 +1268,7 @@ impl State {
         if self.question().is_some()
             || self.comments_question().is_some()
             || self.preset_question().is_some()
+            || self.is_in_snapshots()
             || self.export_panel().is_some()
         {
             return None;
@@ -1410,6 +1449,7 @@ impl State {
         photo.developed.is_some()
             && self.exporting.is_none()
             && !is_busy
+            && !self.is_in_snapshots()
             && self.question().is_none()
             && self.comments_question().is_none()
     }
@@ -1432,7 +1472,7 @@ impl State {
     }
 
     /// Starts a project for the raw file, at this place if there is one.
-    fn start(&mut self, place: Option<PathBuf>) -> Option<Action> {
+    fn start(&mut self, place: Option<ChosenPlace>) -> Option<Action> {
         let photo = self.photo.as_mut()?;
         let PhotoFile::Raw(raw) = &mut photo.file else {
             return None;
@@ -1456,6 +1496,11 @@ impl State {
         // A second dialog would only cover the first.
         let is_first = !std::mem::replace(&mut self.is_choosing, true);
         is_first.then_some(Action::ChoosePlace(photo.id, suggested))
+    }
+
+    /// Whether the user can save the open project in another file now.
+    pub fn can_save_as(&self) -> bool {
+        self.is_project_free()
     }
 
     /// Whether the open photo is to close.
@@ -1485,6 +1530,9 @@ impl State {
                 });
             }
             _ => {}
+        }
+        if let Some(answer) = self.wait_for_snapshot() {
+            return answer;
         }
         if self.exporting.is_some() {
             return None;
@@ -1541,11 +1589,16 @@ impl State {
                 };
                 (PhotoFile::Raw(Box::new(raw)), state, true)
             }
-            Source::Project { project, state } => {
+            Source::Project {
+                project,
+                state,
+                snapshots,
+            } => {
                 let as_shot = light_as_shot(&opened.sensor);
                 let framing = Framing::of(&opened.sensor);
                 let first = Step::first(&state);
                 let editing = Editing::new(project, state.clone(), as_shot, framing, first);
+                let editing = editing.with_snapshots(snapshots);
                 (PhotoFile::Project(Box::new(editing)), state, false)
             }
         };
@@ -1559,6 +1612,7 @@ impl State {
             has_begun: false,
             developed: None,
             preset_step: PresetStep::Idle,
+            snapshot_step: SnapshotStep::default(),
             unchecked_stage: None,
             zoom: Zoom::default(),
             composing: Composing::default(),
@@ -2044,6 +2098,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::editing::tests::NoProject;
+    use editor_core::snapshot::Snapshots;
 
     /// A raw file that never gives a project.
     #[derive(Debug)]
@@ -2059,7 +2114,7 @@ pub(crate) mod tests {
         fn start_project(
             &self,
             _state: &PhotoState,
-            _place: Option<&Path>,
+            _place: Option<&ChosenPlace>,
         ) -> Result<Arc<dyn Project>, StartError> {
             Err(StartError::Other("not here".to_owned()))
         }
@@ -2081,7 +2136,12 @@ pub(crate) mod tests {
     /// The tiny photo, read from the project `name` with this state.
     fn project_photo(name: &'static str, state: PhotoState) -> Result<Opened, SensorError> {
         let project = Arc::new(NoProject(name));
-        let source = Source::Project { project, state };
+        let snapshots = Snapshots::default();
+        let source = Source::Project {
+            project,
+            state,
+            snapshots,
+        };
         sensor().map(|sensor| Opened { sensor, source })
     }
 
@@ -2161,6 +2221,14 @@ pub(crate) mod tests {
         match action {
             Some(Action::Develop(id, work)) => Ok((id, work)),
             other => Err(format!("{other:?}")),
+        }
+    }
+
+    /// The place `name`, where nothing is yet.
+    fn place(name: &str) -> ChosenPlace {
+        ChosenPlace {
+            path: name.into(),
+            replaces: None,
         }
     }
 
@@ -2531,6 +2599,7 @@ pub(crate) mod tests {
     mod previews;
     mod projects;
     mod sensor_stage;
+    mod snapshots;
     mod straightening;
     mod strip;
     mod tone_curve;

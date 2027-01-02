@@ -339,7 +339,7 @@ mod tests {
         let project = Project {
             sensor: raw_import::read_sensor_values(raw)?.into(),
             metadata: raw_import::read_metadata(raw)?,
-            snapshots: Vec::new(),
+            snapshots: Default::default(),
             state,
         };
         let mut file = Vec::new();

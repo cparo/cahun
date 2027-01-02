@@ -220,7 +220,7 @@ fn test_looking_and_saving_are_not_undone_and_keep_what_can_be() -> Result<(), B
     save_all(&mut state, id);
     look(&mut state);
     // Neither side is lost, also when the project goes on in another file.
-    state.handle(Event::PlaceChosen(id, Some("b.cahun".into())));
+    state.handle(Event::PlaceChosen(id, Some(place("b.cahun"))));
     due(&mut state);
     let project: Arc<dyn Project> = Arc::new(NoProject("b.cahun"));
     state.handle(Event::Saved(id, Ok(Some(project))));

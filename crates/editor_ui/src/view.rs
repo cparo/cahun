@@ -10,9 +10,10 @@ use crate::app::Message;
 use crate::controls::{controls, export_panel, panel};
 use crate::editing::Editing;
 use crate::photo_view::PhotoView;
+use crate::snapshot_view;
 use crate::state::{
     CommentsQuestion, Content, Error, Event, Failure, Menu, OpeningPanel, PresetQuestion, Question,
-    State,
+    SnapshotEvent, State,
 };
 use crate::strip_view;
 use crate::typing::ShortcutFilter;
@@ -28,8 +29,11 @@ const MENU_BAR_HEIGHT: f32 = 30.0;
 /// The width of a menu's name.
 const MENU_NAME_WIDTH: f32 = 50.0;
 
-/// The most height that the lines of a message get before they scroll.
-const MESSAGE_HEIGHT: f32 = 320.0;
+/// The most height of an error with many lines, which scroll then.
+const MESSAGE_HEIGHT: f32 = 420.0;
+
+/// Up to so many lines of an error are shown without scrolling.
+const FEW_LINES: usize = 3;
 
 /// The most height of the question about a preset with mistakes. In a lower window, it is as high as that.
 const PRESET_QUESTION_HEIGHT: f32 = 560.0;
@@ -74,10 +78,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let export = state.export_panel().map(export_panel);
     let preset = state.preset_question().map(preset_question);
     let comments = state.comments_question().map(comments_question);
+    let snapshots = state.snapshot_dialog().map(snapshot_view::view);
     let question = state.question().map(question);
     // The topmost gets the keys first. iced leaves out what has no size at all.
     let filter = shader(ShortcutFilter).width(1).height(1);
-    stack![window, menu, export, preset, comments, question, filter].into()
+    stack![
+        window, menu, export, preset, comments, snapshots, question, filter
+    ]
+    .into()
 }
 
 /// A button that sends this.
@@ -252,6 +260,25 @@ fn file_commands(state: &State) -> Element<'_, Message> {
         state
             .editing()
             .map(|_| command("Save", format!("{COMMAND}S"), Some(Event::Save))),
+        state.editing().map(|_| command(
+            "Save As…",
+            format!("{SHIFT}{COMMAND}S"),
+            state.can_save_as().then_some(Event::SaveAsAsked)
+        )),
+        state.editing().map(|_| command(
+            "Create Snapshot",
+            String::new(),
+            state
+                .can_take_snapshot()
+                .then_some(Event::Snapshot(SnapshotEvent::Asked))
+        )),
+        state.editing().map(|_| command(
+            "Restore Snapshot",
+            String::new(),
+            state
+                .can_use_snapshots()
+                .then_some(Event::Snapshot(SnapshotEvent::ListAsked))
+        )),
         state.editing().map(|_| command(
             "Apply Preset…",
             String::new(),
@@ -441,12 +468,24 @@ fn error(error: &Error) -> Element<'_, Message> {
         Failure::Exporting => format!("The photo was not exported as {}", error.file),
         Failure::UsingPreset => format!("The preset {} cannot be used", error.file),
         Failure::SavingPreset => format!("The preset {} was not saved", error.file),
+        Failure::SavingAs => format!("The project was not saved as {}", error.file),
+        Failure::TakingSnapshot => format!("No snapshot could be taken of {}", error.file),
+        Failure::RestoringSnapshot => {
+            format!("The snapshot “{}” cannot be restored", error.file)
+        }
         Failure::ShowingPresets => "The presets folder cannot be shown".to_owned(),
     };
     let title = text(title).size(18);
-    let problem = container(scrollable(text(&error.problem))).max_height(MESSAGE_HEIGHT);
+    // Many lines get only what is left, so that the button always has room.
+    let is_long = error.problem.lines().count() > FEW_LINES;
+    let (height, most) = if is_long {
+        (Fill, MESSAGE_HEIGHT)
+    } else {
+        (Shrink, f32::INFINITY)
+    };
+    let problem = scrollable(text(&error.problem)).height(height);
     let dismiss = button("OK").on_press(Message::State(Event::ErrorDismissed));
     let lines = column![title, problem, dismiss].spacing(12).align_x(Center);
-    let panel = container(lines).max_width(520).padding(20);
-    center(panel.style(container::bordered_box)).into()
+    let panel = container(lines).max_width(520).max_height(most);
+    center(panel.padding(20).style(container::bordered_box)).into()
 }

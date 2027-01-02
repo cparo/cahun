@@ -61,12 +61,19 @@ impl State {
 
     /// Whether the user can apply a preset to the open project now.
     pub fn can_apply_preset(&self) -> bool {
+        self.is_project_free()
+    }
+
+    /// Whether the user can begin something new with the open project: there is one, it is not about to close, and no dialog
+    /// is open.
+    pub(super) fn is_project_free(&self) -> bool {
         let Some(photo) = &self.photo else {
             return false;
         };
         matches!(photo.file, PhotoFile::Project(_))
             && matches!(photo.preset_step, PresetStep::Idle)
             && photo.export_panel.is_none()
+            && !self.is_in_snapshots()
             && self.question().is_none()
             && self.comments_question().is_none()
             && !self.is_choosing
@@ -188,6 +195,14 @@ impl State {
             }
             PhotoFile::Project(editing) => editing.apply_preset(state),
         }
+        self.was_given(state);
+    }
+
+    /// The open photo was given all that is in this state, and its first step is selected.
+    pub(super) fn was_given(&mut self, state: &PhotoState) {
+        let Some(photo) = &mut self.photo else {
+            return;
+        };
         photo.unchecked_stage = Some(state.sensor_stage);
         self.scroll.show(Step::SensorStage, state.chain.edits.len());
         // It may need no other sensor stage than the photo has.

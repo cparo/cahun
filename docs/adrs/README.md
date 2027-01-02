@@ -183,3 +183,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0157](0157-turning-around-a-pivot-turns-the-placed-frame-and.md) | Turning around a pivot turns the placed frame, and holds the view | Accepted | [Straightening](../architecture/compose.md#straightening) |
 | [ADR-0158](0158-a-project-remembers-the-guide-last-chosen-which.md) | A project remembers the guide last chosen, which changes no image | Accepted | [Guides](../architecture/compose.md#guides) |
 | [ADR-0159](0159-the-golden-spiral-is-made-of-quarter-ellipses-and.md) | The golden spiral is made of quarter ellipses, and guides stay while straightening | Accepted | [Guides](../architecture/compose.md#guides) |
+| [ADR-0160](0160-snapshots-stay-whole-in-memory-and-are-compared-as.md) | Snapshots stay whole in memory and are compared as they would be written | Accepted | [Snapshots](../architecture/projects.md#snapshots) |
+| [ADR-0161](0161-save-as-takes-unsaved-changes-along-and-a-failed.md) | Save As takes unsaved changes along and a failed copy changes nothing | Accepted | [Saving](../architecture/projects.md#saving) |

@@ -17,6 +17,8 @@ edit_files = { path = "../edit_files" }
 editor_core = { path = "../editor_core" }
 editor_ui = { path = "../editor_ui" }
 image_export = { path = "../image_export" }
+# Only what reading the system's time zone needs, and no time zones of its own (ADR-0088).
+jiff = { version = "=1.1.1", default-features = false, features = ["tz-system", "tzdb-zoneinfo"] }
 lexopt = "=0.3.2"
 raw_import = { path = "../raw_import" }
 # Without default features (ADR-0065, ADR-0126). "xdg-portal" is one of the two ways to open dialogs on Linux, where

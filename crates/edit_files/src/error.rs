@@ -103,6 +103,9 @@ pub enum ProjectError {
     /// A new project was to get a name that is taken.
     #[error("there is already a file with that name")]
     AlreadyExists,
+    /// The file that it was to replace is not the one that may be replaced.
+    #[error("the file with that name has changed since it was chosen")]
+    Replaced,
 }
 
 /// Why an open project was not saved. Its file is as it was.

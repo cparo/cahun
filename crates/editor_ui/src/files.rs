@@ -9,13 +9,14 @@ use std::time::SystemTime;
 
 use editor_core::export::ExportFormat;
 use editor_core::sensor::SensorValues;
+use editor_core::snapshot::{LocalTime, Snapshot, Snapshots};
 use editor_core::state::State;
 use editor_core::workers::Workers;
 
 /// The file that the user chooses, once they have. `None` if they choose none.
 pub type Choice = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
 
-/// The place that the user chooses for an export or a preset, once they have. `None` if they choose none.
+/// The place that the user chooses for a new file, once they have. `None` if they choose none.
 pub type PlaceChoice = Pin<Box<dyn Future<Output = Option<ChosenPlace>> + Send>>;
 
 /// How the window reaches files and the system's dialogs.
@@ -26,7 +27,7 @@ pub trait Files: Send + Sync + 'static {
 
     /// Shows the system's dialog for where to save a project, which offers the place `suggested` first. The dialog
     /// asks before the user chooses a file that exists. Called like [`Files::choose_photo`].
-    fn choose_place(&self, suggested: &Path) -> Choice;
+    fn choose_place(&self, suggested: &Path) -> PlaceChoice;
 
     /// Shows the system's dialog for where to export the photo that was opened from `photo`, in this format. It offers a
     /// name made from the photo's, in the same folder. The dialog asks before the user chooses a file that exists.
@@ -83,6 +84,9 @@ pub trait Files: Send + Sync + 'static {
     ///
     /// When that is not possible: what is wrong, in plain words for the user.
     fn show_presets_folder(&self) -> Result<(), String>;
+
+    /// What the clocks show now where the user is.
+    fn local_time(&self) -> LocalTime;
 }
 
 /// The file of a preset.
@@ -148,10 +152,12 @@ pub enum Source {
         project: Arc<dyn Project>,
         /// The state that it was saved with.
         state: State,
+        /// The snapshots in it.
+        snapshots: Snapshots,
     },
 }
 
-/// Where to put an export or a preset.
+/// Where to put a project, an export or a preset.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChosenPlace {
     /// The place that the user chose.
@@ -225,8 +231,8 @@ pub trait OpenPhoto: Debug + Send + Sync {
 /// A photo from a raw file. Its functions are called away from the window's thread, and its [`Debug`] text must not
 /// show metadata.
 pub trait RawPhoto: OpenPhoto {
-    /// Saves a new project with this state at `place`, which the user has chosen and where it may replace a file.
-    /// Without one, it goes beside the raw file, under its name or the next free one, and replaces nothing.
+    /// Saves a new project with this state at `place`, which the user has chosen. The raw file is never replaced.
+    /// Without a place, it goes beside the raw file, under its name or the next free one, and replaces nothing.
     ///
     /// # Errors
     ///
@@ -234,7 +240,7 @@ pub trait RawPhoto: OpenPhoto {
     fn start_project(
         &self,
         state: &State,
-        place: Option<&Path>,
+        place: Option<&ChosenPlace>,
     ) -> Result<Arc<dyn Project>, StartError>;
 }
 
@@ -244,29 +250,69 @@ pub trait Project: OpenPhoto {
     /// Where it is, as the user knows it.
     fn path(&self) -> PathBuf;
 
-    /// Saves it with this state. `may_replace` says to go on even if somebody else has changed or removed the file.
+    /// Saves it with this state and these snapshots. `may_replace` says to go on even if somebody else has changed or removed the file.
     ///
     /// # Errors
     ///
     /// When it was not saved. The file is then as it was.
-    fn save(&self, state: &State, may_replace: bool) -> Result<(), SaveError>;
+    fn save(
+        &self,
+        state: &State,
+        snapshots: &Snapshots,
+        may_replace: bool,
+    ) -> Result<(), SaveError>;
 
-    /// Saves it with this state at `place`, which the user has chosen and where it may replace a file. Gives the
-    /// project there. The file that it had stays as it is.
+    /// Saves it with this state and these snapshots at `place`, which the user has chosen. Gives the project there. The file
+    /// that it had stays as it is, and the raw file is never replaced. If `place` is the project's own file, this is an
+    /// ordinary save, and gives `None`.
     ///
     /// # Errors
     ///
-    /// When it was not saved: what is wrong, in plain words for the user.
-    fn save_elsewhere(&self, place: &Path, state: &State) -> Result<Arc<dyn Project>, String>;
+    /// When it was not saved. What was there is then as it was, and nothing is left behind.
+    fn save_elsewhere(
+        &self,
+        place: &ChosenPlace,
+        state: &State,
+        snapshots: &Snapshots,
+    ) -> Result<Option<Arc<dyn Project>>, SaveError>;
 
-    /// Saves this preset, which was made from this project. Unlike the others, this is called also while the project is
-    /// saved.
+    /// Reads the state that a snapshot of this project keeps, and compares it with that of the project. Like
+    /// [`save_preset`](Self::save_preset), this is called also while the project is saved.
+    ///
+    /// # Errors
+    ///
+    /// When the state cannot be used: what is wrong, in plain words for the user.
+    fn read_snapshot(&self, wanted: &WantedSnapshot) -> Result<ReadSnapshot, String>;
+
+    /// Saves this preset, which was made from this project. This is called also while the project is saved.
     ///
     /// # Errors
     ///
     /// When it was not saved. What was there is then as it was, and nothing is left behind. A file that the photo itself
     /// is in is never replaced.
     fn save_preset(&self, preset: &NewPreset) -> Result<(), PresetSaveError>;
+}
+
+/// A snapshot to read, and what to compare it with.
+#[derive(Debug, Clone)]
+pub struct WantedSnapshot {
+    /// The snapshot.
+    pub snapshot: Snapshot,
+    /// The state that the project has now.
+    pub current: State,
+    /// All snapshots of the project.
+    pub snapshots: Snapshots,
+}
+
+/// A snapshot that was read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadSnapshot {
+    /// The state that it keeps.
+    pub state: State,
+    /// Whether that is exactly the state that the project has now.
+    pub is_current: bool,
+    /// Whether any snapshot keeps exactly the state that the project has now.
+    pub is_current_kept: bool,
 }
 
 /// Why no project was started, in plain words for the user.

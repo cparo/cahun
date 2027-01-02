@@ -7,20 +7,10 @@ use editor_core::sensor::FilterLayout;
 use editor_core::state::State;
 use toml::de::DeTable;
 
-use crate::disk::{Disk, SystemDisk, Temporary};
+use crate::disk::{Disk, Existing, PlaceError, SystemDisk, Temporary};
 use crate::error::{PresetError, PresetSaveError};
 use crate::preset::{MAX_EDITS, MAX_FILE_BYTES, read_contents};
 use crate::state::{goes_in_preset, write_preset_text};
-
-/// What to do about a file that already has the preset's name.
-#[derive(Clone, Copy)]
-pub enum Existing<'a> {
-    /// Leave it, and write nothing.
-    Keep,
-    /// Replace it if this says that it is the right one, which is asked right before. A link is replaced itself, and not
-    /// what it points to.
-    ReplaceIf(&'a dyn Fn() -> bool),
-}
 
 /// Whether a file has comments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,19 +58,12 @@ fn write_on(
     let folder = path.parent().unwrap_or(&path);
     let new = Temporary::with_content(disk, folder, text.as_bytes());
     let new = new.map_err(PresetSaveError::Write)?;
-    if let Existing::ReplaceIf(is_right) = existing
-        && std::fs::symlink_metadata(&path).is_ok()
-    {
-        if !is_right() {
-            return Err(PresetSaveError::Changed);
-        }
-        return new.rename(disk, &path).map_err(PresetSaveError::Write);
-    }
-    match new.rename_to_free(disk, &path) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(PresetSaveError::AlreadyExists),
-        Err(error) => Err(PresetSaveError::Write(error)),
-    }
+    new.rename_over(disk, &path, existing)
+        .map_err(|error| match error {
+            PlaceError::AlreadyExists => PresetSaveError::AlreadyExists,
+            PlaceError::Changed => PresetSaveError::Changed,
+            PlaceError::Write(error) => PresetSaveError::Write(error),
+        })
 }
 
 /// Whether the file at `path` has comments that are lost when a preset replaces it. It is not changed.

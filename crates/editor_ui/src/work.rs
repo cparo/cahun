@@ -1,10 +1,11 @@
 //! Work that takes too long for the window's thread, each piece on a thread of its own.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
+use editor_core::snapshot::LocalTime;
 use editor_core::state::State;
 use editor_core::workers::{AbandonSwitch, Workers};
 use iced::Task;
@@ -12,13 +13,13 @@ use iced::futures::channel::oneshot;
 
 use crate::editing::Save;
 use crate::files::{
-    Export, Files, NewPreset, OpenPhoto, PresetProblem, PresetSaveError, Project, RawPhoto,
-    SaveError, StartError,
+    ChosenPlace, Export, Files, NewPreset, OpenPhoto, PresetProblem, PresetSaveError, Project,
+    RawPhoto, SaveError, StartError, WantedSnapshot,
 };
 use crate::presets::StartingPreset;
 use crate::previews::Ticket;
 use crate::rendering::{ExactWork, Finished, LeftWork, QuickWork, ReduceWork};
-use crate::state::{Event, PhotoId};
+use crate::state::{Event, PhotoId, SnapshotEvent};
 
 /// Reads and checks the file at `path`.
 pub fn read(id: PhotoId, path: PathBuf, files: &Arc<dyn Files>) -> Task<Event> {
@@ -111,9 +112,9 @@ pub fn start(
     id: PhotoId,
     raw: Arc<dyn RawPhoto>,
     state: State,
-    place: Option<PathBuf>,
+    place: Option<ChosenPlace>,
 ) -> Task<Event> {
-    in_background(move || raw.start_project(&state, place.as_deref())).map(move |project| {
+    in_background(move || raw.start_project(&state, place.as_ref())).map(move |project| {
         let failed = || Err(StartError::Other(FAILED.to_owned()));
         Event::Started(id, project.unwrap_or_else(failed))
     })
@@ -125,21 +126,47 @@ pub fn save(id: PhotoId, save: Save) -> Task<Event> {
         let Save {
             project,
             state,
+            snapshots,
             may_replace,
             place,
         } = save;
-        let elsewhere = |place: &Path| {
-            let project = project.save_elsewhere(place, &state);
-            project.map(Some).map_err(SaveError::Failed)
-        };
         match &place {
-            Some(place) => elsewhere(place),
-            None => project.save(&state, may_replace).map(|()| None),
+            Some(place) => project.save_elsewhere(place, &state, &snapshots),
+            None => {
+                let saved = project.save(&state, &snapshots, may_replace);
+                saved.map(|()| None)
+            }
         }
     };
     in_background(work).map(move |result| {
         let failed = || Err(SaveError::Failed(FAILED.to_owned()));
         Event::Saved(id, result.unwrap_or_else(failed))
+    })
+}
+
+/// Finds out what time it is.
+pub fn local_time(id: PhotoId, files: &Arc<dyn Files>) -> Task<Event> {
+    let files = Arc::clone(files);
+    in_background(move || files.local_time()).map(move |time| {
+        let time = time.map_or_else(failed, Ok);
+        Event::Snapshot(SnapshotEvent::Timed(id, time))
+    })
+}
+
+/// Reads a snapshot of this project, to restore it.
+pub fn read_snapshot(
+    id: PhotoId,
+    project: Arc<dyn Project>,
+    wanted: WantedSnapshot,
+    files: &Arc<dyn Files>,
+) -> Task<Event> {
+    let files = Arc::clone(files);
+    let number = wanted.snapshot.number();
+    let work = move || (project.read_snapshot(&wanted), files.local_time());
+    in_background(work).map(move |done| {
+        // The time does not matter without a snapshot.
+        let (read, now) = done.unwrap_or_else(|| (failed(), LocalTime::default()));
+        Event::Snapshot(SnapshotEvent::Read(id, number, read, now))
     })
 }
 

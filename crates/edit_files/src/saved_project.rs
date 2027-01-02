@@ -6,11 +6,14 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use editor_core::snapshot::Snapshots;
 use editor_core::state::State;
 
-use crate::disk::{Differences, Disk, Seen, SystemDisk, Temporary, project_path};
+use crate::disk::{
+    Differences, Disk, Existing, PlaceError, Seen, SystemDisk, Temporary, project_path,
+};
 use crate::error::{ProjectError, SaveError};
-use crate::project::{Project, read_project, write_with};
+use crate::project::{Project, read_project, write_project, write_with};
 
 /// An open project and its file.
 pub struct SavedProject {
@@ -86,7 +89,7 @@ impl SavedProject {
             let path = project_path(raw, number);
             // Spares writing a file for a name that is taken anyway.
             if std::fs::symlink_metadata(&path).is_err() {
-                match Self::create(Arc::clone(&disk), &path, project.clone(), false) {
+                match Self::create(Arc::clone(&disk), &path, project.clone(), Existing::Keep) {
                     Err(ProjectError::AlreadyExists) => {}
                     result => return result,
                 }
@@ -95,8 +98,7 @@ impl SavedProject {
         }
     }
 
-    /// Saves a new project at `path`. If there is a file already, it is replaced if `may_replace` says so. A link
-    /// is replaced itself, and not what it points to.
+    /// Saves a new project at `path`. What is there already is replaced only as `existing` says.
     ///
     /// # Errors
     ///
@@ -104,12 +106,12 @@ impl SavedProject {
     pub fn create_at(
         path: &Path,
         project: Project,
-        may_replace: bool,
+        existing: Existing<'_>,
     ) -> Result<Self, ProjectError> {
-        Self::create(Arc::new(SystemDisk), path, project, may_replace)
+        Self::create(Arc::new(SystemDisk), path, project, existing)
     }
 
-    /// Saves this project with `state` at `path`, like [`create_at`](Self::create_at). The file that it had stays
+    /// Saves this project with this state and these snapshots at `path`, like [`create_at`](Self::create_at). The file that it had stays
     /// as it is.
     ///
     /// # Errors
@@ -119,32 +121,37 @@ impl SavedProject {
         &self,
         path: &Path,
         state: &State,
-        may_replace: bool,
+        snapshots: &Snapshots,
+        existing: Existing<'_>,
     ) -> Result<Self, ProjectError> {
         let project = Project {
             state: state.clone(),
+            snapshots: snapshots.clone(),
             ..self.project.clone()
         };
-        Self::create(Arc::clone(&self.disk), path, project, may_replace)
+        Self::create(Arc::clone(&self.disk), path, project, existing)
     }
 
     fn create(
         disk: Arc<dyn Disk>,
         path: &Path,
         project: Project,
-        may_replace: bool,
+        existing: Existing<'_>,
     ) -> Result<Self, ProjectError> {
         let target = std::path::absolute(path).map_err(ProjectError::Write)?;
-        let (file, left) = write_new(&*disk, &target, &project, &project.state)?;
-        // Only what was there when the user agreed may be replaced.
-        if may_replace && std::fs::symlink_metadata(&target).is_ok() {
-            file.rename(&*disk, &target).map_err(ProjectError::Write)?;
-        } else if !file
-            .rename_to_free(&*disk, &target)
-            .map_err(ProjectError::Write)?
-        {
-            return Err(ProjectError::AlreadyExists);
-        }
+        let (file, left) = write_new(
+            &*disk,
+            &target,
+            &project,
+            &project.state,
+            &project.snapshots,
+        )?;
+        let placed = file.rename_over(&*disk, &target, existing);
+        placed.map_err(|error| match error {
+            PlaceError::AlreadyExists => ProjectError::AlreadyExists,
+            PlaceError::Changed => ProjectError::Replaced,
+            PlaceError::Write(error) => ProjectError::Write(error),
+        })?;
         Ok(Self {
             path: path.to_owned(),
             target,
@@ -164,23 +171,29 @@ impl SavedProject {
         &self.project
     }
 
-    /// Saves the project with this state.
+    /// Saves the project with this state and these snapshots.
     ///
     /// # Errors
     ///
     /// When the file was changed or removed by somebody else, unless `may_replace` says to go on all the same, or
     /// when it cannot be written. The file is then as it was, and no other is left behind.
-    pub fn save(&mut self, state: &State, may_replace: bool) -> Result<(), SaveError> {
+    pub fn save(
+        &mut self,
+        state: &State,
+        snapshots: &Snapshots,
+        may_replace: bool,
+    ) -> Result<(), SaveError> {
         let found = Seen::at(&self.target).map_err(ProjectError::Read)?;
         self.left = match found {
             Some(found) => {
                 if !may_replace && !self.is_as_left(&found) {
                     return Err(SaveError::Changed);
                 }
-                self.change(&found, state)?
+                self.change(&found, state, snapshots)?
             }
             None if may_replace => {
-                let (file, left) = write_new(&*self.disk, &self.target, &self.project, state)?;
+                let (file, left) =
+                    write_new(&*self.disk, &self.target, &self.project, state, snapshots)?;
                 let is_free = file.rename_to_free(&*self.disk, &self.target);
                 if !is_free.map_err(ProjectError::Write)? {
                     return Err(SaveError::Changed);
@@ -190,6 +203,7 @@ impl SavedProject {
             None => return Err(SaveError::Gone),
         };
         self.project.state = state.clone();
+        self.project.snapshots = snapshots.clone();
         Ok(())
     }
 
@@ -207,14 +221,19 @@ impl SavedProject {
         let compare = || -> Result<(), ProjectError> {
             let mut file = File::open(&self.target).map_err(ProjectError::Read)?;
             let mut comparison = Differences::find(&mut file).map_err(ProjectError::Read)?;
-            write_with(&self.project, &self.project.state, &mut comparison)?;
+            write_project(&self.project, &mut comparison)?;
             comparison.finish().map_err(ProjectError::Read)
         };
         compare().is_ok()
     }
 
     /// Changes a copy of the file, which looks like `found`, and puts it in the file's place.
-    fn change(&self, found: &Seen, state: &State) -> Result<Seen, SaveError> {
+    fn change(
+        &self,
+        found: &Seen,
+        state: &State,
+        snapshots: &Snapshots,
+    ) -> Result<Seen, SaveError> {
         let disk = &*self.disk;
         // A file that is locked or may not be written is left alone. Its copy would be locked too, and could not
         // be deleted again.
@@ -230,6 +249,7 @@ impl SavedProject {
             copy.path(),
             &self.project,
             state,
+            snapshots,
         )?;
         // Somebody may have changed it meanwhile.
         match Seen::at(&self.target).map_err(ProjectError::Read)? {
@@ -248,19 +268,27 @@ fn folder(path: &Path) -> &Path {
     path.parent().unwrap_or(path)
 }
 
-/// Writes this project with this state to a new file in the folder of `target`, under a temporary name.
+/// Writes this project with this state and these snapshots to a new file in the folder of `target`, under a temporary name.
 fn write_new(
     disk: &dyn Disk,
     target: &Path,
     project: &Project,
     state: &State,
+    snapshots: &Snapshots,
 ) -> Result<(Temporary, Seen), ProjectError> {
     let new = Temporary::new(folder(target)).map_err(ProjectError::Write)?;
-    let left = fill(disk, disk.create(new.path()), new.path(), project, state)?;
+    let left = fill(
+        disk,
+        disk.create(new.path()),
+        new.path(),
+        project,
+        state,
+        snapshots,
+    )?;
     Ok((new, left))
 }
 
-/// Gives this file at `path` the content of this project with this state, writing only what is different, and
+/// Gives this file at `path` the content of this project with this state and these snapshots, writing only what is different, and
 /// returns once the disk holds it.
 fn fill(
     disk: &dyn Disk,
@@ -268,10 +296,11 @@ fn fill(
     path: &Path,
     project: &Project,
     state: &State,
+    snapshots: &Snapshots,
 ) -> Result<Seen, ProjectError> {
     let mut file = file.map_err(ProjectError::Write)?;
     let mut out = Differences::replace(disk, &mut file).map_err(ProjectError::Write)?;
-    write_with(project, state, &mut out)?;
+    write_with(project, state, snapshots, &mut out)?;
     out.finish().map_err(ProjectError::Write)?;
     disk.flush(&file).map_err(ProjectError::Write)?;
     // Some systems note the time of the last change only then, and some do not rename a file that is open.

@@ -174,7 +174,7 @@ fn is_toml(path: &Path) -> bool {
 }
 
 /// The first of these mistakes in words, and how many more there are.
-fn listed(mistakes: &[edit_files::Mistake]) -> Vec<String> {
+pub fn listed(mistakes: &[edit_files::Mistake]) -> Vec<String> {
     let first = mistakes.iter().take(MAX_MISTAKES).map(ToString::to_string);
     let more = mistakes.len().saturating_sub(MAX_MISTAKES);
     let more = (more > 0).then(|| format!("and {more} more"));
@@ -193,17 +193,7 @@ fn preset_name(path: &Path) -> String {
 
 /// A name on one line, with a sign in place of what cannot be shown.
 fn printable(name: &OsStr) -> String {
-    let name = name.to_string_lossy();
-    let shown = name.chars().map(|letter| {
-        // Those that change the direction of the text could make a name look like another.
-        let turns = matches!(letter, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-        if letter.is_control() || turns || matches!(letter, '\u{2028}' | '\u{2029}') {
-            char::REPLACEMENT_CHARACTER
-        } else {
-            letter
-        }
-    });
-    shown.collect()
+    editor_core::printable::printable(&name.to_string_lossy())
 }
 
 #[cfg(test)]
