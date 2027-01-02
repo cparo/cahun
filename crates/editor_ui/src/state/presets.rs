@@ -6,6 +6,7 @@ use super::{Action, Error, Failure, PhotoFile, PhotoId, PresetQuestion, PresetSt
 use crate::files::{CheckedPreset, PresetProblem};
 use crate::presets::{PresetItem, StartingPreset};
 
+use editor_core::frame::Framing;
 use editor_core::state::{State as PhotoState, Step};
 
 impl State {
@@ -85,11 +86,11 @@ impl State {
             PresetItem::File(file) => self.read_preset(file.path),
             PresetItem::None => {
                 let photo = self.photo.as_mut()?;
-                let room = photo.sensor.calibration().highlight_room;
+                let state = PhotoState::opening(&photo.sensor);
                 if let PhotoFile::Raw(raw) = &mut photo.file {
                     raw.preset = None;
                 }
-                self.give(&PhotoState::starting(room));
+                self.give(&state);
                 None
             }
         }
@@ -159,15 +160,20 @@ impl State {
         let Some(photo) = &mut self.photo else {
             return;
         };
-        match &mut photo.file {
+        let framing = Framing::of(&photo.sensor);
+        let state = match &mut photo.file {
             PhotoFile::Raw(raw) => {
                 self.presets.offer(Some(&preset.file));
                 raw.preset = Some(preset.file);
+                preset.state.suited_to(&framing)
             }
             // That is all it takes to use it there. A raw file's preset is used once it has a project or an export.
-            PhotoFile::Project(_) => self.presets.used(Some(preset.file.path)),
-        }
-        self.give(&preset.state);
+            PhotoFile::Project(editing) => {
+                self.presets.used(Some(preset.file.path));
+                (preset.state).applied_over(&editing.state().chain, &framing)
+            }
+        };
+        self.give(&state);
     }
 
     /// Gives the open photo all that is in this state, and selects its first step.

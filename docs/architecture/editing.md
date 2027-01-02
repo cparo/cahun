@@ -68,6 +68,7 @@ The user can adjust, move or remove them like any other.
 - The curve must have a soft shoulder: highlights are compressed gradually, and the curve flattens out as it reaches
   white, so that a bright spot has no visible edge.
 - Applying a preset must replace the whole starting chain, except that a photo cropped in the camera keeps its framing.
+- A project must open with its own chain only. Nothing may be added to one that was made without a compose edit.
 - The command line must use the starting chain when it is given no preset.
 - Projects and presets must store the curve's own settings, so that a later change to the starting curve does
   not alter them.

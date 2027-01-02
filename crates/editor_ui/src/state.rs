@@ -9,6 +9,7 @@ use editor_core::develop::{SensorStage, Warning};
 use editor_core::export::{ChromaSubsampling, ExportFormat};
 use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
+use editor_core::part::Part;
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State as PhotoState, Step};
@@ -385,6 +386,8 @@ struct Developed {
     stage: Arc<KeptStage>,
     /// The finished image, with the edits of the last exact preview.
     finished: Arc<Image<LinearSrgb>>,
+    /// Its frame, in pixels of the whole photo.
+    frame: Part,
     /// The full-size image after a step, with how it looks, if one was needed for the left side of the wipe. It is made
     /// again if it is missing, so dropping it only costs time.
     left: Option<(Look, Arc<Image<LinearSrgb>>)>,
@@ -532,7 +535,7 @@ pub struct ShownPhoto {
     pub labels: Labels,
     /// Where the label of each side is now, by its top left corner in logical pixels. `None` for one that is hidden.
     pub label_places: [Option<(f32, f32)>; 2],
-    /// The width and height of the full-size photo.
+    /// The width and height of the finished image at full size: those of its frame.
     pub full: Size,
     /// How large it is shown, and which part of it.
     pub zoom: Zoom,
@@ -721,6 +724,7 @@ impl State {
                         photo.developed = Some(Developed {
                             stage: finished.stage,
                             finished: finished.image,
+                            frame: finished.frame,
                             left: None,
                             steps: finished.steps,
                             kept: Some(KeptImages::default()),
@@ -779,6 +783,7 @@ impl State {
                             }
                         }
                         developed.finished = finished.image;
+                        developed.frame = finished.frame;
                         developed.steps = finished.steps;
                         let last = std::mem::replace(&mut developed.stage, finished.stage);
                         self.update_warnings(Some(last));
@@ -879,7 +884,10 @@ impl State {
             Event::PickerToggled => self.editing_mut()?.toggle_picker(),
             Event::PlacePicked(place) => {
                 let developed = self.photo.as_ref()?.developed.as_ref()?;
-                let light = developed.stage.neutral_light(place);
+                // What is shown may still have the frame of earlier edits. The sensor stage has the whole photo.
+                let frame = developed.shown_frame();
+                let light =
+                    (developed.stage).neutral_light((frame.left + place.0, frame.top + place.1));
                 self.change(|editing| editing.pick(light))?;
             }
             Event::StripPressed(visible) => self.press_strip(visible)?,
@@ -1162,7 +1170,7 @@ impl State {
     fn zoom(&mut self, change: impl FnOnce(&mut Zoom, Size, Size)) -> Option<()> {
         let room = physical_room(self.room, self.scale);
         let photo = self.photo.as_mut()?;
-        let full = photo.developed.as_ref()?.full();
+        let full = full_size(photo.developed.as_ref()?.shown_frame());
         change(&mut photo.zoom, full, room);
         Some(())
     }
@@ -1437,7 +1445,7 @@ impl State {
         let name = name(&path);
         let (file, state, is_raw) = match opened.source {
             Source::Raw { raw, project } => {
-                let state = PhotoState::starting(opened.sensor.calibration().highlight_room);
+                let state = PhotoState::opening(&opened.sensor);
                 let raw = RawFile {
                     path,
                     raw,
@@ -1518,12 +1526,16 @@ impl State {
             };
         };
         let shown = photo.developed.as_ref().and_then(|developed| {
+            let frame = developed.shown_frame();
             let pictures = developed.previews.pictures().map(|sides| Sides {
                 left: sides.left.cloned(),
                 right: Arc::clone(sides.right),
             });
-            let pictures: Vec<_> = pictures.collect();
-            let (full, zoom) = (developed.full(), photo.zoom);
+            // One with another frame than the newest would be out of place.
+            let pictures: Vec<_> = pictures
+                .filter(|sides| sides.right.frame() == frame)
+                .collect();
+            let (full, zoom) = (full_size(frame), photo.zoom);
             let room = physical_room(self.room, self.scale);
             let can_move = zoom.can_move(full, room);
             let wipe = developed.previews.is_wipe_shown().then_some(photo.wipe);
@@ -1725,13 +1737,16 @@ impl Photo {
     }
 
     /// How the image on the left of the wipe is to look. `None` while the wipe is hidden: if both sides would be the
-    /// same, or while the white balance picker is in use.
+    /// same, or while the white balance picker or a compose edit is in use.
     fn left_look(&self) -> Option<Look> {
-        let is_picking = match &self.file {
+        let is_hidden = match &self.file {
             PhotoFile::Raw(_) => false,
-            PhotoFile::Project(editing) => editing.picker().is_some(),
+            PhotoFile::Project(editing) => {
+                let edit = editing.selected_edit();
+                editing.picker().is_some() || edit.is_some_and(|edit| edit.kind.sets_frame())
+            }
         };
-        let look = (!is_picking).then(|| Look::from(self.file.state()));
+        let look = (!is_hidden).then(|| Look::from(self.file.state()));
         look?.after(self.file.selected())
     }
 
@@ -1747,7 +1762,8 @@ impl Photo {
             PhotoFile::Raw(_) => false,
             PhotoFile::Project(editing) => editing.is_moving(),
         };
-        let full = developed.full();
+        // That of the image to make, which can have another frame than the last.
+        let full = full_size(look.frame(developed.stage.framing()));
         let line = left.as_ref().and_then(|_| {
             let line = self.wipe.line(&self.zoom.place(full, room), room)?;
             Some(line.x)
@@ -1805,6 +1821,7 @@ impl Photo {
             Job::Reduce(ticket, size, has_left, switch) => {
                 let work = ReduceWork {
                     image: Arc::clone(&developed.finished),
+                    frame: developed.frame,
                     size,
                     left: left_work(developed, size).filter(|_| has_left),
                 };
@@ -1820,9 +1837,10 @@ impl Photo {
 }
 
 impl Developed {
-    /// The width and height of the full-size photo.
-    fn full(&self) -> Size {
-        (self.finished.width() as u32, self.finished.height() as u32)
+    /// The frame of the finished image that is shown, in pixels of the whole photo.
+    fn shown_frame(&self) -> Part {
+        let newest = self.previews.pictures().last();
+        newest.map_or(self.frame, |sides| sides.right.frame())
     }
 
     /// Keeps this full-size image for the left side of the wipe, in place of the last.
@@ -1852,6 +1870,11 @@ impl Developed {
     fn room_for_reduced(&self, sensor: &SensorValues, most: usize) -> usize {
         most.saturating_sub(self.bytes(sensor))
     }
+}
+
+/// The width and height of a finished image with this frame.
+fn full_size(frame: Part) -> Size {
+    (frame.width as u32, frame.height as u32)
 }
 
 /// The light that the camera found, if its levels suit any.
@@ -1927,6 +1950,12 @@ pub(crate) mod tests {
         sensor().map(|sensor| Opened { sensor, source })
     }
 
+    /// The same photo with this width and height instead.
+    fn sized(opened: Opened, width: usize, height: usize) -> Result<Opened, SensorError> {
+        let sensor = sensor_of(width, height, (3, 2))?;
+        Ok(Opened { sensor, ..opened })
+    }
+
     /// The tiny photo, read from the project `name` with this state.
     fn project_photo(name: &'static str, state: PhotoState) -> Result<Opened, SensorError> {
         let project = Arc::new(NoProject(name));
@@ -1936,6 +1965,15 @@ pub(crate) mod tests {
 
     /// A tiny photo of an even gray, from a made-up camera with a Bayer sensor.
     pub(crate) fn sensor() -> Result<Arc<SensorValues>, SensorError> {
+        sensor_of(12, 8, (3, 2))
+    }
+
+    /// The same with this width and height, and this ratio set in the camera.
+    pub(crate) fn sensor_of(
+        width: usize,
+        height: usize,
+        ratio: (u32, u32),
+    ) -> Result<Arc<SensorValues>, SensorError> {
         let mut colors = [[FilterColor::Green; TILE]; TILE];
         for (at, color) in colors.iter_mut().flatten().enumerate() {
             match (at / TILE % 2, at % 2) {
@@ -1947,8 +1985,8 @@ pub(crate) mod tests {
         let crop = Crop {
             top: 0,
             left: 0,
-            width: 12,
-            height: 8,
+            width,
+            height,
         };
         let calibration = Calibration {
             layout: FilterLayout::new(colors)?,
@@ -1968,24 +2006,27 @@ pub(crate) mod tests {
             highlight_room: 0.72,
             turn: Turn::None,
             aspect_ratio: AspectRatio {
-                width: 3,
-                height: 2,
+                width: ratio.0,
+                height: ratio.1,
             },
         };
-        SensorValues::new(vec![200; 12 * 8], 12, crop, calibration).map(Arc::new)
+        SensorValues::new(vec![200; width * height], width, crop, calibration).map(Arc::new)
     }
 
     /// What developing the tiny photo warns about.
     const WARNING: &str =
         "This photo's sensor is not an X-Trans one, so hot pixels were not fixed.";
 
-    /// The tiny photo developed with what the work asks for, but with a finished image of this width and height.
+    /// The photo developed with what the work asks for, but with a finished image of an even gray that has this width and
+    /// height. It must be the size that the photo has.
     fn finished(work: ExactWork, width: usize, height: usize) -> Result<Finished, String> {
         let workers = Workers::all();
         let size = work.size;
         let finished = work.run(&workers).map_err(|error| error.to_string())?;
+        assert_eq!(finished.frame, Part::whole((width, height)));
         let image = Image::new(width, vec![[0.5; 3]; width * height]).ok_or("no image")?;
-        let picture = size.map(|size| Picture::new(&image, size, &workers).map(Arc::new));
+        let picture =
+            size.map(|size| Picture::new(&image, size, finished.frame, &workers).map(Arc::new));
         Ok(Finished {
             picture: picture.transpose().map_err(|error| error.to_string())?,
             image: Arc::new(image),
@@ -2079,7 +2120,7 @@ pub(crate) mod tests {
         state.handle(Event::Scale(2.0));
         state.handle(Event::Room(150.0, 150.0));
         let id = open(&mut state, "photos/first.raf")?;
-        let action = read(&mut state, id, raw_photo()?);
+        let action = read(&mut state, id, sized(raw_photo()?, 600, 400)?);
         let (develop, work) = developing(action)?;
         assert_eq!(develop, id);
         assert!(due(&mut state).is_empty());
@@ -2155,7 +2196,7 @@ pub(crate) mod tests {
         state.handle(Event::Room(100.0, 100.0));
         let late = due(&mut state);
         let second = open(&mut state, "second.raf")?;
-        let action = read(&mut state, second, raw_photo()?);
+        let action = read(&mut state, second, sized(raw_photo()?, 60, 40)?);
         assert_eq!(state.photo_name(), Some("second.raf"));
         assert!(state.warnings().is_empty());
         // Results for the first photo come too late.
@@ -2359,6 +2400,7 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    mod compose;
     mod exporting;
     mod preset_saving;
     mod presets;

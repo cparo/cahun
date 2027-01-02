@@ -8,8 +8,10 @@ use std::sync::Arc;
 use editor_core::Abandoned;
 use editor_core::develop::SensorStage;
 use editor_core::edit::{Edit, EditChain};
+use editor_core::frame::Framing;
 use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
+use editor_core::part::Part;
 use editor_core::preview::{KeptImages, KeptStage, Quick};
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State, Step};
@@ -43,24 +45,28 @@ impl Look {
         state.chain = self.chain;
     }
 
-    /// The look after this step, with the chain cut off there. `None` if that is how the finished image looks as well,
-    /// since no edit after the step has any effect.
+    /// The frame that the finished image then has, in a photo with this framing.
+    pub fn frame(&self, framing: &Framing) -> Part {
+        self.chain.frame(framing)
+    }
+
+    /// The look after this step, with the chain cut off there but the frame of the finished image. `None` if that is how the
+    /// finished image looks as well, since no edit after the step has any effect but to set the frame.
     ///
     /// It leaves out the edits without effect, so that the same image always has the same look.
     pub fn after(&self, step: Step) -> Option<Self> {
-        let edits = &self.chain.edits;
-        let length = match step {
+        let first_after = match step {
             Step::SensorStage => 0,
-            Step::Edit(at) => (at + 1).min(edits.len()),
+            Step::Edit(at) => at + 1,
         };
-        let (before, after) = edits.split_at(length);
-        after.iter().any(Edit::has_effect).then(|| {
-            let edits = before.iter().filter(|edit| edit.has_effect());
+        let mut after = self.chain.edits.iter().skip(first_after);
+        let is_changed = after.any(|edit| edit.has_effect() && !edit.kind.sets_frame());
+        is_changed.then(|| {
+            let mut chain = self.chain.cut_off(step);
+            chain.edits.retain(Edit::has_effect);
             Self {
                 sensor_stage: self.sensor_stage,
-                chain: EditChain {
-                    edits: edits.cloned().collect(),
-                },
+                chain,
             }
         })
     }
@@ -167,7 +173,8 @@ impl QuickWork {
         };
         let sides = view.left.map(|left| [left, view.right]);
         let (right, left) = kept.render_sides(&stage, &quick, sides, self.room, workers)?;
-        let picture = |image| Picture::quick(image, workers).map(Arc::new);
+        let frame = look.frame(stage.framing());
+        let picture = |image| Picture::quick(image, frame, workers).map(Arc::new);
         Ok(QuickDone {
             pictures: Sides {
                 left: left.as_ref().map(picture).transpose()?,
@@ -201,8 +208,10 @@ pub struct Finished {
     pub look: Look,
     /// What to keep of the sensor stage.
     pub stage: Arc<KeptStage>,
-    /// The finished image, in the colors that an export would have.
+    /// The finished image, in the colors that an export would have and cut to its frame.
     pub image: Arc<Image<LinearSrgb>>,
+    /// That frame, in pixels of the whole photo.
+    pub frame: Part,
     /// The exact preview, if there is room for one.
     pub picture: Option<Arc<Picture>>,
     /// The left side of the wipe, if it was asked for and there is room.
@@ -240,18 +249,23 @@ impl ExactWork {
         let room = (STEP_PICTURE.0 as usize, STEP_PICTURE.1 as usize);
         let made = stage.finish_with_steps(&look.chain, left, room, workers)?;
         let (image, steps) = (made.image, made.pictures);
-        let small = |image| Picture::whole(image, workers).map(Arc::new);
+        // Nothing but the strip shows these, and it has no use for a frame.
+        let small = |image: &Image<LinearSrgb>| {
+            let whole = Part::whole((image.width(), image.height()));
+            Picture::whole(image, whole, workers).map(Arc::new)
+        };
         let steps = StepPictures {
             sensor_stage: small(&steps.sensor_stage)?,
             edits: steps.edits.iter().map(small).collect::<Result<_, _>>()?,
             histograms: steps.histograms,
         };
-        let picture = size.map(|size| Picture::new(&image, size, workers).map(Arc::new));
+        let frame = look.frame(stage.framing());
+        let picture = size.map(|size| Picture::new(&image, size, frame, workers).map(Arc::new));
         let left_look = left.and_then(|step| look.after(step));
         let left = match (left_look, made.after_step, size) {
             (Some(look), Some(image), Some(size)) => Some(Left {
                 look,
-                picture: Arc::new(Picture::new(&image, size, workers)?),
+                picture: Arc::new(Picture::new(&image, size, frame, workers)?),
                 image: Arc::new(image),
             }),
             _ => None,
@@ -263,6 +277,7 @@ impl ExactWork {
             picture: picture.transpose()?,
             left,
             image: Arc::new(image),
+            frame,
         })
     }
 }
@@ -319,7 +334,8 @@ impl LeftWork {
                 Arc::new(stage.finish(&look.chain, workers)?)
             }
         };
-        let picture = Arc::new(Picture::new(&image, self.size, workers)?);
+        let frame = look.frame(stage.framing());
+        let picture = Arc::new(Picture::new(&image, self.size, frame, workers)?);
         let left = Left {
             look,
             image,
@@ -334,6 +350,8 @@ impl LeftWork {
 pub struct ReduceWork {
     /// The finished image.
     pub image: Arc<Image<LinearSrgb>>,
+    /// Its frame, in pixels of the whole photo.
+    pub frame: Part,
     /// The size of the preview.
     pub size: Size,
     /// The left side of the wipe, if that is to be made too.
@@ -357,7 +375,7 @@ impl ReduceWork {
     /// When the work was abandoned.
     pub fn run(self, workers: &Workers) -> Result<Reduced, Abandoned> {
         Ok(Reduced {
-            picture: Arc::new(Picture::new(&self.image, self.size, workers)?),
+            picture: Arc::new(Picture::new(&self.image, self.size, self.frame, workers)?),
             left: self.left.map(|left| left.run(workers)).transpose()?,
         })
     }
@@ -372,7 +390,6 @@ mod tests {
     use editor_core::edit::{Edit, EditKind};
     use editor_core::exposure::Exposure;
     use editor_core::hot_pixels::HotPixelFix;
-    use editor_core::part::Part;
     use editor_core::sharpening::Sharpening;
     use editor_core::white_balance::ChosenLight;
 
@@ -416,8 +433,8 @@ mod tests {
             // As `cahun develop` does it.
             let developed = develop(&sensor, &wanted.sensor_stage, &workers)?;
             let edited = wanted.chain.apply(developed.image, &workers)?;
-            let export = fit_to_srgb(edited, &workers)?;
-            let expected = Picture::new(&export, (6, 4), &workers)?;
+            let export = fit_to_srgb(edited.cut(&workers)?, &workers)?;
+            let expected = Picture::new(&export, (6, 4), Part::whole((12, 8)), &workers)?;
             for room in [0, 1000, usize::MAX] {
                 let mut stage = Arc::clone(&first.stage);
                 let mut kept = KeptImages::default();
@@ -535,6 +552,7 @@ mod tests {
                 let is_kept = image.is_some();
                 let work = ReduceWork {
                     image: Arc::clone(&whole.image),
+                    frame: whole.frame,
                     size: (6, 4),
                     left: Some(LeftWork {
                         sensor: sensor()?,

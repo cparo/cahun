@@ -7,6 +7,7 @@ use editor_core::sensor::FilterLayout;
 use editor_core::state::State;
 use editor_core::tone_curve::{CurvePoint, Position};
 
+use crate::compose::write_compose;
 use crate::preset::{FORMAT_VERSION, Layout};
 use crate::text::{list, number, string};
 
@@ -16,7 +17,8 @@ pub fn write_state(state: &State, layout: &FilterLayout) -> String {
     write(state, layout, Layout::Project)
 }
 
-/// A preset that gives other photos this state, as TOML like that of [`write_state`]. Skipped edits are left out.
+/// A preset that gives other photos this state, as TOML like that of [`write_state`]. It has only the edits that
+/// [`goes_in_preset`] says.
 pub fn write_preset_text(state: &State, layout: &FilterLayout) -> String {
     let tables = write(state, layout, Layout::Preset);
     format!("format_version = {FORMAT_VERSION}\n\n{tables}")
@@ -69,14 +71,16 @@ fn write(state: &State, layout: &FilterLayout, file: Layout) -> String {
         state.export.jpeg.quality.get(),
         string(state.export.jpeg.chroma_subsampling.name()),
     ));
-    for edit in &state.chain.edits {
-        match file {
-            Layout::Project => out.push_str(&write_edit(edit, file)),
-            Layout::Preset if edit.enabled => out.push_str(&write_edit(edit, file)),
-            Layout::Preset => {}
-        }
-    }
+    let edits = state.chain.edits.iter();
+    let edits = edits.filter(|edit| file == Layout::Project || goes_in_preset(edit));
+    out.extend(edits.map(|edit| write_edit(edit, file)));
     out
+}
+
+/// Whether a saved preset has this edit. Skipped edits are left out, and so are compose edits: without one, the preset
+/// gives each photo its frame as shot.
+pub fn goes_in_preset(edit: &Edit) -> bool {
+    edit.enabled && !edit.kind.sets_frame()
 }
 
 /// One edit as an `[[edit]]` block, for this kind of file.
@@ -106,6 +110,7 @@ fn write_edit(edit: &Edit, file: Layout) -> String {
             );
             ("sharpening", sharpening.version(), settings)
         }
+        EditKind::Compose(compose) => ("compose", compose.version(), write_compose(compose)),
     };
     // A preset has only edits that are enabled, and no such switch.
     let switch = match file {
@@ -136,6 +141,7 @@ fn write_point(point: &CurvePoint) -> String {
 pub mod tests {
     use std::error::Error;
 
+    use editor_core::compose::{ChosenRatio, Compose, Direction, Guide, Quadrant, Ratio, Spiral};
     use editor_core::edit::EditChain;
     use editor_core::export::{ChromaSubsampling, ExportSettings, JpegQuality, JpegSettings};
     use editor_core::exposure::Exposure;
@@ -178,11 +184,18 @@ pub mod tests {
                 split: false,
             },
         ];
+        let ratio = Ratio::Of(ChosenRatio::new(7, 5).ok_or("no ratio")?);
+        let guide = Guide::GoldenRatio(Some(Spiral {
+            quadrant: Quadrant::UpperLeft,
+            direction: Direction::Counterclockwise,
+            stretched: false,
+        }));
         let kinds = [
             EditKind::ToneCurve(ToneCurve::new(1, points, true, 0.7)?),
             EditKind::Exposure(Exposure::new(1, -0.1)?),
             EditKind::Sharpening(Sharpening::new(1, sharpening)?),
             EditKind::Exposure(Exposure::new(1, 1.0 / 3.0)?),
+            EditKind::Compose(Compose::new(1, ratio, guide)?),
         ];
         let edits = (0..).zip(kinds).map(|(place, kind)| Edit {
             kind,
@@ -286,7 +299,7 @@ pub mod tests {
     }
 
     #[test]
-    fn test_write_preset_text_writes_every_setting_and_no_skipped_edit()
+    fn test_write_preset_text_leaves_out_only_skipped_and_compose_edits()
     -> Result<(), Box<dyn Error>> {
         let text = write_preset_text(&changed()?, &x_trans()?);
         let expected = "format_version = 1

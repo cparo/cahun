@@ -67,6 +67,8 @@ pub struct Table<'a> {
     place: String,
     /// The names asked for so far, which are all those allowed once reading is done.
     known: Vec<&'static str>,
+    /// Names that were noted as mistakes already.
+    refused: Vec<&'static str>,
 }
 
 impl<'a> Table<'a> {
@@ -77,6 +79,7 @@ impl<'a> Table<'a> {
             start: span.start,
             place: place.into(),
             known: Vec::new(),
+            refused: Vec::new(),
         }
     }
 
@@ -94,6 +97,17 @@ impl<'a> Table<'a> {
     pub fn get(&mut self, name: &'static str) -> Option<&'a Spanned<DeValue<'a>>> {
         self.known.push(name);
         self.entries.get(name)
+    }
+
+    /// Notes each of these names that the table has, as a setting that Cahun knows but that is not allowed here.
+    pub fn refuse(&mut self, mistakes: &mut Mistakes, names: &[&'static str], reason: &str) {
+        for name in names {
+            if let Some(value) = self.entries.get(*name) {
+                let problem = format!("{name:?} is not allowed here, {reason}");
+                self.add_at(mistakes, value.span().start, &problem);
+                self.refused.push(name);
+            }
+        }
     }
 
     /// Notes a mistake about the whole table.
@@ -244,7 +258,8 @@ impl<'a> Table<'a> {
     /// Notes every name in the table that was never asked for.
     pub fn finish(self, mistakes: &mut Mistakes) {
         for name in self.entries.keys() {
-            if !self.known.contains(&name.get_ref().as_ref()) {
+            let text = name.get_ref().as_ref();
+            if !self.known.contains(&text) && !self.refused.contains(&text) {
                 let allowed = if self.known.is_empty() {
                     "nothing is allowed here yet".to_owned()
                 } else {

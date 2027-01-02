@@ -57,7 +57,7 @@ While a control moves, the window must show a quick preview. When an adjustment 
 
 ## Benchmark
 
-`cargo run --release -p cahun --example preview_times -- PHOTO.RAF` must time the previews of every setting, with the starting chain
+`cargo run --release -p cahun --example preview_times -- PHOTO.RAF` must time the previews of every setting, with the chain that the photo opens with
 plus sharpening and another exposure edit, moved by the window's own controls ([numbers](window.md#controls-of-numbers), [tone curve](window.md#tone-curve-editor)),
 from a new setting to the picture that the graphics processor gets, both at fit and at 100%, each with and without the
 [wipe](window.md#wipe). It is the test of [Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on
@@ -89,6 +89,18 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
 [ADR-0137](../adrs/0137-a-zoomed-quick-preview-calculates-only-the-visible.md),
 [ADR-0138](../adrs/0138-the-whole-photo-is-kept-as-shown-and-only-its.md))
 
+## Frames
+
+The photo must be shown inside its [frame](compose.md#compose-edit) only. The size of the finished image, which fit, the zoom levels and the edges of the
+view go by, is that of the frame.
+
+- A quick preview must be reduced from inside the finished frame, in pixels that line up with it, and read beyond it where an edit needs that.
+- Each picture must say which frame it has. Pictures with another frame than the newest must not be drawn with it.
+- A place that the user picks in the picture must be turned into a place in the whole photo with the frame of the picture shown.
+
+([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md),
+[ADR-0152](../adrs/0152-a-strip-picture-shows-the-frame-of-its-step-and-a.md))
+
 ## Step pictures, histogram and wipe
 
 - The strip's pictures and the tone curve's histogram must be updated by the exact preview only.
@@ -96,7 +108,8 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
   then be freed. The final bicubic reduction and the conversion to sRGB must be separate from the main work.
 - The pictures must be averaged in linear light, and then fitted to sRGB. They must fit in 240 x 160 pixels. A skipped edit must get the
   picture of the step before it. Until an exact preview of a changed chain is ready, the strip may show the last pictures.
-- The histogram must count every pixel of the full-size image that reaches the tone curve edit, skipped or not, by its Oklab lightness in
+- Each step's picture must have the frame that the image has after that step.
+- The histogram must count every pixel of the full-size image, those outside the frame too, that reaches the tone curve edit, skipped or not, by its Oklab lightness in
   stops: 256 equal bars from -12 to +4, one count for all below that, zero and negative lightness included, and one for all above. Those
   two must be shown as bars beside the grid. It may only be drawn ([Tone curve](editing.md#tone-curve)).
 - The [wipe](window.md#wipe)'s left side must come from the image kept at the selected step, put into the finished angle and frame. It must
@@ -111,7 +124,8 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
 ([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
 [ADR-0135](../adrs/0135-the-strip-s-pictures-are-averaged-before-colors.md),
 [ADR-0142](../adrs/0142-a-histogram-of-256-bars-is-only-shown-and-no-curve.md),
-[ADR-0143](../adrs/0143-both-sides-of-the-wipe-are-always-made-from-the.md))
+[ADR-0143](../adrs/0143-both-sides-of-the-wipe-are-always-made-from-the.md),
+[ADR-0152](../adrs/0152-a-strip-picture-shows-the-frame-of-its-step-and-a.md))
 
 ## Memory
 

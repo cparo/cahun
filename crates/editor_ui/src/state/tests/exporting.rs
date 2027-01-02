@@ -10,6 +10,7 @@ fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
     state.handle(Event::Room(300.0, 300.0));
     let id = open(&mut state, "photos/a.cahun")?;
     let photo = project_photo("photos/a.cahun", PhotoState::starting(0.72))?;
+    let photo = sized(photo, 600, 400)?;
     let (_, work) = developing(state.handle(Event::Read(id, Ok(photo))))?;
     state.handle(Event::Developed(id, finished(work, 600, 400)));
     assert!(reduce(&mut state)?.is_empty());
@@ -141,7 +142,7 @@ fn test_export_settings_are_saved_and_last_until_the_photo_closes() -> Result<()
     assert_eq!(*panel.settings(), saved);
     // The next photo has its own.
     let next = open(&mut state, "b.raf")?;
-    let (_, work) = developing(read(&mut state, next, raw_photo()?))?;
+    let (_, work) = developing(read(&mut state, next, sized(raw_photo()?, 60, 40)?))?;
     assert!(state.export_panel().is_none());
     state.handle(Event::Developed(next, finished(work, 60, 40)));
     state.handle(Event::ExportAsked);

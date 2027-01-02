@@ -4,6 +4,7 @@ use editor_core::color::fit_to_srgb;
 use editor_core::develop::develop;
 use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::exposure::Exposure;
+use editor_core::frame::Framing;
 use editor_core::sharpening::Sharpening;
 
 use super::*;
@@ -26,7 +27,7 @@ fn four_edits() -> Result<PhotoState, Box<dyn StdError>> {
 }
 
 /// Makes everything that is due until nothing is, and gives what that was.
-fn work_off(state: &mut State) -> Result<Vec<&'static str>, Box<dyn StdError>> {
+pub(super) fn work_off(state: &mut State) -> Result<Vec<&'static str>, Box<dyn StdError>> {
     let (mut done, workers) = (Vec::new(), Workers::all());
     loop {
         let actions = due(state);
@@ -53,6 +54,7 @@ fn work_off(state: &mut State) -> Result<Vec<&'static str>, Box<dyn StdError>> {
                     ("left", Event::LeftMade(id, ticket, made))
                 }
                 Action::Save(id, _) => ("save", Event::Saved(id, Ok(None))),
+                Action::RememberPreset(_) => ("remember", Event::PresetRemembered(Ok(()))),
                 Action::ScrollStrip(_) => continue,
                 other => return Err(format!("{other:?}").into()),
             };
@@ -87,7 +89,7 @@ fn select(state: &mut State, step: usize) {
 }
 
 /// Where the line is, and what is on both sides of it. `None` while the wipe is hidden.
-fn wipe(state: &State) -> Option<(Wipe, Sides<Arc<Picture>>)> {
+pub(super) fn wipe(state: &State) -> Option<(Wipe, Sides<Arc<Picture>>)> {
     let Content::Photo(photo) = state.content() else {
         return None;
     };
@@ -95,15 +97,20 @@ fn wipe(state: &State) -> Option<(Wipe, Sides<Arc<Picture>>)> {
 }
 
 /// The photo with these edits only, as an export has it.
-fn finished_with(state: &State, edits: &[Edit]) -> Result<Picture, Box<dyn StdError>> {
-    let (sensor, workers) = (sensor()?, Workers::all());
+pub(super) fn finished_with(state: &State, edits: &[Edit]) -> Result<Picture, Box<dyn StdError>> {
+    let sensor = &state.photo.as_ref().ok_or("no photo")?.sensor;
+    let workers = Workers::all();
     let stage = state.editing().ok_or("no project")?.state().sensor_stage;
-    let developed = develop(&sensor, &stage, &workers)?;
+    let developed = develop(sensor, &stage, &workers)?;
     let chain = EditChain {
         edits: edits.to_vec(),
     };
-    let image = fit_to_srgb(chain.apply(developed.image, &workers)?, &workers)?;
-    Ok(Picture::new(&image, SIZE, &workers)?)
+    let frame = chain.frame(&Framing::of(sensor));
+    let image = fit_to_srgb(
+        chain.apply(developed.image, &workers)?.cut(&workers)?,
+        &workers,
+    )?;
+    Ok(Picture::new(&image, full_size(frame), frame, &workers)?)
 }
 
 #[test]

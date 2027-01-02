@@ -1,10 +1,13 @@
 //! Turning a raw file or a project into an image file.
 
+use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use editor_core::color::{encode_srgb, fit_to_srgb};
 use editor_core::develop::Warning;
+use editor_core::edit::Need;
+use editor_core::frame::Framing;
 use editor_core::sensor::SensorValues;
 use editor_core::state::State;
 use editor_core::workers::Workers;
@@ -12,14 +15,36 @@ use image_export::Existing;
 
 use crate::arguments::ExportOptions;
 
+/// Something to tell the user about an image that was created all the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Note {
+    /// A setting did not suit the photo.
+    Warning(Warning),
+    /// The edit with this number in the chain, counted from 1, waits for something that only the user can give.
+    Waiting(usize, Need),
+}
+
+impl fmt::Display for Note {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Warning(warning) => warning.fmt(f),
+            Self::Waiting(number, Need::Frame(ratio)) => write!(
+                f,
+                "edit {number} (compose) was skipped, as it needs a frame to be placed for its ratio, {ratio}; the \
+                 photo keeps its frame as shot"
+            ),
+        }
+    }
+}
+
 /// Whether the file's name is that of a Cahun project.
 pub fn is_project(path: &Path) -> bool {
     let extension = path.extension();
     extension.is_some_and(|extension| extension.eq_ignore_ascii_case("cahun"))
 }
 
-/// Develops the photo at `photo` into an image file at `output`, which must not exist yet. Gives what to warn the
-/// user about, with the image created all the same.
+/// Develops the photo at `photo` into an image file at `output`, which must not exist yet. Gives what to tell the
+/// user, with the image created all the same.
 ///
 /// A project is developed with its own edits and export settings, and takes no preset. A raw file uses the preset
 /// in the file at `preset`, or else the starting chain and default export settings. What `options` says goes before
@@ -29,7 +54,7 @@ pub fn develop(
     preset: Option<&Path>,
     output: &Path,
     options: &ExportOptions,
-) -> Result<Vec<Warning>> {
+) -> Result<Vec<Note>> {
     let cannot_develop = || format!("cannot develop {}", photo.display());
     if is_project(photo) {
         if preset.is_some() {
@@ -48,8 +73,8 @@ pub fn develop(
         .transpose()?;
     let sensor = raw_import::read_sensor_values(photo).with_context(cannot_develop)?;
     let state = match preset {
-        Some(preset) => preset.into(),
-        None => State::starting(sensor.calibration().highlight_room),
+        Some(preset) => State::from(preset).suited_to(&Framing::of(&sensor)),
+        None => State::opening(&sensor),
     };
     create_new(&sensor, state, output, options)
 }
@@ -60,10 +85,17 @@ fn create_new(
     mut state: State,
     output: &Path,
     options: &ExportOptions,
-) -> Result<Vec<Warning>> {
+) -> Result<Vec<Note>> {
     state.export = options.apply_to(state.export);
-    create(sensor, &state, output, Existing::Keep, &Workers::all())
-        .with_context(|| format!("cannot create {}", output.display()))
+    let warnings = create(sensor, &state, output, Existing::Keep, &Workers::all())
+        .with_context(|| format!("cannot create {}", output.display()))?;
+    let waiting = state.chain.waiting();
+    let waiting = waiting.map(|(at, need)| Note::Waiting(at + 1, need));
+    Ok(warnings
+        .into_iter()
+        .map(Note::Warning)
+        .chain(waiting)
+        .collect())
 }
 
 /// Creates the image file of a photo in this state, with the export settings in it. Gives what to warn the user about.
@@ -83,7 +115,8 @@ pub fn create(
 ) -> Result<Vec<Warning>> {
     let developed = editor_core::develop::develop(sensor, &state.sensor_stage, workers)?;
     let edited = state.chain.apply(developed.image, workers)?;
-    let image = encode_srgb(fit_to_srgb(edited, workers)?, workers)?;
+    let picture = edited.cut(workers)?;
+    let image = encode_srgb(fit_to_srgb(picture, workers)?, workers)?;
     image_export::write_file(output, &image, &state.export, existing, workers)?;
     Ok(developed.warnings)
 }
@@ -94,13 +127,14 @@ mod tests {
 
     use edit_files::Project;
     use editor_core::develop::LeftOut;
+    use editor_core::edit::EditKind;
     use editor_core::export::{ChromaSubsampling, ExportFormat, JpegQuality};
     use test_files::folder::TemporaryFolder;
 
     use super::*;
 
     /// What `develop` gave, and the content of the image if it created one.
-    type Outcome = (Result<Vec<Warning>>, Option<Vec<u8>>);
+    type Outcome = (Result<Vec<Note>>, Option<Vec<u8>>);
 
     /// Develops a made-up raw file into a TIFF file with this preset.
     fn run(preset: Option<&str>) -> Result<Outcome, Box<dyn Error>> {
@@ -201,7 +235,7 @@ mod tests {
             other[layout + place] = ((place / 6 + place) % 3) as u8;
         }
         let (result, image) = run_on(other, Some(preset), &tiff())?;
-        let warnings: Vec<String> = result?.iter().map(Warning::to_string).collect();
+        let warnings: Vec<String> = result?.iter().map(Note::to_string).collect();
         assert_eq!(
             warnings,
             [
@@ -235,7 +269,7 @@ mod tests {
             ),
         ] {
             let (result, image) = run(Some(&preset(enabled, amount)))?;
-            let warnings: Vec<String> = result?.iter().map(Warning::to_string).collect();
+            let warnings: Vec<String> = result?.iter().map(Note::to_string).collect();
             let expected = format!("the noise in this photo could not be measured, so {steps}");
             assert_eq!(warnings, [expected]);
             assert!(image.is_some());
@@ -243,7 +277,8 @@ mod tests {
         }
         // The fix is on without a preset too.
         let (result, _) = run(None)?;
-        assert_eq!(result?, [Warning::UnknownNoise(LeftOut::HotPixelFix)]);
+        let warning = Warning::UnknownNoise(LeftOut::HotPixelFix);
+        assert_eq!(result?, [Note::Warning(warning)]);
         Ok(())
     }
 
@@ -291,15 +326,16 @@ mod tests {
     fn project_file(raw: &Path, preset: Option<&Path>) -> Result<Vec<u8>, Box<dyn Error>> {
         let sensor = raw_import::read_sensor_values(raw)?;
         let state = match preset.map(edit_files::read_preset).transpose()? {
-            Some(preset) => State {
-                sensor_stage: preset.sensor_stage,
-                chain: preset.chain,
-                export: preset.export,
-            },
-            None => State::starting(sensor.calibration().highlight_room),
+            Some(preset) => State::from(preset).suited_to(&Framing::of(&sensor)),
+            None => State::opening(&sensor),
         };
+        project_in(raw, state)
+    }
+
+    /// The project of a made-up photo in this state.
+    fn project_in(raw: &Path, state: State) -> Result<Vec<u8>, Box<dyn Error>> {
         let project = Project {
-            sensor: sensor.into(),
+            sensor: raw_import::read_sensor_values(raw)?.into(),
             metadata: raw_import::read_metadata(raw)?,
             snapshots: Vec::new(),
             state,
@@ -339,6 +375,108 @@ mod tests {
             assert!(std::fs::read(&project)? == content);
         }
         assert!(std::fs::read(file("0 Tiff raw"))? != std::fs::read(file("1 Tiff raw"))?);
+        Ok(())
+    }
+
+    /// The width and height of a TIFF file, which has one directory with the two in it.
+    fn tiff_size(file: &[u8]) -> Result<(u32, u32), Box<dyn Error>> {
+        let number = |at: usize, length: usize| -> Result<usize, Box<dyn Error>> {
+            let bytes = file.get(at..at + length).ok_or("too short")?;
+            Ok(bytes
+                .iter()
+                .rev()
+                .fold(0, |sum, byte| sum << 8 | usize::from(*byte)))
+        };
+        assert!(file.starts_with(b"II"));
+        let directory = number(4, 4)?;
+        let entries = (0..number(directory, 2)?).map(|entry| directory + 2 + 12 * entry);
+        let (mut width, mut height) = (None, None);
+        for entry in entries {
+            let length = if number(entry + 2, 2)? == 3 { 2 } else { 4 };
+            let value = || number(entry + 8, length).map(|value| value as u32);
+            match number(entry, 2)? {
+                256 => width = Some(value()?),
+                257 => height = Some(value()?),
+                _ => {}
+            }
+        }
+        Ok((width.ok_or("no width")?, height.ok_or("no height")?))
+    }
+
+    #[test]
+    fn test_develop_keeps_the_crop_of_the_camera() -> Result<(), Box<dyn Error>> {
+        let size = |preset| -> Result<(u32, u32), Box<dyn Error>> {
+            let (result, image) = run(preset)?;
+            result?;
+            tiff_size(&image.ok_or("no image")?)
+        };
+        // The made-up photo has 4 x 3 pixels, and was taken at 16:9.
+        assert_eq!(size(None)?, (4, 2));
+        assert_eq!(size(Some("format_version = 1"))?, (4, 2));
+        let sharpened = "format_version = 1\n[[edit]]\ntype = \"compose\"\n\
+            [[edit]]\ntype = \"sharpening\"\n";
+        assert_eq!(size(Some(sharpened))?, (4, 2));
+        // A project without a compose edit shows the full image, as does one where it is skipped.
+        let folder = TemporaryFolder::new()?;
+        let file = |name: &str| folder.path().join(name);
+        let raw = file("a.raf");
+        std::fs::write(&raw, test_files::raw::raf())?;
+        let sensor = raw_import::read_sensor_values(&raw)?;
+        let opening = State::opening(&sensor);
+        let mut skipped = opening.clone();
+        for edit in &mut skipped.chain.edits {
+            edit.enabled = !matches!(edit.kind, EditKind::Compose(_));
+        }
+        let before = State::starting(sensor.calibration().highlight_room);
+        let mut images = Vec::new();
+        for (name, state, expected) in [
+            ("opening", opening, (4, 2)),
+            ("skipped", skipped, (4, 3)),
+            ("before", before, (4, 3)),
+        ] {
+            let project = file(&format!("{name}.cahun"));
+            std::fs::write(&project, project_in(&raw, state)?)?;
+            let output = file(name);
+            assert_eq!(develop(&project, None, &output, &tiff())?.len(), 1);
+            let image = std::fs::read(&output)?;
+            assert_eq!(tiff_size(&image)?, expected, "{name}");
+            images.push(image);
+        }
+        assert!(images[1] == images[2]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_says_that_a_compose_edit_waits_and_keeps_the_frame_as_shot()
+    -> Result<(), Box<dyn Error>> {
+        let settings = "[sensor_stage]\nfix_hot_pixels = { enabled = false }\n";
+        let start = format!("format_version = 1\n{settings}");
+        let exposure = "[[edit]]\ntype = \"exposure\"\nstops = 1\n";
+        let (result, as_shot) = run(Some(&format!("{start}{exposure}")))?;
+        assert_eq!(result?, []);
+        for ratio in ["3:2", "free", "full image"] {
+            let compose = format!("[[edit]]\ntype = \"compose\"\nratio = \"{ratio}\"\n");
+            let preset = format!("{start}{exposure}{compose}");
+            let expected = format!(
+                "edit 2 (compose) was skipped, as it needs a frame to be placed for its ratio, {ratio}; the photo keeps \
+                 its frame as shot"
+            );
+            let (result, image) = run(Some(&preset))?;
+            let notes: Vec<String> = result?.iter().map(Note::to_string).collect();
+            assert_eq!(notes, [expected.as_str()]);
+            assert!(image == as_shot);
+            // A project says the same.
+            let folder = TemporaryFolder::new()?;
+            let file = |name: &str| folder.path().join(name);
+            let (raw, look, project) = (file("a.raf"), file("look.toml"), file("a.cahun"));
+            std::fs::write(&raw, test_files::raw::raf())?;
+            std::fs::write(&look, &preset)?;
+            std::fs::write(&project, project_file(&raw, Some(&look))?)?;
+            let notes = develop(&project, None, &file("a"), &tiff())?;
+            let notes: Vec<String> = notes.iter().map(Note::to_string).collect();
+            assert_eq!(notes, [expected]);
+            assert!(Some(std::fs::read(file("a"))?) == as_shot);
+        }
         Ok(())
     }
 
