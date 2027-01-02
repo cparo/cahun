@@ -25,6 +25,16 @@ pub enum Step {
     Edit(usize),
 }
 
+impl Step {
+    /// The step to select first in this state: the first edit, or the sensor stage if there is none.
+    pub fn first(state: &State) -> Self {
+        match state.chain.edits.as_slice() {
+            [] => Self::SensorStage,
+            _ => Self::Edit(0),
+        }
+    }
+}
+
 impl State {
     /// The state that a photo opens with when no preset is applied, given how many stops above white its file can
     /// record.

@@ -12,7 +12,7 @@ RustDoc, not here. Each crate's kind is also set in `crates/xtask/src/project.rs
 | `raw_import` | I/O | Reading camera raw files and their metadata |
 | `image_export` | I/O | Writing JPEG and TIFF files |
 | `edit_files` | I/O | Reading and writing presets, projects and the [settings file](window.md#settings-file) ([ADR-0079](../adrs/0079-one-crate-reads-and-writes-both-presets-and.md)) |
-| `macos_platform` | platform | Receiving files from the Finder, holding back quitting until the window agrees, and what macOS knows a file by |
+| `macos_platform` | platform | Receiving files from the Finder, holding back quitting until the window agrees, what macOS knows a file by, where Cahun keeps its own files, and showing a folder in the Finder |
 | `editor_ui` | UI | The window, drawn with `iced` |
 | `cahun` | binary | The program, for both editing in a window and applying a preset from the command line |
 | `test_files` | test support | Made-up raw files, and temporary folders, for the tests of other crates |
@@ -60,6 +60,8 @@ may have only the features `wgpu`, `thread-pool` and `x11`, and `rfd` only `xdg-
 Opening files from the Finder and holding back Cmd+Q must be in a platform crate named `macos_platform`. It may use `unsafe` in one module only, and only for these two, through `objc2` 0.6,
 `objc2-foundation` 0.3, `objc2-app-kit` 0.3 and `block2` 0.6 ([ADR-0098](../adrs/0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md)).
 Asking macOS what it knows a file by must be there too, through the standard library ([ADR-0144](../adrs/0144-an-export-replaces-only-the-file-that-was-there.md)).
+It may start no program but `/usr/bin/open`, and that only to show the presets folder in the Finder, with the folder's full path and no shell
+([ADR-0149](../adrs/0149-the-list-of-presets-has-limits-and-the-finder.md)).
 
 `raw_import` reads uncompressed Fujifilm RAF files first, then losslessly compressed ones once loading
 the uncompressed files is verified ([ADR-0017](../adrs/0017-image-processing-and-raw-file-reading-are-built-in.md)).

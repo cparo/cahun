@@ -24,7 +24,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use crate::curve::read_tone_curve;
-use crate::error::PresetError;
+use crate::error::{Mistake, PresetError};
 use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
 
 /// The largest preset that is read, and the largest state in a project.
@@ -45,6 +45,27 @@ pub struct Preset {
     pub chain: EditChain,
     /// How to export the photo.
     pub export: ExportSettings,
+}
+
+impl From<Preset> for State {
+    fn from(preset: Preset) -> Self {
+        Self {
+            sensor_stage: preset.sensor_stage,
+            chain: preset.chain,
+            export: preset.export,
+        }
+    }
+}
+
+/// A preset without what is faulty in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckedPreset {
+    /// What is right. Each edit with a mistake is left out. Each setting of the sensor stage and for exporting with a
+    /// mistake has its default.
+    pub preset: Preset,
+    /// All mistakes that were found, in the order of their lines. If there are any, the user has to agree before the
+    /// preset is used.
+    pub mistakes: Vec<Mistake>,
 }
 
 /// How one kind of edit is written.
@@ -112,6 +133,21 @@ const DEMOSAICING: &[(&str, &[(u32, Demosaicing)])] =
 ///
 /// When the file cannot be read, is over 1 MiB or 1,000 edits, or has mistakes, all of which are listed.
 pub fn read_preset(path: &Path) -> Result<Preset, PresetError> {
+    let CheckedPreset { preset, mistakes } = check_preset(path)?;
+    if mistakes.is_empty() {
+        Ok(preset)
+    } else {
+        Err(PresetError::Mistakes(mistakes))
+    }
+}
+
+/// Reads the preset at `path`, which is never changed, and leaves out what is faulty.
+///
+/// # Errors
+///
+/// When no part of it can be used: the file cannot be read, is over 1 MiB or 1,000 edits, is not valid TOML, or has a
+/// newer `format_version`.
+pub fn check_preset(path: &Path) -> Result<CheckedPreset, PresetError> {
     // Checked before opening, which would wait forever on a named pipe.
     if !std::fs::metadata(path)
         .map_err(PresetError::Read)?
@@ -125,25 +161,38 @@ pub fn read_preset(path: &Path) -> Result<Preset, PresetError> {
         .take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut contents)
         .map_err(PresetError::Read)?;
-    parse(&contents)
+    check(&contents)
 }
 
-/// Reads a preset with these contents.
-fn parse(contents: &[u8]) -> Result<Preset, PresetError> {
+/// Reads a preset with these contents, and leaves out what is faulty.
+fn check(contents: &[u8]) -> Result<CheckedPreset, PresetError> {
+    let (state, mistakes) = check_state(contents, Layout::Preset)?;
     let State {
         sensor_stage,
         chain,
         export,
-    } = parse_state(contents, Layout::Preset)?;
-    Ok(Preset {
+    } = state;
+    let preset = Preset {
         sensor_stage,
         chain,
         export,
-    })
+    };
+    Ok(CheckedPreset { preset, mistakes })
 }
 
-/// Reads the settings in a file with these contents.
+/// Reads the settings in a file with these contents, which must have no mistakes.
 pub fn parse_state(contents: &[u8], layout: Layout) -> Result<State, PresetError> {
+    let (state, mistakes) = check_state(contents, layout)?;
+    if mistakes.is_empty() {
+        Ok(state)
+    } else {
+        Err(PresetError::Mistakes(mistakes))
+    }
+}
+
+/// Reads the settings in a file with these contents, without those that are faulty, and lists the mistakes. An error
+/// if none of it can be used.
+fn check_state(contents: &[u8], layout: Layout) -> Result<(State, Vec<Mistake>), PresetError> {
     if contents.len() as u64 > MAX_FILE_BYTES {
         return Err(PresetError::TooLarge);
     }
@@ -169,10 +218,11 @@ pub fn parse_state(contents: &[u8], layout: Layout) -> Result<State, PresetError
         return Err(PresetError::Mistakes(mistakes.into_sorted()));
     }
     let state = read_file(&file, &mut mistakes, layout)?;
-    if mistakes.count() > 0 {
-        return Err(PresetError::Mistakes(mistakes.into_sorted()));
+    let mistakes = mistakes.into_sorted();
+    match state {
+        Some(state) => Ok((state, mistakes)),
+        None => Err(PresetError::Mistakes(mistakes)),
     }
-    Ok(state)
 }
 
 /// Notes what is not valid TOML: the first error on each line, as it often causes the others there.
@@ -196,17 +246,17 @@ pub fn add_toml_errors(mistakes: &mut Mistakes, errors: &[toml::de::Error]) {
     }
 }
 
-/// Reads the whole file, noting its mistakes.
+/// Reads the whole file, noting its mistakes. `None` if its layout is newer.
 fn read_file(
     file: &Spanned<DeTable<'_>>,
     mistakes: &mut Mistakes,
     layout: Layout,
-) -> Result<State, PresetError> {
+) -> Result<Option<State>, PresetError> {
     let mut table = Table::new(file.get_ref(), 0..0, "");
     let mut state = State::default();
     if layout == Layout::Preset && !read_format_version(&mut table, mistakes) {
         // The rest may mean something else there.
-        return Ok(state);
+        return Ok(None);
     }
     state.sensor_stage = read_table(&mut table, mistakes, "sensor_stage", read_sensor_stage);
     state.export.format = read_table(&mut table, mistakes, "export", read_export_format);
@@ -228,7 +278,7 @@ fn read_file(
         }
     }
     table.finish(mistakes);
-    Ok(state)
+    Ok(Some(state))
 }
 
 /// Checks the version of the layout. Gives whether the rest of the file can be read: not if its layout is
@@ -273,9 +323,24 @@ fn read_table<T: Default>(
     settings
 }
 
+/// What `read` gives, or the default if it notes a mistake: a setting made of several values is used whole or not at
+/// all.
+fn whole_or_default<T: Default>(
+    mistakes: &mut Mistakes,
+    read: impl FnOnce(&mut Mistakes) -> T,
+) -> T {
+    let before = mistakes.count();
+    let value = read(mistakes);
+    if mistakes.count() == before {
+        value
+    } else {
+        T::default()
+    }
+}
+
 /// Reads the `[sensor_stage]` table.
 fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorStage {
-    let white_balance = read_white_balance(table, mistakes);
+    let white_balance = whole_or_default(mistakes, |mistakes| read_white_balance(table, mistakes));
     let hot_pixel_fix = read_step(
         table,
         mistakes,
@@ -302,7 +367,8 @@ fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorSt
             },
         },
     );
-    let demosaicing = table.get("demosaicing").and_then(|value| {
+    let demosaicing = whole_or_default(mistakes, |mistakes| {
+        let value = table.get("demosaicing")?;
         if let DeValue::Table(entries) = value.get_ref() {
             read_demosaicing(entries, value.span(), mistakes)
         } else {
@@ -375,10 +441,12 @@ fn read_step<T: Default>(
     let Some(version) = table.version(mistakes, format.versions) else {
         return T::default();
     };
-    let step = (format.read)(&mut table, mistakes, version);
-    table.finish(mistakes);
-    // Always valid, as the version and every setting were just checked.
-    step.unwrap_or_default()
+    whole_or_default(mistakes, |mistakes| {
+        let step = (format.read)(&mut table, mistakes, version);
+        table.finish(mistakes);
+        // Always valid, as the version and every setting were just checked.
+        step.unwrap_or_default()
+    })
 }
 
 /// Reads the demosaicing method. `None` if there is none, which leaves the choice to the photo's filter
@@ -436,13 +504,14 @@ fn read_jpeg_settings(table: &mut Table<'_>, mistakes: &mut Mistakes) -> JpegSet
     }
 }
 
-/// Reads one `[[edit]]` block, the `number`th. `None` if a mistake leaves no edit to go on with.
+/// Reads one `[[edit]]` block, the `number`th. `None` if it has a mistake.
 fn read_edit(
     number: usize,
     value: &Spanned<DeValue<'_>>,
     mistakes: &mut Mistakes,
     layout: Layout,
 ) -> Option<Edit> {
+    let at_start = mistakes.count();
     let place = format!("edit {number}");
     let DeValue::Table(entries) = value.get_ref() else {
         let shown = describe(value.get_ref());
@@ -478,7 +547,7 @@ fn read_edit(
     }
     table.finish(mistakes);
     let kind = read.ok()?;
-    Some(Edit { kind, enabled })
+    (mistakes.count() == at_start).then_some(Edit { kind, enabled })
 }
 
 #[cfg(test)]
@@ -488,6 +557,16 @@ mod tests {
     use test_files::folder::TemporaryFolder;
 
     use super::*;
+
+    /// Reads a preset with these contents, which must have no mistakes.
+    fn parse(contents: &[u8]) -> Result<Preset, PresetError> {
+        let CheckedPreset { preset, mistakes } = check(contents)?;
+        if mistakes.is_empty() {
+            Ok(preset)
+        } else {
+            Err(PresetError::Mistakes(mistakes))
+        }
+    }
 
     /// The problems found in a preset, or an error if it has none or cannot be read at all.
     fn mistakes(contents: &str) -> Result<Vec<String>, Box<dyn Error>> {
@@ -940,6 +1019,61 @@ mod tests {
             assert_eq!(found, [format!("line 3: {expected}")], "{written}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_check_leaves_out_only_what_is_faulty() -> Result<(), Box<dyn Error>> {
+        let checked = check(
+            b"format_version = 1\nlook = 1\n\
+              [sensor_stage]\n\
+              white_balance = { temperature = 1, tint = 8 }\n\
+              fix_hot_pixels = { enabled = false, limit = 3 }\n\
+              noise_reduction = { amount = 0.4 }\n\
+              demosaicing = { method = \"markesteijn\", passes = 1 }\n\
+              [export]\nformat = \"tiff\"\n\
+              [jpeg_export]\nquality = 0\nchroma_subsampling = \"4:2:0\"\n\
+              [[edit]]\ntype = \"exposure\"\nstops = 9\n\
+              [[edit]]\ntype = \"exposure\"\nstops = 1\n\
+              [[edit]]\ntype = \"exposure\"\nstops = 2\nstpos = 3\n\
+              [[edit]]\ntype = \"bloom\"\n\
+              [[edit]]\ntype = \"exposure\"\nenabled = false\n\
+              [[edit]]\ntype = \"tone curve\"\nchroma = 7\n\
+              [[edit]]\ntype = \"exposure\"\nstops = -1\n",
+        )?;
+        let exposure = |stops| Exposure::new(1, stops).map(|e| Edit::new(EditKind::Exposure(e)));
+        let expected = Preset {
+            sensor_stage: SensorStage {
+                noise_reduction: NoiseReduction::new(1, 0.4)?,
+                ..SensorStage::default()
+            },
+            chain: EditChain {
+                edits: vec![exposure(1.0)?, exposure(-1.0)?],
+            },
+            export: ExportSettings {
+                format: ExportFormat::Tiff,
+                jpeg: JpegSettings {
+                    quality: JpegQuality::default(),
+                    chroma_subsampling: ChromaSubsampling::Ratio420,
+                },
+            },
+        };
+        assert_eq!(checked.preset, expected);
+        let lines: Vec<usize> = checked.mistakes.iter().map(|one| one.line).collect();
+        assert_eq!(lines, [2, 4, 5, 7, 11, 15, 22, 24, 27, 30]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_check_uses_nothing_of_a_preset_that_cannot_be_used() {
+        for contents in [
+            &b"format_version = 2\n[[edit]]\ntype = \"exposure\""[..],
+            b"format_version = 1\na = ",
+            b"format_version = 1\n# \xff",
+        ] {
+            assert!(matches!(check(contents), Err(PresetError::Mistakes(_))));
+        }
+        // One that does not say its format is read as the only one there is.
+        assert!(check(b"").is_ok_and(|checked| checked.mistakes.len() == 1));
     }
 
     #[test]

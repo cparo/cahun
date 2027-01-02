@@ -48,11 +48,7 @@ pub fn develop(
         .transpose()?;
     let sensor = raw_import::read_sensor_values(photo).with_context(cannot_develop)?;
     let state = match preset {
-        Some(preset) => State {
-            sensor_stage: preset.sensor_stage,
-            chain: preset.chain,
-            export: preset.export,
-        },
+        Some(preset) => preset.into(),
         None => State::starting(sensor.calibration().highlight_room),
     };
     create_new(&sensor, state, output, options)

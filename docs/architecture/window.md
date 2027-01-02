@@ -89,11 +89,14 @@ The selector must start at the last preset used, and the photo must be shown wit
 
 - Starting a project and exporting a raw file must remember the selector's choice, and
   [applying a preset](presets.md#applying-a-preset-to-an-open-project) must remember that preset. Trying presets in the
-  selector, or opening a project, must not.
+  selector, or opening a project, must not. A project or export must count only once its file exists.
 - The choice must be kept after quitting, in the [settings file](#settings-file).
 - If that preset has gone, the selector must show "None", with a warning that says why.
+- While a preset is being read or a question about one is open, no project may be started and nothing exported. A raw file must not be developed
+  before it is settled which preset it opens with.
 
-([ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md))
+([ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md),
+[ADR-0147](../adrs/0147-the-last-preset-used-is-written-once-a-project-or.md))
 
 ## Settings file
 
@@ -101,19 +104,23 @@ On macOS the settings file is `~/Library/Application Support/Cahun/settings.toml
 read or write.
 
 - It must hold only the last preset used: its file name, or its full path if it is outside the
-  [presets folder](presets.md#presets-folder).
+  [presets folder](presets.md#presets-folder). That is one line, such as `last_preset = "Soft.toml"`. For "None", the file must be empty.
+- Anything else in it, or more than 64 KiB, must count as damage.
 - If it is missing, the preset selector must start at "None". If it is damaged, so must the selector, with a warning, and the
   next save must replace the file.
+- If it cannot be written, a warning must say so.
+- Until Cahun is released on another system, there must be no settings file and no presets folder there.
 
 ([ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md),
-[ADR-0108](../adrs/0108-the-last-preset-used-is-kept-in-a-toml-settings.md))
+[ADR-0108](../adrs/0108-the-last-preset-used-is-kept-in-a-toml-settings.md),
+[ADR-0147](../adrs/0147-the-last-preset-used-is-written-once-a-project-or.md))
 
 ## Closing and quitting
 
 - "Close Photo" (Cmd+W) must return to the window with no photo open. With none open, it must close the window.
 - Closing the window, by any means, must quit Cahun. So must Cmd+Q.
 - Closing a photo, opening another and quitting must first wait for the last [save](projects.md#saving) and any running export.
-  While an export runs, "Finishing the export…" must be shown, with a button to cancel it.
+  Quitting must also wait until the last preset used is written, but must go on if that fails. While an export runs, "Finishing the export…" must be shown, with a button to cancel it.
 - After a failed export, none of them may go on by itself: the photo must stay open, and the error must be shown. If macOS asked, it must be
   told "no" at once.
 - macOS must ask the window before Cmd+Q, Quit in the Dock's menu or logging out ends the program, and wait for its answer. The

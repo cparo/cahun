@@ -1,16 +1,18 @@
 //! What the window looks like.
 
 use iced::widget::{
-    button, center, column, container, mouse_area, opaque, pin, row, scrollable, sensor, shader,
-    space, stack, text,
+    button, center, column, container, mouse_area, opaque, pick_list, pin, row, scrollable, sensor,
+    shader, space, stack, text,
 };
-use iced::{Center, Color, Element, Fill, Right, Theme};
+use iced::{Center, Color, Element, Fill, Right, Shrink, Theme};
 
 use crate::app::Message;
 use crate::controls::{controls, export_panel, panel};
 use crate::editing::Editing;
 use crate::photo_view::PhotoView;
-use crate::state::{Content, Error, Event, Failure, Menu, OpeningPanel, Question, State};
+use crate::state::{
+    Content, Error, Event, Failure, Menu, OpeningPanel, PresetQuestion, Question, State,
+};
 use crate::strip_view;
 use crate::typing::ShortcutFilter;
 use crate::wipe::{LABEL, LABELS};
@@ -27,6 +29,12 @@ const MENU_NAME_WIDTH: f32 = 50.0;
 
 /// The most height that the lines of a message get before they scroll.
 const MESSAGE_HEIGHT: f32 = 320.0;
+
+/// The most height of the question about a preset with mistakes. In a lower window, it is as high as that.
+const PRESET_QUESTION_HEIGHT: f32 = 560.0;
+
+/// Up to so many mistakes are shown without scrolling, which even the smallest window has room for.
+const FEW_MISTAKES: usize = 2;
 
 /// What a shortcut starts with on this system's keyboards.
 const COMMAND: &str = if cfg!(target_os = "macos") {
@@ -63,10 +71,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
     ];
     let menu = state.menu().map(|menu| open_menu(state, menu));
     let export = state.export_panel().map(export_panel);
+    let preset = state.preset_question().map(preset_question);
     let question = state.question().map(question);
     // The topmost gets the keys first. iced leaves out what has no size at all.
     let filter = shader(ShortcutFilter).width(1).height(1);
-    stack![window, menu, export, question, filter].into()
+    stack![window, menu, export, preset, question, filter].into()
 }
 
 /// A button that sends this.
@@ -75,14 +84,25 @@ fn press(words: &str, event: Event) -> button::Button<'_, Message> {
 }
 
 /// What is beside a raw file without a project.
-fn opening_panel(panel_state: OpeningPanel) -> Element<'static, Message> {
+fn opening_panel(panel_state: OpeningPanel<'_>) -> Element<'_, Message> {
     let OpeningPanel {
+        presets,
+        preset,
+        presets_note,
+        can_start,
         project,
-        is_starting,
         problem,
     } = panel_state;
+    let selector = pick_list(presets, Some(preset), |item| {
+        Message::State(Event::PresetPicked(item))
+    });
+    let selector = selector
+        .on_open(Message::State(Event::PresetsOpened))
+        .width(Fill);
+    let show = press("Show Presets Folder", Event::PresetsFolderAsked).style(button::secondary);
+    let preset = column![text("Preset"), selector, presets_note.map(text), show].spacing(8);
     let start = button("Start project")
-        .on_press_maybe((!is_starting).then_some(Message::State(Event::StartProject)));
+        .on_press_maybe(can_start.then_some(Message::State(Event::StartProject)));
     let hint = match &project {
         Some(_) => "To begin afresh, start another. It gets a name of its own beside the raw file.",
         None => "To edit this photo, start a project. It is saved beside the raw file.",
@@ -94,7 +114,35 @@ fn opening_panel(panel_state: OpeningPanel) -> Element<'static, Message> {
         column![text("This photo already has a project."), carry_on].spacing(12)
     });
     let problem = problem.map(text);
-    panel(column![carry_on, text(hint), start, problem].spacing(12))
+    let project = column![carry_on, text(hint), start, problem].spacing(12);
+    panel(column![preset, project].spacing(28))
+}
+
+/// The question what to do about a preset with mistakes. Nothing else can be pressed until it is answered.
+fn preset_question(question: PresetQuestion<'_>) -> Element<'_, Message> {
+    let PresetQuestion { file, mistakes } = question;
+    let skip = press("Skip Faulty Parts", Event::FaultsSkipped(true));
+    let not = press("Do Not Use Preset", Event::FaultsSkipped(false)).style(button::secondary);
+    let (height, most) = if mistakes.len() > FEW_MISTAKES {
+        (Fill, PRESET_QUESTION_HEIGHT)
+    } else {
+        (Shrink, f32::INFINITY)
+    };
+    let lines = mistakes.iter().map(|mistake| text(mistake).size(14).into());
+    let lines = column(lines).spacing(8).width(Fill);
+    let lines = container(lines).padding(iced::Padding::default().right(14));
+    let content = column![
+        text(format!("{file} has mistakes")).size(18),
+        text(
+            "You can use the preset without its faulty parts: a faulty edit is left out, and a faulty setting of the \
+             sensor stage or for exporting gets its default. The file stays as it is."
+        ),
+        scrollable(lines).height(height).width(Fill),
+        row![space().width(Fill), not, skip].spacing(8),
+    ];
+    let panel = container(content.spacing(16)).padding(20).max_width(560);
+    let panel = panel.max_height(most).style(container::bordered_box);
+    opaque(center(panel).padding(12))
 }
 
 /// The bar that says that the project is not saved, or that the photo closes once it is.
@@ -181,11 +229,21 @@ fn file_commands(state: &State) -> Element<'_, Message> {
         state
             .editing()
             .map(|_| command("Save", format!("{COMMAND}S"), Some(Event::Save))),
+        state.editing().map(|_| command(
+            "Apply Preset…",
+            String::new(),
+            state.can_apply_preset().then_some(Event::PresetAsked)
+        )),
         state.has_photo().then(|| command(
             "Export…",
             format!("{COMMAND}E"),
             state.can_export().then_some(Event::ExportAsked)
         )),
+        command(
+            "Show Presets Folder",
+            String::new(),
+            Some(Event::PresetsFolderAsked)
+        ),
         command(close, format!("{COMMAND}W"), Some(Event::Close)),
     ]
     .into()
@@ -353,6 +411,8 @@ fn error(error: &Error) -> Element<'_, Message> {
         Failure::Opening => format!("{} cannot be opened", error.file),
         Failure::Starting => format!("No project can be started for {}", error.file),
         Failure::Exporting => format!("The photo was not exported as {}", error.file),
+        Failure::UsingPreset => format!("The preset {} cannot be used", error.file),
+        Failure::ShowingPresets => "The presets folder cannot be shown".to_owned(),
     };
     let title = text(title).size(18);
     let problem = container(scrollable(text(&error.problem))).max_height(MESSAGE_HEIGHT);

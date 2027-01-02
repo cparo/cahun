@@ -26,6 +26,29 @@ pub enum PresetError {
     Mistakes(Vec<Mistake>),
 }
 
+/// Why Cahun's settings cannot be read or written.
+#[derive(Debug, Error)]
+pub enum SettingsError {
+    /// The system could not read the file.
+    #[error("the file could not be read")]
+    Read(#[source] std::io::Error),
+    /// The path leads to a folder or something else that is not a file.
+    #[error("it is not a file")]
+    NotAFile,
+    /// The file is over the size limit.
+    #[error("the file is larger than 64 KiB, the most it may be")]
+    TooLarge,
+    /// The file has these mistakes.
+    #[error("{}", list(.0))]
+    Mistakes(Vec<Mistake>),
+    /// A preset cannot be named in the file, since its name or that of a folder that it is in is not valid Unicode.
+    #[error("the preset's path is not valid text")]
+    NotText,
+    /// The system could not write the file.
+    #[error("the file could not be written")]
+    Write(#[source] std::io::Error),
+}
+
 /// Why a project cannot be read or written.
 ///
 /// None of its messages repeats what the metadata says, which can be private.

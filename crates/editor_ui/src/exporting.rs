@@ -6,6 +6,7 @@ use editor_core::export::{
 use editor_core::workers::AbandonSwitch;
 
 use crate::editing::parse_number;
+use crate::files::PresetFile;
 use crate::numbers::Number;
 use crate::state::PhotoId;
 
@@ -115,6 +116,8 @@ pub struct Exporting {
     pub name: String,
     /// Abandons it.
     pub switch: AbandonSwitch,
+    /// What the preset selector showed then, which counts as used once there is an image file. `None` for a project.
+    pub preset: Option<Option<PresetFile>>,
 }
 
 #[cfg(test)]

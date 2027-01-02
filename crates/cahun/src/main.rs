@@ -1,13 +1,14 @@
 //! Cahun, an old-school photo editor. One program serves both uses: editing in a window, and
 //! applying a preset to a file from the command line.
 //!
-//! So far its window can show a raw file, start a project for it, and change the exposure. The command line can turn a
+//! So far its window can show a raw file with a preset, start a project for it, edit that and export it. The command line can turn a
 //! raw file, with or without a preset, or a project into an image, and show a raw file's metadata. Modules:
 //!
 //! - `arguments`: what the command line asks for.
 //! - `develop`: turning a raw file or a project into an image file.
 //! - `export`: exporting from the window, and which files that may replace.
 //! - `metadata_text`: metadata as text for a person to read.
+//! - `presets`: the presets and settings that the window uses, and where they are.
 //! - `platform`: connecting the window to the system it runs on.
 //! - `window`: opening the window, with the files and dialogs that it needs.
 
@@ -18,6 +19,7 @@ mod develop;
 mod export;
 mod metadata_text;
 mod platform;
+mod presets;
 mod window;
 
 use std::io::Write;

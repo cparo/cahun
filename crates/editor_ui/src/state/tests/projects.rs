@@ -60,7 +60,7 @@ fn no_room() -> SaveError {
 fn test_raw_file_offers_a_project_and_no_controls() -> Result<(), Box<dyn StdError>> {
     let (mut state, id) = with_photo()?;
     let panel = state.opening_panel().ok_or("no panel")?;
-    assert_eq!((panel.project, panel.is_starting), (None, false));
+    assert_eq!((panel.project, panel.can_start), (None, true));
     assert!(state.editing().is_none());
     assert!(adjust(&mut state, 3.0).is_empty());
 
@@ -69,13 +69,14 @@ fn test_raw_file_offers_a_project_and_no_controls() -> Result<(), Box<dyn StdErr
         return Err(format!("{started:?}").into());
     };
     assert_eq!(start, PhotoState::starting(0.72));
-    assert!(state.opening_panel().is_some_and(|panel| panel.is_starting));
+    assert!(state.opening_panel().is_some_and(|panel| !panel.can_start));
     // A second press does nothing more.
     assert!(state.handle(Event::StartProject).is_none());
     let project = Arc::new(NoProject("photos/first-2.cahun"));
     assert!(state.handle(Event::Started(id, Ok(project))).is_none());
     assert!(state.opening_panel().is_none());
     assert_eq!(state.photo_name(), Some("first-2.cahun"));
+    remember(&mut state);
     // It was just saved, and the photo is as it was.
     assert!(due(&mut state).is_empty());
     assert!(shown(&state).is_some());
@@ -265,7 +266,13 @@ fn test_quitting_waits_for_a_project_being_started() -> Result<(), Box<dyn StdEr
         let (mut state, id) = with_photo()?;
         state.handle(Event::StartProject);
         assert!(state.handle(Event::QuitAsked).is_none());
-        let answer = state.handle(Event::Started(id, result));
+        let is_started = result.is_ok();
+        let mut answer = state.handle(Event::Started(id, result));
+        if is_started {
+            // The project has used the choice of no preset.
+            assert!(answer.is_none());
+            answer = remember(&mut state);
+        }
         assert!(matches!(answer, Some(Action::AnswerQuit(true))));
     }
     Ok(())
@@ -387,14 +394,11 @@ fn test_opening_another_photo_waits_for_the_last_save() -> Result<(), Box<dyn St
     let (mut state, first) = with_project()?;
     state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let second = open(&mut state, "b.raf")?;
-    assert!(
-        state
-            .handle(Event::Read(second, Ok(raw_photo()?)))
-            .is_none()
-    );
+    assert!(read(&mut state, second, raw_photo()?).is_none());
     assert!(save_in(due(&mut state)).is_some());
     assert_eq!(state.photo_name(), Some("a.cahun"));
     let next = state.handle(Event::Saved(first, Ok(None)));
+    let next = without_preset(&mut state, next);
     assert!(matches!(next, Some(Action::Develop(id, ..)) if id == second));
     assert_eq!(state.photo_name(), Some("b.raf"));
     Ok(())
@@ -410,17 +414,14 @@ fn test_opening_another_photo_asks_after_a_failed_save() -> Result<(), Box<dyn S
     assert!(state.question().is_none() && state.editing().is_some());
     for is_cancelled in [true, false] {
         let second = open(&mut state, "b.raf")?;
-        assert!(
-            state
-                .handle(Event::Read(second, Ok(raw_photo()?)))
-                .is_none()
-        );
+        assert!(read(&mut state, second, raw_photo()?).is_none());
         assert!(state.question().is_some_and(|question| question.is_leaving));
         if is_cancelled {
             state.handle(Event::QuestionCancelled);
             assert_eq!(state.photo_name(), Some("a.cahun"));
         } else {
             let next = state.handle(Event::CloseWithoutSaving);
+            let next = without_preset(&mut state, next);
             assert!(matches!(next, Some(Action::Develop(id, ..)) if id == second));
             assert_eq!(state.photo_name(), Some("b.raf"));
         }

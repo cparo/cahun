@@ -5,7 +5,7 @@ Cahun is a [digital darkroom](glossary.md#digital-darkroom): an editor for photo
 controls and commands. It assumes you know the basics of photography; the [glossary](glossary.md) has a
 short description of each photographic term used here, with a link to read more.
 
-**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), change every setting of theirs, and export the photo.** Each feature is described here once it works.
+**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), change every setting of theirs, use [presets](presets.md), and export the photo.** Each feature is described here once it works.
 
 ## Installing
 
@@ -57,7 +57,8 @@ There are four ways to open a raw file or a [project](projects.md). Each works w
 - Naming it on the command line, as above. This always opens a new window. A file named exactly `develop` or `metadata` is taken for
   the command of that name, unless you put its folder in front, as in `./develop`.
 
-Developing the photo takes about a second on a fast Mac, and longer on others. A raw file looks the way [`cahun develop`](#developing-a-photo) makes it without a preset.
+Developing the photo takes about a second on a fast Mac, and longer on others. A raw file opens with the [preset](presets.md#using-presets-in-the-window) you used last. Without one, it looks the way
+[`cahun develop`](#developing-a-photo) makes it.
 
 - The window holds one photo. Opening another closes the first, but only once Cahun has read and checked the new file. If that
   fails, the first photo stays open.
@@ -124,7 +125,9 @@ While Cahun exports, a sign at the top right of the photo says so, and you can g
 
 - **Open…** (Cmd+O) – choose a raw file or project to open.
 - **Save** (Cmd+S) – [save the project](projects.md#saving) now. It is there only while a project is open.
+- **Apply Preset…** – [use a preset](presets.md#applying-a-preset-to-a-project) for the open project. It is there only while a project is open.
 - **Export…** (Cmd+E) – [write the photo to an image file](#exporting-a-photo). It is there only while a photo is open.
+- **Show Presets Folder** – open the [folder for your presets](presets.md#the-presets-folder) in the Finder.
 - **Close Photo** (Cmd+W) – close the photo and keep the window. With no photo open, it is called **Close Window**, and quits Cahun.
 
 Closing the window also quits Cahun, and so does Cmd+Q. Both wait for the project to be saved and for an export to finish.
@@ -210,7 +213,7 @@ the date, location or camera, is copied into the image.
 ## Editing with presets
 
 A preset is a text file that holds edits to apply to any photo: exposure, sharpening, a tone curve, white balance, noise
-reduction and more. [Presets](presets.md) describes how to write one, and every setting it can hold.
+reduction and more. [Presets](presets.md) describes how to write one and use it in the window, and every setting it can hold.
 
 ## Viewing a photo's metadata
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use editor_core::develop::Warning;
+use editor_core::develop::{SensorStage, Warning};
 use editor_core::export::{ChromaSubsampling, ExportFormat};
 use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
@@ -19,11 +19,13 @@ use crate::curve_pointer::Place;
 use crate::editing::{Editing, Save};
 use crate::exporting::{ExportPanel, Exporting};
 use crate::files::{
-    Export, ExportPlace, OpenPhoto, Opened, Project, RawPhoto, SaveError, Source, StartError,
+    CheckedPreset, Export, ExportPlace, OpenPhoto, Opened, PresetFile, PresetList, PresetProblem,
+    Project, RawPhoto, SaveError, Source, StartError,
 };
 use crate::kinds::{self, NewEdit};
 use crate::numbers::Number;
 use crate::picture::Picture;
+use crate::presets::{PresetItem, Presets, StartingPreset};
 use crate::previews::{Job, Previews, Sides, Size, Ticket, Wanted};
 use crate::rendering::{
     ExactWork, Finished, Left, LeftDone, LeftWork, Look, QuickDone, QuickWork, ReduceWork, Reduced,
@@ -32,6 +34,8 @@ use crate::rendering::{
 use crate::strip::{Scroll, Strip, StripStep, step_at};
 use crate::wipe::{Labels, Wipe};
 use crate::zoom::{Level, Zoom, physical_room};
+
+mod presets;
 
 /// The most memory that everything kept for an open photo may take, in bytes: 2 GB.
 const MAX_KEPT: usize = 2_000_000_000;
@@ -79,6 +83,28 @@ pub enum Event {
     Escaped,
     /// A file was read, or says what is wrong with it.
     Read(PhotoId, Result<Opened, String>),
+    /// The preset that the raw file opens with was read, if there is one.
+    StartingPresetRead(PhotoId, StartingPreset),
+    /// The user opened the preset selector.
+    PresetsOpened,
+    /// The presets folder was read, or says why not.
+    PresetsListed(Result<PresetList, String>),
+    /// The user chose this in the preset selector.
+    PresetPicked(PresetItem),
+    /// The user wants to apply a preset to the open project.
+    PresetAsked,
+    /// The dialog for choosing a preset was closed, with the file chosen in it, if any.
+    PresetChosen(PhotoId, Option<PathBuf>),
+    /// This preset was read, or says why it cannot be used.
+    PresetRead(PhotoId, PathBuf, Result<CheckedPreset, PresetProblem>),
+    /// The user wants to use the faulty preset without its faulty parts, or else not at all.
+    FaultsSkipped(bool),
+    /// The last preset used was kept, or says why not.
+    PresetRemembered(Result<(), String>),
+    /// The user wants to see the presets folder.
+    PresetsFolderAsked,
+    /// The system shows it, or says why not.
+    PresetsFolderShown(Result<(), String>),
     /// A photo was developed, or says why it could not be.
     Developed(PhotoId, Result<Finished, String>),
     /// A quick preview was made, if nothing went wrong, and ended at this time.
@@ -210,6 +236,18 @@ pub enum Action {
     ChoosePlace(PhotoId, PathBuf),
     /// Read and check the file: [`Event::Read`].
     Read(PhotoId, PathBuf),
+    /// Read the last preset used, which is this one if that is known already: [`Event::StartingPresetRead`].
+    ReadStartingPreset(PhotoId, Option<Option<PathBuf>>),
+    /// Show the system's dialog for choosing a preset, in the presets folder if this says so: [`Event::PresetChosen`].
+    ChoosePreset(PhotoId, bool),
+    /// Read and check the preset: [`Event::PresetRead`].
+    ReadPreset(PhotoId, PathBuf),
+    /// Read the presets folder: [`Event::PresetsListed`].
+    ListPresets,
+    /// Keep that this preset, or none, was used last: [`Event::PresetRemembered`].
+    RememberPreset(Option<PathBuf>),
+    /// Show the presets folder in the system's file manager: [`Event::PresetsFolderShown`].
+    ShowPresetsFolder,
     /// Develop the photo that was just opened: [`Event::Developed`].
     Develop(PhotoId, ExactWork),
     /// Make a quick preview: [`Event::QuickMade`].
@@ -266,6 +304,7 @@ pub struct State {
     exporting: Option<Exporting>,
     /// Quick previews have it, and exports wait meanwhile.
     right_of_way: RightOfWay,
+    presets: Presets,
     /// How many saves have succeeded.
     saves: u64,
     /// The width and height of the area for the photo, in logical pixels.
@@ -302,8 +341,14 @@ struct Photo {
     file: PhotoFile,
     /// What its raw file recorded.
     sensor: Arc<SensorValues>,
+    /// Whether developing it has begun. A raw file waits for its preset.
+    has_begun: bool,
     /// Empty until the photo is developed.
     developed: Option<Developed>,
+    /// The preset that is being chosen for it, if any.
+    preset_step: PresetStep,
+    /// The sensor stage of the last preset it was given, until the warnings about that are shown.
+    unchecked_stage: Option<SensorStage>,
     /// How large it is shown, and which part of it.
     zoom: Zoom,
     /// Where the line of the wipe is, also while it is hidden.
@@ -338,6 +383,19 @@ enum PhotoFile {
     Project(Box<Editing>),
 }
 
+/// How far choosing a preset has come.
+#[derive(Debug)]
+enum PresetStep {
+    /// None is being chosen.
+    Idle,
+    /// The one that the raw file opens with is being read.
+    Starting,
+    /// This one is being read.
+    Reading(PathBuf),
+    /// This one has mistakes, and the user is to say what to do about them.
+    Asking(Box<CheckedPreset>),
+}
+
 /// A raw file without a project.
 #[derive(Debug)]
 struct RawFile {
@@ -345,6 +403,8 @@ struct RawFile {
     raw: Arc<dyn RawPhoto>,
     /// The project that it already has, if any.
     project: Option<PathBuf>,
+    /// The preset that the selector shows. `None` for none.
+    preset: Option<PresetFile>,
     /// The state that the photo is shown with, and a project starts with.
     state: PhotoState,
     /// The step that the user has selected.
@@ -357,11 +417,17 @@ struct RawFile {
 
 /// What the opening panel shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OpeningPanel {
+pub struct OpeningPanel<'a> {
+    /// What the preset selector offers.
+    pub presets: &'a [PresetItem],
+    /// What it shows.
+    pub preset: PresetItem,
+    /// What to say about what it offers, if anything.
+    pub presets_note: Option<String>,
+    /// Whether they can start a project now.
+    pub can_start: bool,
     /// The project that the raw file already has, if any.
     pub project: Option<PathBuf>,
-    /// Whether a project is being started.
-    pub is_starting: bool,
     /// Why the project could not be saved at the last place tried.
     pub problem: Option<String>,
 }
@@ -377,6 +443,15 @@ pub struct Question {
     pub is_leaving: bool,
 }
 
+/// A question about a preset with mistakes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetQuestion<'a> {
+    /// The name of its file.
+    pub file: String,
+    /// What is faulty, each in words for the user.
+    pub mistakes: &'a [String],
+}
+
 /// What could not be done with a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
@@ -386,6 +461,10 @@ pub enum Failure {
     Starting,
     /// It was to be the image file of an export, and was not created.
     Exporting,
+    /// It is a preset of which no part can be used.
+    UsingPreset,
+    /// It is the presets folder, which could not be shown.
+    ShowingPresets,
 }
 
 /// Something that could not be done with a file.
@@ -463,6 +542,7 @@ impl State {
             quitting: None,
             exporting: None,
             right_of_way: RightOfWay::default(),
+            presets: Presets::default(),
             saves: 0,
             room: (0.0, 0.0),
             scale: 1.0,
@@ -529,6 +609,8 @@ impl State {
                 }
                 if self.question().is_some() {
                     self.cancel_question();
+                } else if self.preset_question().is_some() {
+                    return self.answer_preset(false);
                 } else if let Some(photo) = self.photo.as_mut()
                     && let Some(panel) = &mut photo.export_panel
                 {
@@ -556,6 +638,46 @@ impl State {
                         self.opening = None;
                     }
                 }
+            }
+            Event::StartingPresetRead(id, starting) => {
+                return self.starting_preset_read(id, starting);
+            }
+            Event::PresetsOpened => self.presets.refresh(),
+            Event::PresetsListed(list) => {
+                let chosen = match self.photo.as_ref().map(|photo| &photo.file) {
+                    Some(PhotoFile::Raw(raw)) => raw.preset.as_ref(),
+                    _ => None,
+                };
+                self.presets.listed(list, chosen);
+            }
+            Event::PresetPicked(item) => return self.pick_preset(item),
+            Event::PresetAsked => {
+                self.menu = None;
+                return self.can_apply_preset().then(|| self.choose_preset(true))?;
+            }
+            Event::PresetChosen(id, path) => {
+                self.is_choosing = false;
+                self.photo_mut(id)?;
+                return self.read_preset(path?);
+            }
+            Event::PresetRead(id, path, preset) => self.preset_read(id, &path, preset)?,
+            Event::FaultsSkipped(skip) => return self.answer_preset(skip),
+            Event::PresetRemembered(result) => {
+                self.presets.remembered();
+                if let Err(problem) = result {
+                    let words = "the last preset used could not be remembered";
+                    self.warnings.push(format!("{words}: {problem}"));
+                }
+                return self.leave();
+            }
+            Event::PresetsFolderAsked => {
+                self.menu = None;
+                return Some(Action::ShowPresetsFolder);
+            }
+            Event::PresetsFolderShown(result) => {
+                let problem = result.err()?;
+                let error = Error::new(Failure::ShowingPresets, String::new(), &problem);
+                self.error = Some(error);
             }
             Event::Developed(id, result) => {
                 let photo = self.photo_mut(id)?;
@@ -665,10 +787,12 @@ impl State {
                 raw.is_starting = false;
                 match result {
                     Ok(project) => {
+                        let preset = raw.preset.take().map(|file| file.path);
                         photo.name = name(&project.path());
                         let (state, selected) = (raw.state.clone(), raw.selected);
                         let editing = Editing::new(project, state, as_shot, selected);
                         photo.file = PhotoFile::Project(Box::new(editing));
+                        self.presets.used(preset);
                     }
                     // Nothing was edited yet, so nothing is lost without a project.
                     Err(_) if is_leaving => {}
@@ -860,14 +984,18 @@ impl State {
     pub fn due(&mut self, now: Instant) -> Vec<Action> {
         let room = physical_room(self.room, self.scale);
         let scroll = self.scroll.take_wanted().map(Action::ScrollStrip);
+        let list = self.presets.next_listing().then_some(Action::ListPresets);
+        let last = self.presets.next_to_remember().map(Action::RememberPreset);
+        let presets = list.into_iter().chain(last);
         let Some(photo) = &mut self.photo else {
-            return Vec::new();
+            return presets.collect();
         };
         let save = photo.editing_mut().and_then(Editing::next_save);
         let save = save.map(|save| Action::Save(photo.id, save));
         scroll
             .into_iter()
             .chain(save)
+            .chain(presets)
             .chain(photo.next_previews(room, now, &self.right_of_way))
             .collect()
     }
@@ -875,11 +1003,25 @@ impl State {
     /// The sensor stage was made again, and `last` is what was kept of it before. In the bar, the warnings about it are
     /// brought up to date. Those about noise are not added there while the user works: the controls that they
     /// concern have a note ([`noise_note`](Self::noise_note)), and a bar that comes and goes would move the photo.
+    /// Once the sensor stage is that of a preset that the photo was just given, all warnings are added.
     fn update_warnings(&mut self, last: Option<Arc<KeptStage>>) {
-        let developed = self
-            .photo
-            .as_ref()
-            .and_then(|photo| photo.developed.as_ref());
+        let Some(photo) = &mut self.photo else {
+            return;
+        };
+        let developed = photo.developed.as_ref();
+        if let Some(stage) = developed.map(|developed| &developed.stage)
+            && photo
+                .unchecked_stage
+                .take_if(|settings| settings == stage.settings())
+                .is_some()
+        {
+            let last = last.iter().flat_map(|last| warnings_of(last));
+            let now = warnings_of(stage);
+            let old: Vec<String> = last.chain(now.clone()).collect();
+            self.warnings.retain(|warning| !old.contains(warning));
+            self.warnings.extend(now);
+            return;
+        }
         let (Some(last), Some(developed)) = (last, developed) else {
             return;
         };
@@ -968,7 +1110,10 @@ impl State {
     /// panel, and shows the step that is selected then. `None` without a project.
     fn change(&mut self, change: impl FnOnce(&mut Editing)) -> Option<()> {
         self.menu = None;
-        if self.question().is_some() || self.export_panel().is_some() {
+        if self.question().is_some()
+            || self.preset_question().is_some()
+            || self.export_panel().is_some()
+        {
             return None;
         }
         let editing = self.editing_mut()?;
@@ -1084,10 +1229,15 @@ impl State {
             place,
             workers: Workers::in_background(&self.right_of_way).abandoned_by(&switch),
         };
+        let preset = match &photo.file {
+            PhotoFile::Raw(raw) => Some(raw.preset.clone()),
+            PhotoFile::Project(_) => None,
+        };
         self.exporting = Some(Exporting {
             photo: id,
             name: name(&export.place.path),
             switch,
+            preset,
         });
         Some(Action::Export(id, source, export))
     }
@@ -1096,6 +1246,10 @@ impl State {
     /// waited for this.
     fn export_ended(&mut self, export: &Exporting, result: Result<(), String>) -> Option<Action> {
         let is_cancelled = export.switch.is_abandoned();
+        if let (Ok(()), Some(preset)) = (&result, &export.preset) {
+            self.presets
+                .used(preset.as_ref().map(|file| file.path.clone()));
+        }
         match result {
             Ok(()) if is_cancelled => {
                 let words = "the export was finished before it could be canceled: ";
@@ -1121,7 +1275,8 @@ impl State {
             return false;
         };
         let is_starting = matches!(&photo.file, PhotoFile::Raw(raw) if raw.is_starting);
-        let is_busy = is_starting || self.is_choosing || self.is_leaving();
+        let is_idle = matches!(photo.preset_step, PresetStep::Idle);
+        let is_busy = is_starting || !is_idle || self.is_choosing || self.is_leaving();
         photo.developed.is_some()
             && self.exporting.is_none()
             && !is_busy
@@ -1151,7 +1306,7 @@ impl State {
         let PhotoFile::Raw(raw) = &mut photo.file else {
             return None;
         };
-        if raw.is_starting || self.is_choosing {
+        if raw.is_starting || self.is_choosing || !matches!(photo.preset_step, PresetStep::Idle) {
             return None;
         }
         raw.is_starting = true;
@@ -1203,6 +1358,9 @@ impl State {
         if self.exporting.is_some() {
             return None;
         }
+        if self.quitting.is_some() && self.presets.is_remembering() {
+            return None;
+        }
         match self.quitting.take() {
             Some(Quitting::Window) => return Some(Action::Quit),
             Some(Quitting::System) => return Some(Action::AnswerQuit(true)),
@@ -1229,52 +1387,53 @@ impl State {
     /// Makes this the open photo.
     fn show(&mut self, id: PhotoId, path: PathBuf, opened: Opened) -> Action {
         let name = name(&path);
-        let selected = |state: &PhotoState| match state.chain.edits.as_slice() {
-            [] => Step::SensorStage,
-            _ => Step::Edit(0),
-        };
-        let (file, state) = match opened.source {
+        let (file, state, is_raw) = match opened.source {
             Source::Raw { raw, project } => {
                 let state = PhotoState::starting(opened.sensor.calibration().highlight_room);
                 let raw = RawFile {
                     path,
                     raw,
                     project,
-                    selected: selected(&state),
+                    preset: None,
+                    selected: Step::first(&state),
                     state: state.clone(),
                     is_starting: false,
                     problem: None,
                 };
-                (PhotoFile::Raw(Box::new(raw)), state)
+                (PhotoFile::Raw(Box::new(raw)), state, true)
             }
             Source::Project { project, state } => {
                 let as_shot = light_as_shot(&opened.sensor);
-                let editing = Editing::new(project, state.clone(), as_shot, selected(&state));
-                (PhotoFile::Project(Box::new(editing)), state)
+                let editing = Editing::new(project, state.clone(), as_shot, Step::first(&state));
+                (PhotoFile::Project(Box::new(editing)), state, false)
             }
         };
         self.warnings.clear();
         self.scroll.show(Step::SensorStage, state.chain.edits.len());
-        let work = ExactWork {
-            sensor: Arc::clone(&opened.sensor),
-            stage: None,
-            look: Look::from(&state),
-            // The first preview comes from the finished image, once that tells how large it can be.
-            size: None,
-            left: None,
-        };
-        self.photo = Some(Photo {
+        let mut photo = Photo {
             id,
             name,
             file,
             sensor: opened.sensor,
+            has_begun: false,
             developed: None,
+            preset_step: PresetStep::Idle,
+            unchecked_stage: None,
             zoom: Zoom::default(),
             wipe: Wipe::default(),
             export_panel: None,
             labels: Labels::default(),
-        });
-        Action::Develop(id, work)
+        };
+        if !is_raw {
+            let develop = photo.develop();
+            self.photo = Some(photo);
+            return develop;
+        }
+        photo.preset_step = PresetStep::Starting;
+        self.photo = Some(photo);
+        self.presets.offer(None);
+        self.presets.refresh();
+        Action::ReadStartingPreset(id, self.presets.last().cloned())
     }
 
     /// The user wants to go on as before, with the project unsaved for now.
@@ -1377,11 +1536,16 @@ impl State {
     }
 
     /// What the opening panel shows. `None` unless a raw file without a project is open.
-    pub fn opening_panel(&self) -> Option<OpeningPanel> {
-        match &self.photo.as_ref()?.file {
+    pub fn opening_panel(&self) -> Option<OpeningPanel<'_>> {
+        let photo = self.photo.as_ref()?;
+        let is_idle = matches!(photo.preset_step, PresetStep::Idle);
+        match &photo.file {
             PhotoFile::Raw(raw) => Some(OpeningPanel {
+                presets: self.presets.items(),
+                preset: PresetItem::of(raw.preset.as_ref()),
+                presets_note: self.presets.note(),
+                can_start: is_idle && !raw.is_starting,
                 project: raw.project.clone(),
-                is_starting: raw.is_starting,
                 problem: raw.problem.clone(),
             }),
             PhotoFile::Project(_) => None,
@@ -1490,6 +1654,20 @@ impl PhotoFile {
 }
 
 impl Photo {
+    /// Begins to develop it as it is to look now.
+    fn develop(&mut self) -> Action {
+        self.has_begun = true;
+        let work = ExactWork {
+            sensor: Arc::clone(&self.sensor),
+            stage: None,
+            look: Look::from(self.file.state()),
+            // The first preview comes from the finished image, once that tells how large it can be.
+            size: None,
+            left: None,
+        };
+        Action::Develop(self.id, work)
+    }
+
     /// The project, if it has one.
     fn editing_mut(&mut self) -> Option<&mut Editing> {
         match &mut self.file {
@@ -1783,6 +1961,33 @@ pub(crate) mod tests {
         }
     }
 
+    /// Takes in that this file was read. A raw file then opens without a preset.
+    fn read(state: &mut State, id: PhotoId, opened: Opened) -> Option<Action> {
+        let action = state.handle(Event::Read(id, Ok(opened)));
+        without_preset(state, action)
+    }
+
+    /// If this action asks for the last preset used, answers that there is none, nor any in the presets folder, and gives
+    /// what to do then. Any other is given back.
+    fn without_preset(state: &mut State, action: Option<Action>) -> Option<Action> {
+        let Some(Action::ReadStartingPreset(id, _)) = action else {
+            return action;
+        };
+        assert!(state.presets.next_listing());
+        state.handle(Event::PresetsListed(Ok(PresetList::default())));
+        let starting = StartingPreset {
+            last: Ok(None),
+            preset: None,
+        };
+        state.handle(Event::StartingPresetRead(id, starting))
+    }
+
+    /// Takes in that the last preset used was kept, which must be due, and gives what to do then.
+    fn remember(state: &mut State) -> Option<Action> {
+        assert!(state.presets.next_to_remember().is_some());
+        state.handle(Event::PresetRemembered(Ok(())))
+    }
+
     /// The work that is due, without waiting for a clock.
     fn due(state: &mut State) -> Vec<Action> {
         state.due(Instant::now())
@@ -1826,7 +2031,7 @@ pub(crate) mod tests {
         state.handle(Event::Scale(2.0));
         state.handle(Event::Room(150.0, 150.0));
         let id = open(&mut state, "photos/first.raf")?;
-        let action = state.handle(Event::Read(id, Ok(raw_photo()?)));
+        let action = read(&mut state, id, raw_photo()?);
         let (develop, work) = developing(action)?;
         assert_eq!(develop, id);
         assert!(due(&mut state).is_empty());
@@ -1864,7 +2069,7 @@ pub(crate) mod tests {
         assert!(matches!(state.content(), Content::Empty));
         let id = open(&mut state, "photos/first.raf")?;
         assert!(matches!(state.content(), Content::Busy(words) if words == "Opening first.raf…"));
-        state.handle(Event::Read(id, Ok(raw_photo()?)));
+        read(&mut state, id, raw_photo()?);
         assert!(
             matches!(state.content(), Content::Busy(words) if words == "Developing first.raf…")
         );
@@ -1902,7 +2107,7 @@ pub(crate) mod tests {
         state.handle(Event::Room(100.0, 100.0));
         let late = due(&mut state);
         let second = open(&mut state, "second.raf")?;
-        let action = state.handle(Event::Read(second, Ok(raw_photo()?)));
+        let action = read(&mut state, second, raw_photo()?);
         assert_eq!(state.photo_name(), Some("second.raf"));
         assert!(state.warnings().is_empty());
         // Results for the first photo come too late.
@@ -1922,18 +2127,14 @@ pub(crate) mod tests {
         let mut state = State::new();
         let first = open(&mut state, "first.raf")?;
         let second = open(&mut state, "second.raf")?;
-        assert!(state.handle(Event::Read(first, Ok(raw_photo()?))).is_none());
+        assert!(read(&mut state, first, raw_photo()?).is_none());
         assert!(
             state
                 .handle(Event::Read(first, Err("late".into())))
                 .is_none()
         );
         assert!(state.error().is_none());
-        assert!(
-            state
-                .handle(Event::Read(second, Ok(raw_photo()?)))
-                .is_some()
-        );
+        assert!(read(&mut state, second, raw_photo()?).is_some());
         assert_eq!(state.photo_name(), Some("second.raf"));
         Ok(())
     }
@@ -1951,7 +2152,7 @@ pub(crate) mod tests {
         assert_eq!(path, Path::new("a/one.raf"));
         assert!(state.handle(Event::Dropped("a/two.raf".into())).is_none());
         assert!(state.handle(Event::Dropped("a/three.raf".into())).is_none());
-        state.handle(Event::Read(id, Ok(raw_photo()?)));
+        read(&mut state, id, raw_photo()?);
         let warning =
             "Only one file can be opened at a time, so these were left out: two.raf, three.raf.";
         assert_eq!(state.warnings(), [warning]);
@@ -2032,7 +2233,7 @@ pub(crate) mod tests {
         let mut state = State::new();
         let id = open(&mut state, "first.raf")?;
         assert!(state.handle(Event::Close).is_none());
-        assert!(state.handle(Event::Read(id, Ok(raw_photo()?))).is_none());
+        assert!(read(&mut state, id, raw_photo()?).is_none());
         assert!(matches!(state.content(), Content::Empty));
         Ok(())
     }
@@ -2100,7 +2301,7 @@ pub(crate) mod tests {
     fn test_handle_failure_while_developing_is_an_error() -> Result<(), Box<dyn StdError>> {
         let mut state = State::new();
         let id = open(&mut state, "first.raf")?;
-        state.handle(Event::Read(id, Ok(raw_photo()?)));
+        read(&mut state, id, raw_photo()?);
         state.handle(Event::Developed(id, Err("something went wrong".into())));
         assert_eq!(
             state.error().map(|error| error.file.as_str()),
@@ -2111,6 +2312,7 @@ pub(crate) mod tests {
     }
 
     mod exporting;
+    mod presets;
     mod previews;
     mod projects;
     mod sensor_stage;

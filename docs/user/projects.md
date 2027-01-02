@@ -11,6 +11,7 @@ number. Whoever gets the project can read that.
 
 With a raw file open, the area beside the photo shows:
 
+- **Preset** – [which preset](presets.md#using-presets-in-the-window) the photo is shown with. The project starts with the one chosen here.
 - **Start project** – saves a new project in the raw file's folder. That of `DSCF0001.RAF` is called `DSCF0001.cahun`, or
   `DSCF0001-2.cahun` if that name is taken. No file is replaced.
 - **Carry on with** and the project's name, if the folder already holds a project called after the raw file. It opens that one, with the
@@ -42,8 +43,8 @@ the steps, but not change them.
 ## Undo
 
 **Undo** (Cmd+Z) takes back your last change, and **Redo** (Shift+Cmd+Z) makes it again. Both are also in the **Edit** menu. Each
-change counts as one: a slider, or a point of a tone curve, moved and let go, a number entered, a gray place picked, or an edit added,
-moved, removed, or turned on or off. Cahun selects the step that changes.
+change counts as one: a slider, or a point of a tone curve, moved and let go, a number entered, a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project),
+or an edit added, moved, removed, or turned on or off. Cahun selects the step that changes.
 
 - You can go back to how the photo was when you opened it. Once you close it, its earlier changes can no longer be undone.
 - If you make another change after undoing, what you undid cannot be redone.

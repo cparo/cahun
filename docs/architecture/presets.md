@@ -97,8 +97,9 @@ removed edit, setting, method or version, a wrong type, a value out of range, or
 - When the TOML is invalid, only the first error on each line must be listed. An edit's settings must not be checked when its
   version is unknown.
 - The command line must create no image and fail.
-- The window must ask whether to skip every faulty edit or not use the preset. Skipping a faulty sensor stage setting uses its
-  default. Where a newer version of a removed one exists, using it must be a third choice.
+- The window must ask whether to skip every faulty edit or not use the preset. An edit with any mistake is skipped whole. A sensor stage
+  setting with any mistake uses its default whole, and so does a faulty export setting. Where a newer version of a removed one exists, using it must be a third choice.
+- The window may list only the first 200 mistakes, and must then say how many more there are.
 - Not using a preset must return to the previous choice in the [opening panel](window.md#opening-panel), or to "None" when the
   photo is just being opened. In an open project it must change nothing.
 - For invalid TOML, a newer `format_version` or a file over the limits, the preset must not be used, and the error must say why.
@@ -106,7 +107,8 @@ removed edit, setting, method or version, a wrong type, a value out of range, or
 
 ([ADR-0055](../adrs/0055-a-mistake-in-a-preset-stops-the-command-line-and.md), [ADR-0058](../adrs/0058-a-released-edit-setting-or-version-may-be-removed.md),
 [ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md),
-[ADR-0112](../adrs/0112-presets-are-read-setting-by-setting-without-serde.md))
+[ADR-0112](../adrs/0112-presets-are-read-setting-by-setting-without-serde.md),
+[ADR-0148](../adrs/0148-skipping-a-preset-s-mistakes-drops-faulty-edits.md))
 
 ## Fallbacks
 
@@ -123,9 +125,14 @@ standard error or in the window. The command line must still succeed.
 ## Presets folder
 
 On macOS the presets folder is `~/Library/Application Support/Cahun/Presets`. "Save Preset…" must suggest it, and "Show Presets
-Folder" must open it in the Finder. A preset kept anywhere else must work the same.
+Folder" must open it in the Finder, and create it first if there is none. A preset kept anywhere else must work the same.
 
-([ADR-0095](../adrs/0095-presets-are-listed-from-one-folder.md))
+- Every visible file whose name ends in `.toml` must be listed, up to 1,000 of them among the folder's first 10,000 entries. If some are left
+  out, the window must say so.
+- Listing must open no file, and must not hold up the window. The folder must be read again each time the selector opens.
+
+([ADR-0095](../adrs/0095-presets-are-listed-from-one-folder.md),
+[ADR-0149](../adrs/0149-the-list-of-presets-has-limits-and-the-finder.md))
 
 ## Applying a preset to an open project
 

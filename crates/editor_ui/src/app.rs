@@ -118,6 +118,15 @@ impl App {
                 Task::perform(self.files.choose_place(&suggested), chosen)
             }
             Action::Read(id, path) => work::read(id, path, &self.files),
+            Action::ReadStartingPreset(id, last) => work::starting_preset(id, last, &self.files),
+            Action::ChoosePreset(id, is_in_folder) => {
+                let chosen = move |path| Event::PresetChosen(id, path);
+                Task::perform(self.files.choose_preset(is_in_folder), chosen)
+            }
+            Action::ReadPreset(id, path) => work::preset(id, path, &self.files),
+            Action::ListPresets => work::presets(&self.files),
+            Action::RememberPreset(preset) => work::remember(preset, &self.files),
+            Action::ShowPresetsFolder => work::show_presets_folder(&self.files),
             Action::Develop(id, work) => work::develop(id, work),
             Action::MakeQuick(id, ticket, work) => work::quick(id, ticket, work),
             Action::MakeExact(id, ticket, work, switch) => work::exact(id, ticket, work, &switch),
