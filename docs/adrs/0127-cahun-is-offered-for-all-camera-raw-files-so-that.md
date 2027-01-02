@@ -1,7 +1,7 @@
 # ADR-0127 — Cahun is offered for all camera raw files so that it does not take over RAF files
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #112
 - **Architecture:** [App bundle](../architecture/releases.md#app-bundle)
