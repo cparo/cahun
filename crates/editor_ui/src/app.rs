@@ -125,6 +125,11 @@ impl App {
             Action::MakeLeft(id, ticket, work, switch) => work::left(id, ticket, work, &switch),
             Action::Start(id, raw, state, place) => work::start(id, raw, state, place),
             Action::Save(id, save) => work::save(id, save),
+            Action::ChooseExport(id, photo, format) => {
+                let chosen = move |place| Event::ExportPlaceChosen(id, place);
+                Task::perform(self.files.choose_export(&photo, format), chosen)
+            }
+            Action::Export(id, photo, export) => work::export(id, photo, export),
             Action::ScrollStrip(place) => return strip_view::scroll_to(place),
             Action::Quit => return iced::exit(),
             Action::AnswerQuit(may_quit) => {
@@ -201,6 +206,7 @@ fn shortcut(event: &keyboard::Event) -> Option<Event> {
     }
     match (sign, *physical_key) {
         ('o', _) => Some(Event::ChooseFile),
+        ('e', _) => Some(Event::ExportAsked),
         ('s', _) => Some(Event::Save),
         ('w', _) => Some(Event::Close),
         ('+' | '=', _) => Some(Event::ZoomStepped(true)),
@@ -273,6 +279,10 @@ mod tests {
         assert!(matches!(
             letter("s", Code::KeyS, command),
             Some(Event::Save)
+        ));
+        assert!(matches!(
+            letter("e", Code::KeyE, command),
+            Some(Event::ExportAsked)
         ));
         // The same key with a Cyrillic layout.
         assert!(matches!(

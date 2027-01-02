@@ -11,9 +11,12 @@ All image processing must run on the processor, in `editor_core`. The graphics p
 - A step must not return before all of its threads have ended.
 - Work that is abandoned must give an error and no image. It stops as soon as the pieces already started are done.
 - Processing must not run on the window's own thread.
+- Long work that the user does not wait for, such as an [export](export.md#exporting-from-the-window), must leave half of the cores
+  free, and must wait between two pieces of work while a quick preview is made (`Workers::in_background`, `RightOfWay`).
 
 ([ADR-0067](../adrs/0067-all-image-processing-runs-on-the-processor.md),
-[ADR-0130](../adrs/0130-each-step-starts-its-own-threads-and-can-be.md))
+[ADR-0130](../adrs/0130-each-step-starts-its-own-threads-and-can-be.md),
+[ADR-0145](../adrs/0145-an-export-starts-from-the-sensor-values-on-half-of.md))
 
 ## Quick and exact previews
 
@@ -58,7 +61,7 @@ While a control moves, the window must show a quick preview. When an adjustment 
 plus sharpening and another exposure edit, moved by the window's own controls ([numbers](window.md#controls-of-numbers), [tone curve](window.md#tone-curve-editor)),
 from a new setting to the picture that the graphics processor gets, both at fit and at 100%, each with and without the
 [wipe](window.md#wipe). It is the test of [Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on
-the reference machine after a change that could slow the previews. A new setting must be added to it. Photos used for it must stay out of the repository.
+the reference machine after a change that could slow the previews. A new setting must be added to it. With `--while-exporting` before the photo, it measures the same during exports. Photos used for it must stay out of the repository.
 
 ([ADR-0070](../adrs/0070-the-100-ms-rule-allows-an-approximate-preview-and.md))
 

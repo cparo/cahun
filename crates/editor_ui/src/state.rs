@@ -6,17 +6,21 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use editor_core::develop::Warning;
+use editor_core::export::{ChromaSubsampling, ExportFormat};
 use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State as PhotoState, Step};
 use editor_core::white_balance::Light;
-use editor_core::workers::AbandonSwitch;
+use editor_core::workers::{AbandonSwitch, RightOfWay, Workers};
 
 use crate::curve_pointer::Place;
 use crate::editing::{Editing, Save};
-use crate::files::{Opened, Project, RawPhoto, SaveError, Source, StartError};
+use crate::exporting::{ExportPanel, Exporting};
+use crate::files::{
+    Export, ExportPlace, OpenPhoto, Opened, Project, RawPhoto, SaveError, Source, StartError,
+};
 use crate::kinds::{self, NewEdit};
 use crate::numbers::Number;
 use crate::picture::Picture;
@@ -155,6 +159,22 @@ pub enum Event {
     CloseWithoutSaving,
     /// The user wants none of the ways to go on that were offered.
     QuestionCancelled,
+    /// The user wants to export the photo, and first sees the panel with the settings for that.
+    ExportAsked,
+    /// The user chose this format in the export panel.
+    FormatChosen(ExportFormat),
+    /// The user chose how much detail in colors JPEG files keep.
+    SubsamplingChosen(ChromaSubsampling),
+    /// The user is done with the export panel, and wants to say where the export goes.
+    ExportPlaceAsked,
+    /// The dialog for that was closed, with the place chosen in it, if any.
+    ExportPlaceChosen(PhotoId, Option<ExportPlace>),
+    /// The user wants nothing more of the export panel.
+    ExportPanelClosed,
+    /// The user does not want the export that is running.
+    ExportCancelled,
+    /// The export has ended, or says why there is none.
+    Exported(PhotoId, Result<(), String>),
     /// The user wants to see the photo at this level.
     ZoomedTo(Level),
     /// The user wants to see it at the next larger level, or else the next smaller one.
@@ -198,6 +218,11 @@ pub enum Action {
     Start(PhotoId, Arc<dyn RawPhoto>, PhotoState, Option<PathBuf>),
     /// Save the project: [`Event::Saved`].
     Save(PhotoId, Save),
+    /// Show the system's dialog for where to export the photo from this file, in this format:
+    /// [`Event::ExportPlaceChosen`].
+    ChooseExport(PhotoId, PathBuf, ExportFormat),
+    /// Export the photo: [`Event::Exported`].
+    Export(PhotoId, Arc<dyn OpenPhoto>, Export),
     /// Scroll the strip to this place, in logical pixels: [`Event::StripScrolled`].
     ScrollStrip(f32),
     /// Close the window, which ends the program.
@@ -231,6 +256,10 @@ pub struct State {
     is_closing: bool,
     /// Who ends the program once nothing is pending, if the program is to end.
     quitting: Option<Quitting>,
+    /// The export that is running, if any.
+    exporting: Option<Exporting>,
+    /// Quick previews have it, and exports wait meanwhile.
+    right_of_way: RightOfWay,
     /// How many saves have succeeded.
     saves: u64,
     /// The width and height of the area for the photo, in logical pixels.
@@ -273,6 +302,8 @@ struct Photo {
     zoom: Zoom,
     /// Where the line of the wipe is, also while it is hidden.
     wipe: Wipe,
+    /// The export panel, while it is shown.
+    export_panel: Option<ExportPanel>,
 }
 
 /// What is kept of a photo once it is developed.
@@ -338,24 +369,35 @@ pub struct Question {
     pub is_leaving: bool,
 }
 
-/// A file that could not be opened, or given a project.
+/// What could not be done with a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// It could not be opened.
+    Opening,
+    /// It is open, and no project could be started for it.
+    Starting,
+    /// It was to be the image file of an export, and was not created.
+    Exporting,
+}
+
+/// Something that could not be done with a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     /// The name of the file.
     pub file: String,
     /// What is wrong, as a whole sentence.
     pub problem: String,
-    /// Whether the file is open, and no project could be started for it.
-    pub is_open: bool,
+    /// What could not be done.
+    pub failure: Failure,
 }
 
 impl Error {
-    /// This problem with opening a file, worded to follow other words.
-    fn new(file: String, problem: &str) -> Self {
+    /// This problem with a file, worded to follow other words.
+    fn new(failure: Failure, file: String, problem: &str) -> Self {
         Self {
             file,
             problem: sentence(problem),
-            is_open: false,
+            failure,
         }
     }
 }
@@ -407,6 +449,8 @@ impl State {
             is_pulled: false,
             is_closing: false,
             quitting: None,
+            exporting: None,
+            right_of_way: RightOfWay::default(),
             saves: 0,
             room: (0.0, 0.0),
             scale: 1.0,
@@ -473,6 +517,12 @@ impl State {
                 }
                 if self.question().is_some() {
                     self.cancel_question();
+                } else if let Some(photo) = self.photo.as_mut()
+                    && let Some(panel) = &mut photo.export_panel
+                {
+                    if !panel.clear_typed() {
+                        photo.export_panel = None;
+                    }
                 } else if self.error.take().is_none() {
                     let editing = self.editing_mut()?;
                     if !editing.cancel_picker() && !editing.clear_typed() {
@@ -489,7 +539,8 @@ impl State {
                         return self.leave();
                     }
                     Err(problem) => {
-                        self.error = Some(Error::new(name(&opening.path), &problem));
+                        self.error =
+                            Some(Error::new(Failure::Opening, name(&opening.path), &problem));
                         self.opening = None;
                     }
                 }
@@ -512,7 +563,7 @@ impl State {
                     }
                     Err(problem) => {
                         // A project that was changed already is saved first.
-                        let error = Error::new(photo.name.clone(), &problem);
+                        let error = Error::new(Failure::Opening, photo.name.clone(), &problem);
                         self.is_closing = true;
                         let next = self.leave();
                         self.error = Some(error);
@@ -614,10 +665,8 @@ impl State {
                         return self.choose_place();
                     }
                     Err(StartError::Other(problem)) => {
-                        self.error = Some(Error {
-                            is_open: true,
-                            ..Error::new(photo.name.clone(), &problem)
-                        });
+                        let name = photo.name.clone();
+                        self.error = Some(Error::new(Failure::Starting, name, &problem));
                     }
                 }
                 return self.leave();
@@ -630,16 +679,29 @@ impl State {
                     PhotoFile::Project(editing) => editing.save_at(place),
                 }
             }
+            Event::NumberMoved(Number::JpegQuality, place) => {
+                self.export_panel_mut()?.move_quality(place);
+            }
             Event::NumberMoved(number, place) => self.editing_mut()?.move_number(number, place),
             Event::AdjustmentFinished => {
+                self.keep_export_settings();
                 let editing = self.editing_mut()?;
                 // A key that ends the movement of a slider does not let go of a curve.
                 if !editing.is_holding_curve() {
                     editing.finish();
                 }
             }
+            Event::NumberTyped(Number::JpegQuality, text) => {
+                self.export_panel_mut()?.type_quality(text);
+            }
             Event::NumberTyped(number, text) => self.editing_mut()?.type_number(number, text),
-            Event::NumberEntered => self.editing_mut()?.enter_typed(),
+            Event::NumberEntered => match self.export_panel_mut() {
+                Some(panel) => {
+                    panel.enter_typed();
+                    self.keep_export_settings();
+                }
+                None => self.editing_mut()?.enter_typed(),
+            },
             Event::HotPixelsFixed(enabled) => {
                 self.change(|editing| editing.fix_hot_pixels(enabled))?;
             }
@@ -680,7 +742,10 @@ impl State {
             Event::EditEnabled(enabled) => self.change(|editing| editing.enable_edit(enabled))?,
             Event::Undo => self.change(Editing::undo)?,
             Event::UndoTyping => {
-                self.editing_mut()?.clear_typed();
+                match self.export_panel_mut() {
+                    Some(panel) => panel.clear_typed(),
+                    None => self.editing_mut()?.clear_typed(),
+                };
             }
             Event::Redo => self.change(Editing::redo)?,
             Event::Save => {
@@ -712,6 +777,36 @@ impl State {
                 }
             }
             Event::QuestionCancelled => self.cancel_question(),
+            Event::ExportAsked => {
+                self.menu = None;
+                if self.can_export() {
+                    self.finish_adjustments();
+                    let photo = self.photo.as_mut()?;
+                    photo.export_panel = Some(ExportPanel::new(photo.file.state().export));
+                }
+            }
+            Event::FormatChosen(format) => {
+                self.export_panel_mut()?.choose_format(format);
+                self.keep_export_settings();
+            }
+            Event::SubsamplingChosen(subsampling) => {
+                self.export_panel_mut()?.choose_subsampling(subsampling);
+                self.keep_export_settings();
+            }
+            Event::ExportPlaceAsked => return self.choose_export(),
+            Event::ExportPlaceChosen(id, place) => {
+                self.is_choosing = false;
+                return self.export(id, place?);
+            }
+            Event::ExportPanelClosed => {
+                self.finish_adjustments();
+                self.photo.as_mut()?.export_panel = None;
+            }
+            Event::ExportCancelled => self.exporting.as_ref()?.switch.abandon(),
+            Event::Exported(id, result) => {
+                let export = self.exporting.take_if(|export| export.photo == id)?;
+                return self.export_ended(&export, result);
+            }
             Event::ZoomedTo(level) => {
                 self.menu = None;
                 self.zoom(|zoom, full, room| zoom.zoom_to(level, full, room))?;
@@ -752,7 +847,7 @@ impl State {
         scroll
             .into_iter()
             .chain(save)
-            .chain(photo.next_previews(room, now))
+            .chain(photo.next_previews(room, now, &self.right_of_way))
             .collect()
     }
 
@@ -848,11 +943,11 @@ impl State {
         self.photo.as_mut()?.editing_mut()
     }
 
-    /// Changes the open project's edits as the user asked, unless they are first to answer a question, and shows the
-    /// step that is selected then. `None` without a project.
+    /// Changes the open project's edits as the user asked, unless they are first to answer a question or are in the export
+    /// panel, and shows the step that is selected then. `None` without a project.
     fn change(&mut self, change: impl FnOnce(&mut Editing)) -> Option<()> {
         self.menu = None;
-        if self.question().is_some() {
+        if self.question().is_some() || self.export_panel().is_some() {
             return None;
         }
         let editing = self.editing_mut()?;
@@ -908,9 +1003,125 @@ impl State {
 
     /// Counts a control that still moves, and a value that was typed, as finished, since the photo may close.
     fn finish_adjustments(&mut self) {
+        if let Some(panel) = self.export_panel_mut() {
+            panel.enter_typed();
+            self.keep_export_settings();
+        }
         if let Some(editing) = self.editing_mut() {
             editing.enter_typed();
         }
+    }
+
+    fn export_panel_mut(&mut self) -> Option<&mut ExportPanel> {
+        self.photo.as_mut()?.export_panel.as_mut()
+    }
+
+    /// Takes the settings in the export panel for the photo, if the panel is shown.
+    fn keep_export_settings(&mut self) {
+        if let Some(photo) = &mut self.photo
+            && let Some(panel) = &photo.export_panel
+        {
+            match &mut photo.file {
+                PhotoFile::Raw(raw) => raw.state.export = *panel.settings(),
+                PhotoFile::Project(editing) => editing.set_export(*panel.settings()),
+            }
+        }
+    }
+
+    /// Lets the user choose where the export goes, unless a setting in the panel is not allowed.
+    fn choose_export(&mut self) -> Option<Action> {
+        let is_right = self.export_panel_mut()?.enter_typed();
+        self.keep_export_settings();
+        if !is_right || self.exporting.is_some() || self.is_leaving() {
+            return None;
+        }
+        let photo = self.photo.as_ref()?;
+        let path = match &photo.file {
+            PhotoFile::Raw(raw) => raw.path.clone(),
+            PhotoFile::Project(editing) => editing.project().path(),
+        };
+        // A second dialog would only cover the first.
+        let is_first = !std::mem::replace(&mut self.is_choosing, true);
+        is_first.then(|| Action::ChooseExport(photo.id, path, photo.file.state().export.format))
+    }
+
+    /// Starts to export the photo as it is now.
+    fn export(&mut self, id: PhotoId, place: ExportPlace) -> Option<Action> {
+        if self.exporting.is_some() {
+            return None;
+        }
+        let photo = self.photo.as_mut().filter(|photo| photo.id == id)?;
+        photo.export_panel = None;
+        let source: Arc<dyn OpenPhoto> = match &photo.file {
+            PhotoFile::Raw(raw) => Arc::<dyn RawPhoto>::clone(&raw.raw),
+            PhotoFile::Project(editing) => Arc::<dyn Project>::clone(editing.project()),
+        };
+        let switch = AbandonSwitch::default();
+        let export = Export {
+            sensor: Arc::clone(&photo.sensor),
+            state: photo.file.state().clone(),
+            place,
+            workers: Workers::in_background(&self.right_of_way).abandoned_by(&switch),
+        };
+        self.exporting = Some(Exporting {
+            photo: id,
+            name: name(&export.place.path),
+            switch,
+        });
+        Some(Action::Export(id, source, export))
+    }
+
+    /// This export has ended. If it failed, the user has to know, so the photo stays open. Otherwise it closes now if it
+    /// waited for this.
+    fn export_ended(&mut self, export: &Exporting, result: Result<(), String>) -> Option<Action> {
+        let is_cancelled = export.switch.is_abandoned();
+        match result {
+            Ok(()) if is_cancelled => {
+                let words = "the export was finished before it could be canceled: ";
+                self.warnings.push(format!("{words}{}", export.name));
+            }
+            Err(problem) if !is_cancelled => {
+                let name = export.name.clone();
+                self.error = Some(Error::new(Failure::Exporting, name, &problem));
+                let is_system = self.quitting == Some(Quitting::System);
+                if self.is_leaving() {
+                    self.cancel_question();
+                }
+                return is_system.then_some(Action::AnswerQuit(false));
+            }
+            _ => {}
+        }
+        self.leave()
+    }
+
+    /// Whether the user can export the photo now.
+    pub fn can_export(&self) -> bool {
+        let Some(photo) = &self.photo else {
+            return false;
+        };
+        let is_starting = matches!(&photo.file, PhotoFile::Raw(raw) if raw.is_starting);
+        let is_busy = is_starting || self.is_choosing || self.is_leaving();
+        photo.developed.is_some()
+            && self.exporting.is_none()
+            && !is_busy
+            && self.question().is_none()
+    }
+
+    /// The export panel, while it is shown.
+    pub fn export_panel(&self) -> Option<&ExportPanel> {
+        self.photo.as_ref()?.export_panel.as_ref()
+    }
+
+    /// What to say about the export that is running, if any, and whether it can still be canceled.
+    pub fn export_sign(&self) -> Option<(&'static str, bool)> {
+        let export = self.exporting.as_ref()?;
+        Some(if export.switch.is_abandoned() {
+            ("Canceling the export…", false)
+        } else if self.is_leaving() {
+            ("Finishing the export…", true)
+        } else {
+            ("Exporting the photo…", true)
+        })
     }
 
     /// Starts a project for the raw file, at this place if there is one.
@@ -967,6 +1178,9 @@ impl State {
                 });
             }
             _ => {}
+        }
+        if self.exporting.is_some() {
+            return None;
         }
         match self.quitting.take() {
             Some(Quitting::Window) => return Some(Action::Quit),
@@ -1036,6 +1250,7 @@ impl State {
             developed: None,
             zoom: Zoom::default(),
             wipe: Wipe::default(),
+            export_panel: None,
         });
         Action::Develop(id, work)
     }
@@ -1266,8 +1481,8 @@ impl Photo {
         look?.after(self.file.selected())
     }
 
-    /// The previews to make now for an area of this size, in physical pixels.
-    fn next_previews(&mut self, room: Size, now: Instant) -> Vec<Action> {
+    /// The previews to make now for an area of this size, in physical pixels. The quick ones get this right of way.
+    fn next_previews(&mut self, room: Size, now: Instant, first: &RightOfWay) -> Vec<Action> {
         let left = self.left_look();
         let Some(developed) = &mut self.developed else {
             return Vec::new();
@@ -1319,6 +1534,7 @@ impl Photo {
                     view,
                     is_half,
                     room: for_reduced,
+                    right_of_way: first.clone(),
                 };
                 Some(Action::MakeQuick(self.id, ticket, work))
             }
@@ -1426,7 +1642,6 @@ pub(crate) mod tests {
     use editor_core::sensor::{
         AspectRatio, Calibration, Crop, FilterColor, FilterLayout, TILE, Turn, WhiteBalance,
     };
-    use editor_core::workers::Workers;
 
     use super::*;
     use crate::editing::tests::NoProject;
@@ -1434,6 +1649,12 @@ pub(crate) mod tests {
     /// A raw file that never gives a project.
     #[derive(Debug)]
     struct NoRaw;
+
+    impl OpenPhoto for NoRaw {
+        fn export(&self, _export: &Export) -> Result<(), String> {
+            Err("not here".to_owned())
+        }
+    }
 
     impl RawPhoto for NoRaw {
         fn start_project(
@@ -1861,6 +2082,7 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    mod exporting;
     mod previews;
     mod projects;
     mod sensor_stage;

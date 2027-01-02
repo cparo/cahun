@@ -1,10 +1,12 @@
-//! The controls of the selected step, beside the photo. They know nothing of the strip.
+//! The controls of the selected step, beside the photo, and those of the export panel. They know nothing of the strip.
 
 use editor_core::edit::EditKind;
+use editor_core::export::{ChromaSubsampling, ExportFormat};
 use editor_core::histogram::Histogram;
 use editor_core::tone_curve::ToneCurve;
 use iced::widget::{
-    button, column, container, row, scrollable, shader, slider, space, text, text_input, toggler,
+    button, center, column, container, opaque, radio, row, scrollable, shader, slider, space, text,
+    text_input, toggler,
 };
 use iced::{Center, Element, Fill, Left, Right};
 
@@ -13,6 +15,7 @@ use crate::curve_changes::{allow_falling, is_between, join_handles};
 use crate::curve_pointer::{MARGIN, STOP, WIDGET};
 use crate::curve_view::CurveView;
 use crate::editing::Editing;
+use crate::exporting::ExportPanel;
 use crate::kinds;
 use crate::numbers::Number;
 use crate::state::Event;
@@ -23,6 +26,9 @@ const PADDING: f32 = 16.0;
 /// The width of the area beside the photo: as much as the grid of a tone curve needs. It is the same for every step, so
 /// that the photo keeps its size.
 const PANEL_WIDTH: f32 = WIDGET + 2.0 * PADDING;
+
+/// The most width of the export panel.
+const EXPORT_PANEL_WIDTH: f32 = 440.0;
 
 /// What is beside the photo. It scrolls if it is too long for the window.
 pub fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
@@ -203,9 +209,25 @@ fn white_balance(editing: &Editing) -> Element<'_, Message> {
     .into()
 }
 
-/// The field of a setting that is a number, and its slider if it has one.
+/// The field of a setting of the selected step that is a number, and its slider if it has one.
 fn number(editing: &Editing, number: Number) -> Element<'_, Message> {
     let value = editing.value(number).unwrap_or(number.setting().default);
+    number_controls(
+        number,
+        value,
+        &editing.text(number),
+        editing.problem_with(number),
+    )
+}
+
+/// The field of this number, which shows `shown`, and its slider if it has one. Below them is what is wrong with what
+/// was entered, if anything.
+fn number_controls<'a>(
+    number: Number,
+    value: f32,
+    shown: &str,
+    problem: Option<String>,
+) -> Element<'a, Message> {
     let slider = || {
         let slider = slider(number.places(), number.place(value), move |place| {
             Message::State(Event::NumberMoved(number, place))
@@ -214,7 +236,7 @@ fn number(editing: &Editing, number: Number) -> Element<'_, Message> {
         slider.on_release(Message::State(Event::AdjustmentFinished))
     };
     let slider = number.has_slider().then(slider);
-    let field = text_input("", &editing.text(number))
+    let field = text_input("", shown)
         .id(number.field())
         .on_input(move |text| Message::State(Event::NumberTyped(number, text)))
         .on_submit(Message::State(Event::NumberEntered))
@@ -224,10 +246,75 @@ fn number(editing: &Editing, number: Number) -> Element<'_, Message> {
         field,
         number.unit().map(text)
     ];
-    let problem = editing.problem_with(number).map(text);
-    column![heading.spacing(8).align_y(Center), slider, problem]
-        .spacing(8)
-        .into()
+    column![
+        heading.spacing(8).align_y(Center),
+        slider,
+        problem.map(text)
+    ]
+    .spacing(8)
+    .into()
+}
+
+/// The export panel, which covers the window until it is closed.
+pub fn export_panel(panel: &ExportPanel) -> Element<'_, Message> {
+    let settings = panel.settings();
+    let format = |words, format| {
+        let chosen = Some(settings.format);
+        radio(words, format, chosen, |format| {
+            Message::State(Event::FormatChosen(format))
+        })
+    };
+    let formats = column![
+        format("JPEG, to share or print", ExportFormat::Jpeg),
+        format(
+            "TIFF, 16-bit, to edit in another program",
+            ExportFormat::Tiff
+        ),
+    ];
+    let of_format = match settings.format {
+        ExportFormat::Jpeg => jpeg_settings(panel),
+        ExportFormat::Tiff => note("TIFF files have no settings."),
+    };
+    let metadata = note(
+        "No metadata will be included: no date, place, camera or name. The file holds only the picture and its color \
+         profile.",
+    );
+    let close = button("Close")
+        .style(button::secondary)
+        .on_press(Message::State(Event::ExportPanelClosed));
+    let export = button("Export…").on_press(Message::State(Event::ExportPlaceAsked));
+    let buttons = row![space().width(Fill), close, export].spacing(8);
+    let content = column![
+        text("Export").size(18),
+        formats.spacing(8),
+        of_format,
+        metadata,
+        buttons,
+    ];
+    let content = container(content.spacing(16)).padding(20).width(Fill);
+    let panel = container(scrollable(content)).max_width(EXPORT_PANEL_WIDTH);
+    opaque(center(panel.style(container::bordered_box)).padding(12))
+}
+
+/// The settings of JPEG files.
+fn jpeg_settings(panel: &ExportPanel) -> Element<'_, Message> {
+    let quality = number_controls(
+        Number::JpegQuality,
+        panel.quality(),
+        &panel.text(),
+        panel.problem(),
+    );
+    let chosen = Some(panel.settings().jpeg.chroma_subsampling);
+    let choices = ChromaSubsampling::ALL.map(|choice| {
+        let choose = |choice| Message::State(Event::SubsamplingChosen(choice));
+        radio(choice.name(), choice, chosen, choose).into()
+    });
+    let subsampling = column![
+        text("Chroma subsampling"),
+        row(choices).spacing(20),
+        note("4:4:4 keeps all detail in colors. Each one after it makes a smaller file."),
+    ];
+    column![quality, subsampling.spacing(8)].spacing(16).into()
 }
 
 /// Something worth knowing about the controls above it.

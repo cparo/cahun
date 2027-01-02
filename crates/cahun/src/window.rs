@@ -6,13 +6,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
 use edit_files::{ProjectError, SavedProject};
+use editor_core::export::ExportFormat;
 use editor_core::metadata::Metadata;
 use editor_core::sensor::SensorValues;
 use editor_core::state::State;
-use editor_ui::{Choice, Files, Opened, Project, RawPhoto, SaveError, Source, StartError};
+use editor_ui::{
+    Choice, Export, ExportChoice, Files, OpenPhoto, Opened, Project, RawPhoto, SaveError, Source,
+    StartError,
+};
 use rfd::AsyncFileDialog;
 
 use crate::develop::is_project;
+use crate::export::{self, OpenFiles};
 use crate::platform::Platform;
 
 /// Shows the window until the user closes it, with the photo in the file `photo` if there is one.
@@ -21,7 +26,7 @@ pub fn open(photo: Option<PathBuf>) -> Result<()> {
 }
 
 /// The system's files and dialogs.
-struct SystemFiles;
+pub struct SystemFiles;
 
 impl Files for SystemFiles {
     fn choose_photo(&self) -> Choice {
@@ -32,16 +37,22 @@ impl Files for SystemFiles {
     }
 
     fn choose_place(&self, suggested: &Path) -> Choice {
-        let suggested = std::path::absolute(suggested).unwrap_or_else(|_| suggested.to_owned());
-        let mut dialog = AsyncFileDialog::new().add_filter("Cahun projects", &[PROJECT_EXTENSION]);
-        if let Some(name) = suggested.file_name() {
-            dialog = dialog.set_file_name(name.to_string_lossy());
-        }
-        if let Some(folder) = suggested.parent() {
-            dialog = dialog.set_directory(folder);
-        }
-        let chosen = dialog.save_file();
+        let chosen = save_dialog(suggested)
+            .add_filter("Cahun projects", &[PROJECT_EXTENSION])
+            .save_file();
         Box::pin(async move { chosen.await.map(|file| file.path().to_owned()) })
+    }
+
+    fn choose_export(&self, photo: &Path, format: ExportFormat) -> ExportChoice {
+        let suggested = photo.with_file_name(export::suggested_name(photo, format));
+        let chosen = save_dialog(&suggested)
+            .add_filter("Images", &image_export::endings(format))
+            .save_file();
+        Box::pin(async move {
+            chosen
+                .await
+                .map(|file| export::chosen(file.path().to_owned()))
+        })
     }
 
     fn read_photo(&self, path: &Path) -> Result<Opened, String> {
@@ -51,7 +62,7 @@ impl Files for SystemFiles {
                 sensor: Arc::clone(&project.project().sensor),
                 source: Source::Project {
                     state: project.project().state.clone(),
-                    project: Arc::new(OpenProject::from(project)),
+                    project: Arc::new(OpenProject::new(project, &OpenFiles::default())),
                 },
             });
         }
@@ -64,6 +75,7 @@ impl Files for SystemFiles {
             source: Source::Raw {
                 raw: Arc::new(RawFile {
                     path: path.to_owned(),
+                    files: OpenFiles::default().and_raw(path),
                     sensor,
                     metadata: metadata.map_err(words),
                 }),
@@ -71,6 +83,19 @@ impl Files for SystemFiles {
             },
         })
     }
+}
+
+/// The system's dialog for where to save a file, which offers the place `suggested` first.
+fn save_dialog(suggested: &Path) -> AsyncFileDialog {
+    let suggested = std::path::absolute(suggested).unwrap_or_else(|_| suggested.to_owned());
+    let mut dialog = AsyncFileDialog::new();
+    if let Some(name) = suggested.file_name() {
+        dialog = dialog.set_file_name(name.to_string_lossy());
+    }
+    if let Some(folder) = suggested.parent() {
+        dialog = dialog.set_directory(folder);
+    }
+    dialog
 }
 
 /// How the name of a project ends.
@@ -96,6 +121,8 @@ fn project_place(place: &Path) -> (PathBuf, bool) {
 /// What was read from a raw file. The file itself is not needed any more.
 struct RawFile {
     path: PathBuf,
+    /// The same file, which an export must not replace.
+    files: OpenFiles,
     sensor: Arc<SensorValues>,
     /// What the raw file says about the photo, or why that could not be read.
     metadata: Result<Metadata, String>,
@@ -106,6 +133,12 @@ impl fmt::Debug for RawFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut out = f.debug_struct("RawFile");
         out.field("path", &self.path).finish_non_exhaustive()
+    }
+}
+
+impl OpenPhoto for RawFile {
+    fn export(&self, export: &Export) -> Result<(), String> {
+        export::export(&self.files, export)
     }
 }
 
@@ -129,7 +162,7 @@ impl RawPhoto for RawFile {
             None => SavedProject::create_beside(&self.path, project),
         };
         match result {
-            Ok(project) => Ok(Arc::new(OpenProject::from(project))),
+            Ok(project) => Ok(Arc::new(OpenProject::new(project, &self.files))),
             Err(error @ (ProjectError::Write(_) | ProjectError::AlreadyExists)) => {
                 Err(StartError::Place(words(error)))
             }
@@ -143,15 +176,24 @@ impl RawPhoto for RawFile {
 struct OpenProject {
     /// Kept apart, since the window asks for it and must not wait for a save.
     path: PathBuf,
+    /// The raw file that it was started from, if that was in this window.
+    origin: OpenFiles,
     saved: Mutex<SavedProject>,
 }
 
-impl From<SavedProject> for OpenProject {
-    fn from(project: SavedProject) -> Self {
+impl OpenProject {
+    fn new(project: SavedProject, origin: &OpenFiles) -> Self {
         Self {
             path: project.path().to_owned(),
+            origin: origin.clone(),
             saved: Mutex::new(project),
         }
+    }
+}
+
+impl OpenPhoto for OpenProject {
+    fn export(&self, export: &Export) -> Result<(), String> {
+        export::export(&self.origin.and_project(&self.path), export)
     }
 }
 
@@ -174,7 +216,8 @@ impl Project for OpenProject {
         let project = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         let (place, may_replace) = project_place(place);
         let project = project.save_elsewhere(&place, state, may_replace);
-        Ok(Arc::new(OpenProject::from(project.map_err(words)?)))
+        let project = project.map_err(words)?;
+        Ok(Arc::new(OpenProject::new(project, &self.origin)))
     }
 }
 

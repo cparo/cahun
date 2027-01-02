@@ -11,7 +11,7 @@ use iced::Task;
 use iced::futures::channel::oneshot;
 
 use crate::editing::Save;
-use crate::files::{Files, RawPhoto, SaveError, StartError};
+use crate::files::{Export, Files, OpenPhoto, RawPhoto, SaveError, StartError};
 use crate::previews::Ticket;
 use crate::rendering::{ExactWork, Finished, LeftWork, QuickWork, ReduceWork};
 use crate::state::{Event, PhotoId};
@@ -84,6 +84,12 @@ pub fn save(id: PhotoId, save: Save) -> Task<Event> {
         let failed = || Err(SaveError::Failed(FAILED.to_owned()));
         Event::Saved(id, result.unwrap_or_else(failed))
     })
+}
+
+/// Exports a photo.
+pub fn export(id: PhotoId, photo: Arc<dyn OpenPhoto>, export: Export) -> Task<Event> {
+    in_background(move || photo.export(&export))
+        .map(move |result| Event::Exported(id, result.unwrap_or_else(failed)))
 }
 
 /// Makes the exact preview from a finished image, unless `switch` abandons that.

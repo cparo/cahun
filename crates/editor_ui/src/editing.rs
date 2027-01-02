@@ -6,6 +6,7 @@ use std::sync::Arc;
 use editor_core::PickError;
 use editor_core::develop::WhiteBalanceSetting;
 use editor_core::edit::{Edit, EditChain};
+use editor_core::export::ExportSettings;
 use editor_core::hot_pixels::HotPixelFix;
 use editor_core::state::{State, Step};
 use editor_core::white_balance::{ChosenLight, Light};
@@ -479,6 +480,16 @@ impl Editing {
         }
     }
 
+    /// Exports the photo with these settings from now on. They are saved like an adjustment, but are no step to undo.
+    pub fn set_export(&mut self, settings: ExportSettings) {
+        if self.finished.export != settings {
+            self.state.export = settings;
+            self.finished.export = settings;
+            self.is_unsaved = true;
+            self.is_due = true;
+        }
+    }
+
     /// Saves as soon as possible, if there is anything to save.
     pub fn save_now(&mut self) {
         self.is_due |= self.is_unsaved;
@@ -559,7 +570,7 @@ impl Editing {
 }
 
 /// The number that the user typed, with a decimal point or comma, and either kind of minus sign.
-fn parse_number(text: &str) -> Option<f32> {
+pub fn parse_number(text: &str) -> Option<f32> {
     let text = text.trim().replace(',', ".").replace('\u{2212}', "-");
     text.parse().ok()
 }
@@ -570,6 +581,7 @@ pub(crate) mod tests {
     use std::path::Path;
 
     use editor_core::edit::EditKind;
+    use editor_core::export::ExportFormat;
     use editor_core::exposure::Exposure;
     use editor_core::setting::NumberSetting;
     use editor_core::sharpening::Sharpening;
@@ -577,10 +589,17 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::curve_pointer::place;
+    use crate::files::{Export, OpenPhoto};
 
     /// A project that is never really saved.
     #[derive(Debug)]
     pub(crate) struct NoProject(pub &'static str);
+
+    impl OpenPhoto for NoProject {
+        fn export(&self, _export: &Export) -> Result<(), String> {
+            Err("not here".to_owned())
+        }
+    }
 
     impl Project for NoProject {
         fn path(&self) -> PathBuf {
@@ -641,6 +660,32 @@ pub(crate) mod tests {
         editing.finish();
         editing.finish();
         assert!(editing.next_save().is_none() && !editing.is_unsaved());
+    }
+
+    #[test]
+    fn test_set_export_is_saved_and_is_no_step_to_undo() {
+        let mut editing = editing();
+        let settings = ExportSettings {
+            format: ExportFormat::Tiff,
+            ..ExportSettings::default()
+        };
+        editing.set_export(ExportSettings::default());
+        assert!(!editing.is_busy());
+        editing.move_number(Number::Exposure, 3.0);
+        editing.finish();
+        assert!(editing.next_save().is_some());
+        editing.saved(Ok(None));
+        editing.set_export(settings);
+        let saved = editing.next_save().map(|save| save.state.export);
+        assert_eq!(saved, Some(settings));
+        // Undoing takes back the exposure, and redoing brings only that back.
+        for go in [Editing::undo, Editing::redo] {
+            go(&mut editing);
+            assert_eq!(editing.state().export, settings);
+        }
+        assert_eq!(editing.value(Number::Exposure), Some(1.0));
+        editing.undo();
+        assert!(!editing.can_undo());
     }
 
     #[test]

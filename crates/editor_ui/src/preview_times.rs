@@ -18,7 +18,7 @@ use editor_core::sensor::SensorValues;
 use editor_core::sharpening::Sharpening;
 use editor_core::state::{State, Step};
 use editor_core::white_balance::Light;
-use editor_core::workers::Workers;
+use editor_core::workers::{RightOfWay, Workers};
 
 use crate::curve_changes::Side;
 use crate::curve_pointer::{Hold, STOP, handle_place, place};
@@ -185,6 +185,8 @@ fn drag_curve(state: &mut State, step: Step, part: Part, share: f32) -> Option<(
 /// selecting another step to its left side. Since the wipe is hidden for the last step of a chain, another exposure edit
 /// comes after sharpening, with and without it.
 ///
+/// An export that runs meanwhile has to give way to `right_of_way`, as in the window.
+///
 /// # Errors
 ///
 /// When a setting or a preview fails.
@@ -194,6 +196,7 @@ pub fn time_previews(
     level: Level,
     has_wipe: bool,
     runs: usize,
+    right_of_way: &RightOfWay,
 ) -> Result<Vec<PreviewTimes>, MeasureError> {
     let mut state = State::starting(sensor.calibration().highlight_room);
     let sharpening = EditKind::Sharpening(Sharpening::default());
@@ -206,10 +209,11 @@ pub fn time_previews(
         area,
         level,
         has_wipe,
+        right_of_way: right_of_way.clone(),
     };
     let times = SETTINGS
         .iter()
-        .map(|setting| time_setting(setting, sensor, &state, shown, runs));
+        .map(|setting| time_setting(setting, sensor, &state, shown.clone(), runs));
     let mut times: Vec<PreviewTimes> = times.collect::<Result<_, _>>()?;
     if has_wipe {
         times.push(time_selecting(sensor, &state, shown, runs)?);
@@ -218,12 +222,14 @@ pub fn time_previews(
 }
 
 /// What is shown of the photo.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Shows {
     /// The width and height of its area, in physical pixels.
     area: Size,
     level: Level,
     has_wipe: bool,
+    /// Goes before exports that run meanwhile.
+    right_of_way: RightOfWay,
 }
 
 /// Selects the steps before the last in turn, each of which needs another left side.
@@ -263,7 +269,7 @@ fn time_setting(
         set.map(|()| Look::from(&state))
     });
     let mut next = || looks.next().ok_or(MeasureError::NoPreview)?;
-    let mut window = Measured::open(sensor, next()?, setting.step, shown)?;
+    let mut window = Measured::open(sensor, next()?, setting.step, shown.clone())?;
     let mut first = None;
     let (mut quick, mut half) = (Vec::new(), Vec::new());
     if setting.moves() {
@@ -300,6 +306,7 @@ struct Measured {
     view: View,
     is_full_size: bool,
     has_wipe: bool,
+    right_of_way: RightOfWay,
 }
 
 impl Measured {
@@ -311,6 +318,7 @@ impl Measured {
             area,
             level,
             has_wipe,
+            right_of_way,
         }: Shows,
     ) -> Result<Self, MeasureError> {
         let work = ExactWork {
@@ -340,6 +348,7 @@ impl Measured {
             view: zoom.view(full, area, line).ok_or(MeasureError::NoPreview)?,
             is_full_size: level.is_full_size(),
             has_wipe,
+            right_of_way,
         })
     }
 
@@ -379,6 +388,7 @@ impl Measured {
             view,
             is_half,
             room: 1_000_000_000,
+            right_of_way: self.right_of_way.clone(),
         };
         let done = on_thread(move || work.run(&Workers::all()))??;
         self.kept = done.kept;
@@ -474,7 +484,14 @@ mod tests {
             (Level::Fit, 1, true),
             (Level::Full, 0, true),
         ] {
-            let times = time_previews(&sensor()?, (6, 6), level, has_wipe, 2)?;
+            let times = time_previews(
+                &sensor()?,
+                (6, 6),
+                level,
+                has_wipe,
+                2,
+                &RightOfWay::default(),
+            )?;
             assert_eq!(times.len(), SETTINGS.len() + usize::from(has_wipe));
             for times in times {
                 let moves = !times.setting.contains("switch") && !times.setting.contains("step");
