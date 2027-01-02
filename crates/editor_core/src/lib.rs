@@ -17,8 +17,11 @@
 //! - [`exposure`]: the exposure edit.
 //! - [`tone_curve`]: the tone curve edit.
 //! - [`sharpening`]: the sharpening edit.
-//! - [`compose`]: the compose edit, which sets the frame.
+//! - [`compose`]: the compose edit, which turns the picture and sets the frame.
+//! - `fitting`: where the frame then lies, so that it stays inside the photo.
+//! - [`turning`]: turning an image, and where each part of the photo then lies.
 //! - [`frame`]: the frame that an image in the edit chain carries.
+//! - `route`: which pixels each edit of a chain needs from the one before.
 //! - [`histogram`]: how much of an image has each lightness, to show behind a tone curve.
 //! - `near_black`: how much of a change in lightness colors follow close to black.
 //! - `starting_curve`: the tone curves that photos open with.
@@ -49,6 +52,7 @@ pub mod edit;
 mod error;
 pub mod export;
 pub mod exposure;
+mod fitting;
 pub mod frame;
 pub mod histogram;
 mod homogeneity;
@@ -63,12 +67,14 @@ pub mod noise_reduction;
 pub mod part;
 pub mod preview;
 pub mod reduce;
+mod route;
 pub mod sensor;
 pub mod setting;
 pub mod sharpening;
 mod starting_curve;
 pub mod state;
 pub mod tone_curve;
+pub mod turning;
 pub mod white_balance;
 pub mod workers;
 mod x_trans;

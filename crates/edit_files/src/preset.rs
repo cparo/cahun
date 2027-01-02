@@ -24,7 +24,7 @@ use editor_core::white_balance::ChosenLight;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::compose::read_compose;
+use crate::compose::{PHOTO_SETTINGS, read_compose};
 use crate::curve::read_tone_curve;
 use crate::error::{Mistake, PresetError};
 use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
@@ -78,8 +78,8 @@ struct EditFormat {
     versions: &'static [u32],
     /// The settings that belong to one photo, and so are a mistake in a preset.
     photo_settings: &'static [&'static str],
-    /// Reads the settings of one of those versions.
-    read: fn(&mut Table<'_>, &mut Mistakes, u32) -> Result<EditKind, EditError>,
+    /// Reads the settings of one of those versions, in this kind of file.
+    read: fn(&mut Table<'_>, &mut Mistakes, u32, Layout) -> Result<EditKind, EditError>,
 }
 
 /// Every kind of edit.
@@ -88,7 +88,7 @@ const EDITS: &[EditFormat] = &[
         name: "exposure",
         versions: Exposure::VERSIONS,
         photo_settings: &[],
-        read: |table, mistakes, version| {
+        read: |table, mistakes, version, _| {
             let stops = table.number(mistakes, "stops", &Exposure::STOPS);
             Exposure::new(version, stops).map(EditKind::Exposure)
         },
@@ -97,7 +97,7 @@ const EDITS: &[EditFormat] = &[
         name: "tone curve",
         versions: ToneCurve::VERSIONS,
         photo_settings: &[],
-        read: |table, mistakes, version| {
+        read: |table, mistakes, version, _| {
             read_tone_curve(table, mistakes, version).map(EditKind::ToneCurve)
         },
     },
@@ -105,7 +105,7 @@ const EDITS: &[EditFormat] = &[
         name: "sharpening",
         versions: Sharpening::VERSIONS,
         photo_settings: &[],
-        read: |table, mistakes, version| {
+        read: |table, mistakes, version, _| {
             let settings = SharpeningSettings {
                 amount: table.number(mistakes, "amount", &Sharpening::AMOUNT),
                 detail_size: table.number(mistakes, "detail_size", &Sharpening::DETAIL_SIZE),
@@ -122,9 +122,9 @@ const EDITS: &[EditFormat] = &[
     EditFormat {
         name: "compose",
         versions: Compose::VERSIONS,
-        photo_settings: &["angle", "center", "size"],
-        read: |table, mistakes, version| {
-            read_compose(table, mistakes, version).map(EditKind::Compose)
+        photo_settings: PHOTO_SETTINGS,
+        read: |table, mistakes, version, file| {
+            read_compose(table, mistakes, version, file).map(EditKind::Compose)
         },
     },
 ];
@@ -561,7 +561,7 @@ fn read_edit(
         table.refuse(mistakes, format.photo_settings, reason);
     }
     let before = mistakes.count();
-    let read = (format.read)(&mut table, mistakes, version);
+    let read = (format.read)(&mut table, mistakes, version, layout);
     // Settings that are right one by one can still be wrong together. If one was wrong by itself, its
     // default stands in for it here, and may not suit the others.
     if let Err(error) = &read

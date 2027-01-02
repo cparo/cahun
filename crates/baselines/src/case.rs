@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use editor_core::compose::{Compose, Guide, Ratio};
+use editor_core::compose::{Compose, Guide, Placed, Ratio};
 use editor_core::develop::{Demosaicing, SensorStage, WhiteBalanceSetting, develop};
 use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::exposure::Exposure;
@@ -90,6 +90,22 @@ pub const CASES: &[Case] = &[
                 EditKind::Compose(as_shot()?),
             )
         },
+    },
+    Case {
+        name: "compose-1-smooth-gray-turned-a-little",
+        render: || edit(scenes::smooth_gray()?, turned(-3.0, [240.0, 200.0])?),
+    },
+    Case {
+        name: "compose-1-smooth-gray-turned-far",
+        render: || edit(scenes::smooth_gray()?, turned(60.0, [180.0, 180.0])?),
+    },
+    Case {
+        name: "compose-1-fine-texture-turned-a-little",
+        render: || edit(scenes::fine_texture()?, turned(3.0, [240.0, 200.0])?),
+    },
+    Case {
+        name: "compose-1-fine-texture-turned-far",
+        render: || edit(scenes::fine_texture()?, turned(-120.0, [180.0, 180.0])?),
     },
     Case {
         name: "hot-pixel-fix-1-hot-pixels",
@@ -178,6 +194,14 @@ fn exposure(stops: f32) -> Result<EditKind, BaselineError> {
 /// Version 1 of compose, with the frame that was set in the camera.
 fn as_shot() -> Result<Compose, BaselineError> {
     Ok(Compose::new(1, Ratio::AsShot, Guide::None)?)
+}
+
+/// Version 1 of compose, turning by this angle, with a frame of this size in the middle of a test image.
+fn turned(angle: f32, size: [f64; 2]) -> Result<EditKind, BaselineError> {
+    let middle = scenes::SIDE as f64 / 2.0;
+    let placed = Placed::new([middle, middle], size)?;
+    let compose = as_shot()?.with_angle(angle)?.with_placed(Some(placed));
+    Ok(EditKind::Compose(compose))
 }
 
 /// Version 1 of sharpening.

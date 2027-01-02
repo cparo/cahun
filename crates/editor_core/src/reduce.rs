@@ -20,7 +20,19 @@ pub(crate) struct Grid {
     size: (usize, usize),
 }
 
+/// Which pixels an image in the edit chain has: a part of a grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pixels {
+    pub(crate) grid: Grid,
+    pub(crate) part: Part,
+}
+
 impl Grid {
+    /// The pixels of an image of this width and height themselves.
+    pub(crate) fn full(image: (usize, usize)) -> Self {
+        Self::new(image, Part::whole(image), image)
+    }
+
     /// The pixels for an image of this width and height whose frame is reduced to `size`. Each side of that becomes at
     /// least 1, and at most what the frame has.
     pub(crate) fn new(image: (usize, usize), frame: Part, size: (usize, usize)) -> Self {
@@ -66,6 +78,11 @@ impl Grid {
         let (size, _) = Part::whole(self.size).before_turn(turn, self.size);
         let (_, part) = part.before_turn(turn, self.whole());
         (Self { image, frame, size }, part)
+    }
+
+    /// Where the reduced pixels lie across the image and down it.
+    pub(crate) fn axes(&self) -> [Axis; 2] {
+        [self.columns().axis(), self.rows().axis()]
     }
 
     fn columns(&self) -> Line {
@@ -115,6 +132,36 @@ impl Line {
     /// Where the first reduced pixel starts, in units of 1/`to` of a pixel. All of them start at a whole number then.
     fn origin(&self) -> usize {
         self.start * self.to - self.before() * self.length
+    }
+
+    fn axis(&self) -> Axis {
+        let to = self.to as f64;
+        Axis {
+            start: self.origin() as f64 / to,
+            step: self.length as f64 / to,
+        }
+    }
+}
+
+/// Where the reduced pixels of a row or column lie in the image. At the image's own size, `start` is exactly 0 and `step`
+/// exactly 1.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Axis {
+    /// Where the first one starts, in pixels of the image.
+    start: f64,
+    /// How many of those each is wide.
+    pub(crate) step: f64,
+}
+
+impl Axis {
+    /// The middle of this reduced pixel, in pixels of the image from its edge.
+    pub(crate) fn middle(&self, at: usize) -> f64 {
+        self.start + (at as f64 + 0.5) * self.step
+    }
+
+    /// Which reduced pixel has its middle at this place. What is between two gives a fraction.
+    pub(crate) fn at(&self, place: f64) -> f64 {
+        (place - self.start) / self.step - 0.5
     }
 }
 
@@ -288,7 +335,7 @@ impl Mix {
 }
 
 /// The Catmull-Rom kernel: how much a pixel counts at this distance.
-fn catmull_rom(distance: f64) -> f64 {
+pub(crate) fn catmull_rom(distance: f64) -> f64 {
     let x = distance.abs();
     if x < 1.0 {
         (1.5 * x - 2.5) * x * x + 1.0

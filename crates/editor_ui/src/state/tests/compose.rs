@@ -1,10 +1,12 @@
 //! Photos with a frame: how they open, what is shown of them, and what presets do to it.
 
-use editor_core::compose::{ChosenRatio, Compose, Guide, Ratio};
+use editor_core::compose::{ChosenRatio, Compose, Guide, Placed, Ratio};
 use editor_core::develop::WhiteBalanceSetting;
 use editor_core::edit::{Edit, EditKind};
 use editor_core::exposure::Exposure;
 use editor_core::frame::Framing;
+use editor_core::part::Part;
+use editor_core::sharpening::Sharpening;
 
 use super::presets::{apply, file};
 use super::wipe::{finished_with, wipe, work_off};
@@ -53,12 +55,31 @@ fn exposure_of(stops: f32) -> Result<Edit, Box<dyn StdError>> {
     Ok(Edit::new(EditKind::Exposure(Exposure::new(1, stops)?)))
 }
 
+/// A compose edit that turns by this angle, with the frame placed here.
+fn turned(angle: f32, center: [f64; 2], size: [f64; 2]) -> Result<Edit, Box<dyn StdError>> {
+    let compose = Compose::default().with_angle(angle)?;
+    let compose = compose.with_placed(Some(Placed::new(center, size)?));
+    Ok(Edit::new(EditKind::Compose(compose)))
+}
+
+/// A window with this photo open from a project, as [`with_project`] has it, but with these edits.
+fn with_edits(sensor: Arc<SensorValues>, edits: Vec<Edit>) -> Result<State, Box<dyn StdError>> {
+    let mut start = PhotoState::opening(&sensor);
+    start.chain.edits = edits;
+    with_state(sensor, start)
+}
+
 /// A window with this photo open from a project, drawn in an area of its own size. Its chain is brightening, whatever is
 /// added for the camera's crop, and brightening again.
 fn with_project(sensor: Arc<SensorValues>) -> Result<State, Box<dyn StdError>> {
     let mut start = PhotoState::opening(&sensor);
     start.chain.edits[0] = exposure_of(0.5)?;
     start.chain.edits.push(exposure_of(0.25)?);
+    with_state(sensor, start)
+}
+
+/// A window with this photo open from a project in this state, drawn in an area of 12 x 8 pixels.
+fn with_state(sensor: Arc<SensorValues>, start: PhotoState) -> Result<State, Box<dyn StdError>> {
     let mut state = State::new();
     state.handle(Event::Room(12.0, 8.0));
     state.handle(Event::StripRoom(2000.0));
@@ -93,7 +114,7 @@ fn framed(state: &State) -> Result<(Size, Part), &'static str> {
         return Err("no photo");
     };
     let newest = photo.pictures.last().ok_or("no picture")?;
-    Ok((photo.full, newest.right.frame()))
+    Ok((photo.full, newest.right.frame().part()))
 }
 
 #[test]
@@ -112,7 +133,8 @@ fn test_photo_cropped_in_the_camera_opens_with_that_frame() -> Result<(), Box<dy
         let (_, work) = developing(read(&mut state, id, opened))?;
         state.handle(Event::Developed(id, Ok(work.run(&Workers::all())?)));
         work_off(&mut state)?;
-        assert_eq!(framed(&state)?, (full_size(frame), frame));
+        let size = (frame.width as u32, frame.height as u32);
+        assert_eq!(framed(&state)?, (size, frame));
         let strip = state.strip().ok_or("no strip")?;
         let found: Vec<_> = strip.steps.iter().skip(1).map(|step| step.name).collect();
         assert_eq!(found, names);
@@ -168,7 +190,7 @@ fn test_both_sides_of_the_wipe_have_the_finished_frame() -> Result<(), Box<dyn S
         select(&mut state, step)?;
         let (_, sides) = wipe(&state).ok_or("no wipe")?;
         let left = sides.left.ok_or("no left side")?;
-        assert_eq!(left.frame(), SQUARE);
+        assert_eq!(left.frame().part(), SQUARE);
         assert_eq!(*left, finished_with(&state, &before)?, "{step}");
         assert_eq!(*sides.right, finished_with(&state, &edits)?, "{step}");
     }
@@ -183,7 +205,8 @@ fn test_both_sides_of_the_wipe_have_the_finished_frame() -> Result<(), Box<dyn S
     assert_eq!(work_off(&mut state)?, ["quick"]);
     let (_, sides) = wipe(&state).ok_or("no wipe")?;
     let left = sides.left.ok_or("no left side")?;
-    assert_eq!((left.frame(), sides.right.frame()), (SQUARE, SQUARE));
+    assert_eq!(left.frame(), sides.right.frame());
+    assert_eq!(left.frame().part(), SQUARE);
     assert_eq!(sides.right.photo(), (8, 8));
     Ok(())
 }
@@ -271,5 +294,115 @@ fn test_old_project_of_a_cropped_photo_opens_as_it_was() -> Result<(), Box<dyn S
     assert!(!work_off(&mut state)?.contains(&"save"));
     assert_eq!(edits(&state)?, PhotoState::starting(0.72).chain.edits);
     assert_eq!(framed(&state)?, ((12, 8), Part::whole((12, 8))));
+    Ok(())
+}
+
+#[test]
+fn test_turned_photo_is_shown_as_an_export_has_it() -> Result<(), Box<dyn StdError>> {
+    let sharpening = || Edit::new(EditKind::Sharpening(Sharpening::default()));
+    for (compose, expected) in [
+        (vec![turned(10.0, [6.0, 4.0], [9.0, 6.0])?], (9, 6)),
+        (vec![turned(90.0, [5.0, 4.0], [7.0, 8.0])?], (7, 8)),
+        (
+            vec![
+                turned(-12.0, [6.0, 4.0], [9.0, 6.0])?,
+                turned(7.0, [6.0, 4.0], [7.0, 4.0])?,
+            ],
+            (7, 4),
+        ),
+    ] {
+        // Brighter, sharper and brighter again, with the first frame after one edit and the second after three.
+        let mut chain = vec![exposure_of(0.5)?, sharpening(), exposure_of(0.25)?];
+        for (place, edit) in [1, 3].into_iter().zip(&compose) {
+            chain.insert(place, edit.clone());
+        }
+        let mut state = with_edits(photo((3, 2))?, chain.clone())?;
+        assert_eq!(framed(&state)?.0, expected);
+        for step in 0..=chain.len() {
+            select(&mut state, step)?;
+            let words = format!("{expected:?}, step {step}");
+            let Content::Photo(photo) = state.content() else {
+                return Err("no photo".into());
+            };
+            let newest = photo.pictures.last().ok_or("no picture")?;
+            assert_eq!(*newest.right, finished_with(&state, &chain)?, "{words}");
+            let Some((_, sides)) = wipe(&state) else {
+                // Only where the edits after this one change nothing but the frame, or there are none.
+                let is_compose = |edit: &Edit| matches!(edit.kind, EditKind::Compose(_));
+                let is_selected = step > 0 && is_compose(&chain[step - 1]);
+                let later = &chain[step..];
+                assert!(is_selected || later.iter().all(is_compose), "{words}");
+                continue;
+            };
+            // The left side is in the finished frame, and turned as it is.
+            let later = chain[step..].iter();
+            let later = later.filter(|edit| matches!(edit.kind, EditKind::Compose(_)));
+            let before: Vec<Edit> = chain[..step].iter().chain(later).cloned().collect();
+            let left = sides.left.ok_or("no left side")?;
+            assert_eq!(left.frame(), sides.right.frame(), "{words}");
+            assert_eq!(*left, finished_with(&state, &before)?, "{words}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn test_strip_shows_each_step_in_its_own_frame() -> Result<(), Box<dyn StdError>> {
+    let edits = vec![
+        exposure_of(0.5)?,
+        turned(90.0, [36.0, 24.0], [30.0, 60.0])?,
+        turned(-8.0, [36.0, 24.0], [36.0, 12.0])?,
+    ];
+    let state = with_edits(photo_of(72, 48, (3, 2))?, edits)?;
+    let strip = state.strip().ok_or("no strip")?;
+    let shapes: Result<Vec<_>, &'static str> = strip
+        .steps
+        .iter()
+        .map(|step| {
+            let (width, height) = step.picture.as_ref().ok_or("no picture")?.photo();
+            Ok(f64::from(width) / f64::from(height))
+        })
+        .collect();
+    for (found, expected) in shapes?.iter().zip([1.5, 1.5, 0.5, 3.0]) {
+        assert!((found - expected).abs() < 0.15, "{found}, {expected}");
+    }
+    Ok(())
+}
+
+#[test]
+fn test_picker_finds_the_place_in_a_turned_photo() -> Result<(), Box<dyn StdError>> {
+    for angle in [90.0, 180.0, 35.0, -120.0] {
+        let sensor = photo_of(72, 48, (3, 2))?;
+        let compose = turned(angle, [40.0, 22.0], [24.0, 20.0])?;
+        let mut state = with_edits(sensor, vec![exposure_of(0.5)?, compose])?;
+        let developed = state
+            .photo
+            .as_ref()
+            .and_then(|photo| photo.developed.as_ref());
+        let stage = Arc::clone(&developed.ok_or("not developed")?.stage);
+        select(&mut state, 0)?;
+        state.handle(Event::PickerToggled);
+        // 8 pixels to the right of the frame's middle, and 4 above it.
+        state.handle(Event::PlacePicked((20, 6)));
+        // Turned back around that middle, by plain trigonometry.
+        let (sin, cos) = f64::from(angle).to_radians().sin_cos();
+        let (right, down) = (8.5, -3.5);
+        let (x, y) = (
+            40.0 + cos * right + sin * down,
+            22.0 - sin * right + cos * down,
+        );
+        // The frame starts at a whole pixel of the turned photo, so its middle can be half a pixel away.
+        let near: Result<Vec<_>, _> = (-1..=1)
+            .flat_map(|down| (-1..=1).map(move |right| (f64::from(right), f64::from(down))))
+            .map(|(right, down)| ((x + right) as usize, (y + down) as usize))
+            .map(|place| stage.neutral_light(place).map(WhiteBalanceSetting::Light))
+            .collect();
+        let near = near?;
+        let editing = state.editing().ok_or("no project")?;
+        let found = editing.state().sensor_stage.white_balance;
+        assert!(near.contains(&found), "{angle}: {found:?}");
+        let unturned = WhiteBalanceSetting::Light(stage.neutral_light((40 + 8, 22 - 4))?);
+        assert!(!near.contains(&unturned), "{angle}");
+    }
     Ok(())
 }

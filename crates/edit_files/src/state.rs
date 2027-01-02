@@ -110,7 +110,7 @@ fn write_edit(edit: &Edit, file: Layout) -> String {
             );
             ("sharpening", sharpening.version(), settings)
         }
-        EditKind::Compose(compose) => ("compose", compose.version(), write_compose(compose)),
+        EditKind::Compose(compose) => ("compose", compose.version(), write_compose(compose, file)),
     };
     // A preset has only edits that are enabled, and no such switch.
     let switch = match file {
@@ -141,7 +141,9 @@ fn write_point(point: &CurvePoint) -> String {
 pub mod tests {
     use std::error::Error;
 
-    use editor_core::compose::{ChosenRatio, Compose, Direction, Guide, Quadrant, Ratio, Spiral};
+    use editor_core::compose::{
+        ChosenRatio, Compose, Direction, Guide, Placed, Quadrant, Ratio, Spiral,
+    };
     use editor_core::edit::EditChain;
     use editor_core::export::{ChromaSubsampling, ExportSettings, JpegQuality, JpegSettings};
     use editor_core::exposure::Exposure;
@@ -190,12 +192,15 @@ pub mod tests {
             direction: Direction::Counterclockwise,
             stretched: false,
         }));
+        let placed = Placed::new([12.5, -7.25], [0.1, 3000.0])?;
+        let compose = Compose::new(1, ratio, guide)?.with_angle(-12.3)?;
+        let compose = compose.with_placed(Some(placed));
         let kinds = [
             EditKind::ToneCurve(ToneCurve::new(1, points, true, 0.7)?),
             EditKind::Exposure(Exposure::new(1, -0.1)?),
             EditKind::Sharpening(Sharpening::new(1, sharpening)?),
             EditKind::Exposure(Exposure::new(1, 1.0 / 3.0)?),
-            EditKind::Compose(Compose::new(1, ratio, guide)?),
+            EditKind::Compose(compose),
         ];
         let edits = (0..).zip(kinds).map(|(place, kind)| Edit {
             kind,

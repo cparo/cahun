@@ -1,28 +1,75 @@
-//! The compose edit, which sets a photo's frame, and the guide that is drawn over it meanwhile.
+//! The compose edit, which sets a photo's angle and frame, and the guide that is drawn over it meanwhile.
 
 use std::fmt;
 
 use crate::error::EditError;
-use crate::frame::{Framing, MAX_STRETCH};
-use crate::part::Part;
+use crate::fitting::fitted;
+use crate::frame::{Frame, Framing, MAX_STRETCH};
 use crate::sensor::AspectRatio;
+use crate::setting::NumberSetting;
+use crate::turning::{Angle, Turning};
 
-/// An edit that sets the bounds of the picture. It changes no pixel and discards none: what lies outside stays there for
-/// later edits to read.
+/// An edit that turns the picture and sets its bounds. What lies outside them stays there for later edits to read, as far as the
+/// photo reaches.
 ///
-/// The user cannot place its frame yet. Until they do, it is the one that was set in the camera, whatever the ratio.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Until the user places the frame, it is the one that was set in the camera, as large as the angle lets it be. With another
+/// ratio than that, the whole edit waits for that and does not turn the picture either.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Compose {
     version: u32,
+    angle: f32,
+    placed: Option<Placed>,
     ratio: Ratio,
     guide: Guide,
+}
+
+/// A frame as the user last placed it, in pixels of the whole upright photo. It may reach outside the photo: the frame that is
+/// seen is calculated from this and the angle each time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    center: [f64; 2],
+    size: [f64; 2],
+}
+
+impl Placed {
+    /// The frame with this center, counted from the photo's top left corner, and this width and height. Those are as the frame
+    /// is seen, whatever the angle.
+    ///
+    /// # Errors
+    ///
+    /// When a number is not finite, or the width or height is not above 0.
+    pub fn new(center: [f64; 2], size: [f64; 2]) -> Result<Self, EditError> {
+        let is_finite = center.iter().chain(&size).all(|number| number.is_finite());
+        if is_finite && size.iter().all(|side| *side > 0.0) {
+            Ok(Self { center, size })
+        } else {
+            Err(EditError::BadFrame)
+        }
+    }
+
+    /// How far right of the photo's left edge and below its top edge the center is.
+    pub fn center(&self) -> [f64; 2] {
+        self.center
+    }
+
+    /// The width and height.
+    pub fn size(&self) -> [f64; 2] {
+        self.size
+    }
 }
 
 impl Compose {
     /// The versions of this edit, oldest first.
     pub const VERSIONS: &[u32] = &[1];
 
-    /// A compose edit of this version, with this ratio and guide.
+    /// The angle in degrees, positive clockwise.
+    pub const ANGLE: NumberSetting = NumberSetting {
+        min: -180.0,
+        max: 180.0,
+        default: 0.0,
+    };
+
+    /// A compose edit of this version, with this ratio and guide, an angle of 0 and a frame that is not placed.
     ///
     /// # Errors
     ///
@@ -33,9 +80,26 @@ impl Compose {
         }
         Ok(Self {
             version,
+            angle: Self::ANGLE.default,
+            placed: None,
             ratio,
             guide,
         })
+    }
+
+    /// The same edit with this angle in degrees.
+    ///
+    /// # Errors
+    ///
+    /// When it is out of range.
+    pub fn with_angle(self, angle: f32) -> Result<Self, EditError> {
+        let angle = Self::ANGLE.check(angle)?;
+        Ok(Self { angle, ..self })
+    }
+
+    /// The same edit with its frame placed here, or not placed.
+    pub fn with_placed(self, placed: Option<Placed>) -> Self {
+        Self { placed, ..self }
     }
 
     /// Which version of the edit this is.
@@ -43,7 +107,22 @@ impl Compose {
         self.version
     }
 
-    /// The ratio that the frame is to have.
+    /// The angle in degrees, positive clockwise. It is added to that of the compose edits before.
+    pub fn angle(&self) -> f32 {
+        self.angle
+    }
+
+    /// The frame as the user last placed it. `None` if they have not.
+    pub fn placed(&self) -> Option<Placed> {
+        self.placed
+    }
+
+    /// Whether the edit has no effect but the frame as shot until the user places one.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.placed.is_none() && self.ratio != Ratio::AsShot
+    }
+
+    /// The ratio that the frame is to have. A frame that is placed has its own.
     pub fn ratio(&self) -> Ratio {
         self.ratio
     }
@@ -65,9 +144,20 @@ impl Compose {
     }
 
     /// The frame after the edit, in a photo with this framing that has the frame `before`.
-    pub(crate) fn frame(&self, framing: &Framing, before: Part) -> Part {
-        // Nothing but a compose edit sets a frame, and each gives the one as shot. So that already lies in `before`.
-        before.overlap(&framing.as_shot()).unwrap_or(before)
+    pub(crate) fn frame(&self, framing: &Framing, before: &Frame) -> Frame {
+        fitted(framing, before, self.used_angle(), self.placed.as_ref())
+    }
+
+    /// How the image that has the frame `before` is turned to have the one `after`, which [`frame`](Self::frame) gave. `None` if it is
+    /// not.
+    pub(crate) fn turning(&self, before: &Frame, after: &Frame) -> Option<Turning> {
+        let angle = || Angle::of(self.used_angle());
+        let is_turned = before.pose() != after.pose();
+        is_turned.then(|| Turning::new(angle(), before.pose(), after.pose()))
+    }
+
+    fn used_angle(&self) -> f32 {
+        if self.is_waiting() { 0.0 } else { self.angle }
     }
 }
 
@@ -76,6 +166,8 @@ impl Default for Compose {
     fn default() -> Self {
         Self {
             version: 1,
+            angle: Self::ANGLE.default,
+            placed: None,
             ratio: Ratio::default(),
             guide: Guide::default(),
         }

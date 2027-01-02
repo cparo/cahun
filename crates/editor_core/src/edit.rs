@@ -6,12 +6,13 @@
 use crate::compose::{Compose, Ratio};
 use crate::error::Abandoned;
 use crate::exposure::Exposure;
-use crate::frame::{Framed, Framing};
+use crate::frame::{Frame, Framed, Framing};
 use crate::image::{Image, Oklab};
-use crate::part::Part;
+use crate::route::Route;
 use crate::sharpening::Sharpening;
 use crate::state::Step;
 use crate::tone_curve::ToneCurve;
+use crate::turning::Turning;
 use crate::workers::Workers;
 
 /// What an edit does, with its version and settings. These are always valid: each kind checks them
@@ -30,7 +31,7 @@ pub enum EditKind {
 
 impl EditKind {
     /// Applies the edit to every pixel, those outside the frame too. Each pixel of `image` is `reduction` pixels of the full-size image wide and high: 1, except
-    /// in a quick preview.
+    /// in a quick preview. Turning the image is left to [`turning`](Self::turning).
     pub(crate) fn apply(
         &self,
         image: Image<Oklab>,
@@ -45,22 +46,10 @@ impl EditKind {
         }
     }
 
-    /// Applies the edit to a full-size image and its frame.
-    pub(crate) fn apply_framed(
-        &self,
-        framed: Framed,
-        workers: &Workers,
-    ) -> Result<Framed, Abandoned> {
-        Ok(Framed {
-            image: self.apply(framed.image, 1.0, workers)?,
-            frame: self.frame(&framed.framing, framed.frame),
-            framing: framed.framing,
-        })
-    }
-
     /// How far the edit looks: a pixel of the result depends on no pixel of the image further away than this, across
     /// or down. So a part of the image gives exactly the same pixels as the whole, except for those closer than this to
-    /// an edge where the image goes on. It must not depend on the settings that a control moves.
+    /// an edge where the image goes on. It must not depend on the settings that a control moves. Where the edit turns the image, that
+    /// says what it needs instead.
     pub(crate) fn margin(&self, reduction: f32) -> usize {
         match self {
             Self::Exposure(_) | Self::ToneCurve(_) | Self::Compose(_) => 0,
@@ -69,10 +58,19 @@ impl EditKind {
     }
 
     /// The frame after the edit, in a photo with this framing that has the frame `before`.
-    fn frame(&self, framing: &Framing, before: Part) -> Part {
+    pub(crate) fn frame(&self, framing: &Framing, before: &Frame) -> Frame {
         match self {
-            Self::Exposure(_) | Self::ToneCurve(_) | Self::Sharpening(_) => before,
+            Self::Exposure(_) | Self::ToneCurve(_) | Self::Sharpening(_) => *before,
             Self::Compose(compose) => compose.frame(framing, before),
+        }
+    }
+
+    /// How the edit turns the image, given the frame before and the one that [`frame`](Self::frame) gives. `None` if it
+    /// does not.
+    pub(crate) fn turning(&self, before: &Frame, after: &Frame) -> Option<Turning> {
+        match self {
+            Self::Exposure(_) | Self::ToneCurve(_) | Self::Sharpening(_) => None,
+            Self::Compose(compose) => compose.turning(before, after),
         }
     }
 
@@ -80,14 +78,11 @@ impl EditKind {
     pub fn need(&self) -> Option<Need> {
         match self {
             Self::Exposure(_) | Self::ToneCurve(_) | Self::Sharpening(_) => None,
-            Self::Compose(compose) => match compose.ratio() {
-                Ratio::AsShot => None,
-                ratio => Some(Need::Frame(ratio)),
-            },
+            Self::Compose(compose) => compose.is_waiting().then(|| Need::Frame(compose.ratio())),
         }
     }
 
-    /// Whether this kind of edit sets the frame, which is all that it does.
+    /// Whether this kind of edit sets the frame and the angle, which is all that it does.
     pub fn sets_frame(&self) -> bool {
         matches!(self, Self::Compose(_))
     }
@@ -166,11 +161,14 @@ impl EditChain {
     }
 
     /// The frame after every enabled edit, of a photo with this framing.
-    pub fn frame(&self, framing: &Framing) -> Part {
+    pub fn frame(&self, framing: &Framing) -> Frame {
+        self.route(framing, Frame::whole(framing.size())).last()
+    }
+
+    /// The way of an image through the enabled edits, which has the frame `start` before them.
+    pub(crate) fn route(&self, framing: &Framing, start: Frame) -> Route<'_> {
         let enabled = self.edits.iter().filter(|edit| edit.enabled);
-        enabled.fold(framing.full(), |frame, edit| {
-            edit.kind.frame(framing, frame)
-        })
+        Route::new(enabled.map(|edit| &edit.kind), framing, start)
     }
 
     /// The enabled edits that wait for the user, as their places in the chain, and what each needs.
@@ -219,16 +217,14 @@ impl EditChain {
         self
     }
 
-    /// Applies every enabled edit to the sensor stage's image, in order. Nothing outside the frame is left out.
+    /// Applies every enabled edit to the sensor stage's image, in order. Until one turns it, nothing outside the frame is left out.
     ///
     /// # Errors
     ///
     /// When the work was abandoned.
     pub fn apply(&self, framed: Framed, workers: &Workers) -> Result<Framed, Abandoned> {
-        let mut enabled = self.edits.iter().filter(|edit| edit.enabled);
-        enabled.try_fold(framed, |framed, edit| {
-            edit.kind.apply_framed(framed, workers)
-        })
+        let route = self.route(&framed.framing, framed.frame);
+        route.apply_all(framed, workers)
     }
 }
 
@@ -237,7 +233,8 @@ mod tests {
     use std::error::Error;
 
     use super::*;
-    use crate::compose::{ChosenRatio, Guide};
+    use crate::compose::{ChosenRatio, Guide, Placed};
+    use crate::part::Part;
     use crate::sensor::AspectRatio;
     use crate::sharpening::SharpeningSettings;
 
@@ -404,13 +401,204 @@ mod tests {
             let edited = chain(edits).apply(framed(), &workers)?;
             // Nothing outside the frame is lost or changed either.
             assert_eq!(edited.image(), whole.image());
-            assert_eq!(edited.frame(), frame);
+            assert_eq!(edited.frame().part(), frame);
             assert!(edited.cut(&workers)? == expected);
         }
         // Without what lies beyond the frame, its edges come out different.
         let cut = Framed::new(framed().image.part(&frame, &workers)?, SQUARE);
         let cut = chain(vec![sharpening]).apply(cut, &workers)?;
         assert!(cut.cut(&workers)? != expected);
+        Ok(())
+    }
+
+    /// A compose edit that turns by this angle, with the frame placed here.
+    fn turned(angle: f32, center: [f64; 2], size: [f64; 2]) -> Result<Edit, Box<dyn Error>> {
+        let compose = Compose::default().with_angle(angle)?;
+        let compose = compose.with_placed(Some(Placed::new(center, size)?));
+        Ok(Edit::new(EditKind::Compose(compose)))
+    }
+
+    /// An image of 90 x 60 pixels, all different.
+    fn busy() -> Result<Framed, Box<dyn Error>> {
+        let pixels = (0..90 * 60).map(|at| [(at * 7919 % 1009) as f32 / 700.0, 0.02, -0.01]);
+        let image = Image::new(90, pixels.collect()).ok_or("no image")?;
+        let as_shot = AspectRatio {
+            width: 3,
+            height: 2,
+        };
+        Ok(Framed::new(image, as_shot))
+    }
+
+    #[test]
+    fn test_four_quarter_turns_give_back_the_photo() -> Result<(), Box<dyn Error>> {
+        let workers = Workers::all();
+        let quarter = |angle| -> Result<Edit, Box<dyn Error>> {
+            let compose = Compose::default().with_angle(angle)?;
+            Ok(Edit::new(EditKind::Compose(compose)))
+        };
+        for angle in [90.0, -90.0] {
+            for count in 1..=4 {
+                let edits = vec![quarter(angle)?; count];
+                let cut = EditChain { edits }
+                    .apply(busy()?, &workers)?
+                    .cut(&workers)?;
+                // Nothing is lost on the way.
+                let is_upright = count % 2 == 0;
+                assert_eq!(cut.width(), if is_upright { 90 } else { 60 });
+                assert_eq!(cut.pixels().len(), 90 * 60);
+                assert_eq!(cut == busy()?.image, count == 4, "{angle}, {count}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_sharpening_after_a_turn_reads_beyond_the_frame() -> Result<(), Box<dyn Error>> {
+        let workers = Workers::all();
+        let strong = SharpeningSettings {
+            detail_size: 3.0,
+            noise_threshold: 0.0,
+            ..SharpeningSettings::default()
+        };
+        let sharpening = Edit::new(EditKind::Sharpening(Sharpening::new(1, strong)?));
+        for (angle, center) in [
+            (10.0, [45.0, 30.0]),
+            (10.0, [0.0, 0.0]),
+            (45.0, [90.0, 60.0]),
+            (-90.0, [90.0, 0.0]),
+        ] {
+            // All of the turned image, as a larger frame needs it, gives the same pixels.
+            let compose = turned(angle, center, [30.0, 20.0])?;
+            let edits = vec![compose.clone(), sharpening.clone()];
+            let found = EditChain { edits }.apply(busy()?, &workers)?;
+            let (frame, size) = (found.frame, found.frame.pose().size());
+            assert!(found.has.holds(&frame.part()));
+            let chain = EditChain {
+                edits: vec![compose],
+            };
+            let route = chain.route(&found.framing, Frame::whole((90, 60)));
+            let all = route.apply_framed(0, busy()?, Part::whole(size), &workers)?;
+            let EditKind::Sharpening(sharpening) = &sharpening.kind else {
+                return Err("another edit".into());
+            };
+            let all = sharpening.apply(all.image, 1.0, &workers)?;
+            let expected = all.part(&frame.part(), &workers)?;
+            assert!(found.cut(&workers)? == expected, "{angle}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_second_compose_edit_stays_inside_the_first() -> Result<(), Box<dyn Error>> {
+        let framing = busy()?.framing;
+        let first = turned(20.0, [40.0, 30.0], [30.0, 24.0])?;
+        let edits = vec![first.clone()];
+        let before = EditChain { edits }.frame(&framing);
+        for angle in [0.0, 5.0, 90.0, -45.0, 180.0] {
+            for center in [[45.0, 30.0], [0.0, 0.0], [90.0, 0.0], [40.0, 30.0]] {
+                for size in [[90.0, 60.0], [10.0, 8.0], [5.0, 60.0]] {
+                    let second = turned(angle, center, size)?;
+                    let edits = vec![first.clone(), exposure(1.0)?, second];
+                    let after = EditChain { edits }.frame(&framing);
+                    let (part, area) = (after.part(), before.part());
+                    for x in [part.left, part.right()] {
+                        for y in [part.top, part.bottom()] {
+                            let place = after.pose().to_photo([x as f64, y as f64]);
+                            let [x, y] = before.pose().from_photo(place);
+                            let across = area.left as f64 - 1e-6..=area.right() as f64 + 1e-6;
+                            let down = area.top as f64 - 1e-6..=area.bottom() as f64 + 1e-6;
+                            assert!(
+                                across.contains(&x) && down.contains(&y),
+                                "{angle}, {size:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Turned back, it is upright again.
+        let edits = vec![first, turned(-20.0, [40.0, 30.0], [10.0, 8.0])?];
+        let back = EditChain { edits }.frame(&framing);
+        assert_eq!(back.size(), (10, 8));
+        assert_eq!(back.photo_pixel((5, 4)), (40, 30));
+        Ok(())
+    }
+
+    #[test]
+    fn test_a_place_stays_on_the_same_part_of_the_picture() -> Result<(), Box<dyn Error>> {
+        // One bright pixel in the dark, which is at this place of the photo.
+        let (column, row) = (52, 23);
+        let pixels = (0..90 * 60).map(|at| {
+            let is_marked = at == row * 90 + column;
+            [if is_marked { 1.0 } else { 0.1 }, 0.0, 0.0]
+        });
+        let as_shot = busy()?.framing.ratio_as_shot();
+        let image = Image::new(90, pixels.collect()).ok_or("no image")?;
+        let marked = || Framed::new(image.clone(), as_shot);
+        let place = [column as f64 + 0.5, row as f64 + 0.5];
+        for (angle, center) in [
+            (0.0, [45.0, 30.0]),
+            (4.0, [45.0, 30.0]),
+            (4.0, [55.0, 20.0]),
+            (-38.0, [55.0, 25.0]),
+            (90.0, [50.0, 25.0]),
+            (-175.5, [60.0, 30.0]),
+        ] {
+            let edits = vec![turned(angle, center, [30.0, 20.0])?];
+            let edited = EditChain { edits }.apply(marked(), &Workers::all())?;
+            let frame = edited.frame();
+            let [x, y] = frame.pose().from_photo(place);
+            let cut = edited.cut(&Workers::all())?;
+            let light = |at: usize| cut.pixels()[at][0];
+            let brightest = (0..cut.pixels().len()).max_by(|a, b| light(*a).total_cmp(&light(*b)));
+            let at = brightest.ok_or("no pixel")?;
+            let (left, top) = (at % cut.width(), at / cut.width());
+            let found_x = (frame.part().left + left) as f64 + 0.5;
+            let found_y = (frame.part().top + top) as f64 + 0.5;
+            assert!(
+                (found_x - x).hypot(found_y - y) < 0.75,
+                "{angle}, {center:?}"
+            );
+            assert_eq!(frame.photo_pixel((left, top)), (column, row), "{angle}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_waiting_edit_does_not_turn_the_photo() -> Result<(), Box<dyn Error>> {
+        let framing = Framing::new((60, 40), SQUARE);
+        let ratio = Ratio::Of(ChosenRatio::new(16, 9).ok_or("no ratio")?);
+        let waiting = Compose::new(1, ratio, Guide::None)?.with_angle(30.0)?;
+        let chain = |compose| EditChain {
+            edits: vec![Edit::new(EditKind::Compose(compose))],
+        };
+        assert_eq!(chain(waiting).waiting().count(), 1);
+        assert_eq!(
+            chain(waiting).frame(&framing),
+            chain(Compose::default()).frame(&framing)
+        );
+        let placed = waiting.with_placed(Some(Placed::new([30.0, 20.0], [16.0, 9.0])?));
+        assert_eq!(chain(placed).waiting().count(), 0);
+        assert_eq!(chain(placed).frame(&framing).size(), (16, 9));
+        Ok(())
+    }
+
+    #[test]
+    fn test_most_edits_that_turn_take_no_more_room() -> Result<(), Box<dyn Error>> {
+        let edits: Result<Vec<Edit>, _> = (0..EditChain::MAX_EDITS)
+            .map(|at| turned(45.0 + (at % 7) as f32, [1e300, -1e300], [1e300, 1e-300]))
+            .collect();
+        let chain = EditChain { edits: edits? };
+        let edited = chain.apply(busy()?, &Workers::all())?;
+        assert!(edited.image().pixels().len() <= 110 * 110);
+        assert!(
+            edited
+                .image()
+                .pixels()
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+        );
         Ok(())
     }
 
@@ -433,7 +621,7 @@ mod tests {
             } else {
                 framing.full()
             };
-            assert_eq!(chain.frame(&framing), expected, "{chain:?}");
+            assert_eq!(chain.frame(&framing).part(), expected, "{chain:?}");
         }
         Ok(())
     }

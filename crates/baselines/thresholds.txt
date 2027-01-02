@@ -8,6 +8,10 @@ sharpening-1-smooth-gray 0
 sharpening-1-hard-edges 0
 sharpening-1-fine-texture 0
 compose-1-smooth-gray 0
+compose-1-smooth-gray-turned-a-little 0
+compose-1-smooth-gray-turned-far 0
+compose-1-fine-texture-turned-a-little 0
+compose-1-fine-texture-turned-far 0
 hot-pixel-fix-1-hot-pixels 0
 noise-reduction-1-detail 0
 markesteijn-1-smooth-gray 0

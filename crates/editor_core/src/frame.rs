@@ -1,12 +1,13 @@
-//! The frame: the part of the upright photo that its picture shows.
+//! The frame: the part of the photo that its picture shows.
 //!
-//! An image in the edit chain keeps all its pixels, and carries its frame with them. So an edit can read what lies
-//! beyond the frame, and only [`Framed::cut`] leaves that out.
+//! An image in the edit chain carries its frame with its pixels. It has more of them than lie inside, so that an edit can read
+//! what lies beyond the frame, and only [`Framed::cut`] leaves that out.
 
 use crate::error::Abandoned;
 use crate::image::{Image, Oklab};
 use crate::part::Part;
 use crate::sensor::{AspectRatio, SensorValues, Turn};
+use crate::turning::Pose;
 use crate::workers::Workers;
 
 /// The most that one side of a picture can be longer than the other, as many times. A camera's ratio beyond it is taken for a mistake.
@@ -40,7 +41,7 @@ impl AspectRatio {
     /// The side that fits is kept, and the other is rounded to the nearest whole pixel. An area that is one of the sizes
     /// that this can give is kept whole, so doing it again changes nothing. If the pixels left over at both ends are
     /// odd, there is one fewer at the left or top.
-    fn largest_in(self, (width, height): (usize, usize)) -> Part {
+    pub(crate) fn largest_in(self, (width, height): (usize, usize)) -> Part {
         let whole = Part::whole((width, height));
         // Wide enough that no side and ratio can overflow.
         let scaled = |side: usize, by: u32, over: u32| {
@@ -107,10 +108,19 @@ impl Framing {
     /// The frame that was set in the camera: the largest centered one with its ratio. It is the whole photo if that
     /// has the ratio already, and if the ratio is so stretched that it can only be a mistake.
     pub fn as_shot(&self) -> Part {
+        self.ratio_as_shot().largest_in(self.size)
+    }
+
+    /// The ratio that was set in the camera. One that can only be a mistake counts as that of the whole photo.
+    pub(crate) fn ratio_as_shot(&self) -> AspectRatio {
         if self.as_shot.is_plausible() {
-            self.as_shot.largest_in(self.size)
-        } else {
-            self.full()
+            return self.as_shot;
+        }
+        // No photo has sides that are too long for it.
+        let side = |side: usize| u32::try_from(side).unwrap_or(u32::MAX);
+        AspectRatio {
+            width: side(self.size.0),
+            height: side(self.size.1),
         }
     }
 
@@ -120,7 +130,54 @@ impl Framing {
     }
 }
 
-/// An image in the edit chain, with its frame. It has every pixel of the photo, also those outside the frame.
+/// The frame of an image in the edit chain, and how the photo lies in that image.
+///
+/// Two are equal only if they show the same part of the photo at the same angle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pose: Pose,
+    part: Part,
+}
+
+impl Frame {
+    /// The frame that is this part of an image with this pose.
+    pub(crate) fn new(pose: Pose, part: Part) -> Self {
+        Self { pose, part }
+    }
+
+    /// The frame that is all of an upright photo with this width and height.
+    pub fn whole(size: (usize, usize)) -> Self {
+        Self::new(Pose::upright(size), Part::whole(size))
+    }
+
+    /// How the photo lies in the image.
+    pub fn pose(&self) -> &Pose {
+        &self.pose
+    }
+
+    /// Which part of the image it is. That is also the part of the upright photo, unless a compose edit turned it.
+    pub fn part(&self) -> Part {
+        self.part
+    }
+
+    /// The width and height of the picture inside it.
+    pub fn size(&self) -> (usize, usize) {
+        self.part.size()
+    }
+
+    /// The column and row of the whole upright photo that this pixel of the picture shows.
+    pub fn photo_pixel(&self, (column, row): (usize, usize)) -> (usize, usize) {
+        let column = (self.part.left + column) as f64 + 0.5;
+        let row = (self.part.top + row) as f64 + 0.5;
+        // What is left of a negative number is 0.
+        let [column, row] = (self.pose.to_photo([column, row])).map(|place| place as usize);
+        let (width, height) = self.pose.photo();
+        (column.min(width - 1), row.min(height - 1))
+    }
+}
+
+/// An image in the edit chain, with its frame. Until a compose edit turns it, it has every pixel of the photo, also those outside
+/// the frame. From then on, it has those that the rest of the chain needs.
 ///
 /// What is exported is the picture that [`cut`](Self::cut) gives, and it cannot be forgotten:
 ///
@@ -135,12 +192,14 @@ impl Framing {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Framed {
-    /// Every pixel of the photo.
+    /// The pixels that it has.
     pub(crate) image: Image<Oklab>,
+    /// Which ones of the whole image those are.
+    pub(crate) has: Part,
     /// What the frame depends on.
     pub(crate) framing: Framing,
-    /// The frame, in whole pixels of the photo.
-    pub(crate) frame: Part,
+    /// The frame, which lies in that part.
+    pub(crate) frame: Frame,
 }
 
 impl Framed {
@@ -149,19 +208,29 @@ impl Framed {
         let framing = Framing::new((image.width(), image.height()), as_shot);
         Self {
             image,
+            has: framing.full(),
             framing,
-            frame: framing.full(),
+            frame: Frame::whole(framing.size()),
         }
     }
 
-    /// Every pixel of the photo, also those outside the frame.
+    /// Every pixel that it has, also those outside the frame.
     pub fn image(&self) -> &Image<Oklab> {
         &self.image
     }
 
-    /// The frame, in pixels of the photo.
-    pub fn frame(&self) -> Part {
+    /// The frame.
+    pub fn frame(&self) -> Frame {
         self.frame
+    }
+
+    /// The pixels in this part of the whole image, all of which it must have.
+    pub(crate) fn pixels_in(
+        &self,
+        part: &Part,
+        workers: &Workers,
+    ) -> Result<Image<Oklab>, Abandoned> {
+        self.image.part(&part.within(&self.has), workers)
     }
 
     /// The picture: the pixels inside the frame.
@@ -170,10 +239,10 @@ impl Framed {
     ///
     /// When the work was abandoned.
     pub fn cut(self, workers: &Workers) -> Result<Image<Oklab>, Abandoned> {
-        if self.frame == self.framing.full() {
+        if self.frame.part == self.has {
             return Ok(self.image);
         }
-        self.image.part(&self.frame, workers)
+        self.pixels_in(&self.frame.part, workers)
     }
 }
 
@@ -286,7 +355,7 @@ mod tests {
         let image = Image::<Oklab>::new(6, pixels).ok_or("no image")?;
         let mut framed = Framed::new(image.clone(), ratio(1, 1));
         assert_eq!(framed.clone().cut(&Workers::all())?, image);
-        framed.frame = framed.framing.as_shot();
+        framed.frame = Frame::new(*framed.frame.pose(), framed.framing.as_shot());
         let cut = framed.cut(&Workers::all())?;
         assert_eq!((cut.width(), cut.height()), (4, 4));
         let first: Vec<f32> = cut.pixels().iter().map(|pixel| pixel[0]).collect();

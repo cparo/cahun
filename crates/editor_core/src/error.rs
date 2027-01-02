@@ -24,6 +24,9 @@ pub enum EditError {
         /// What the setting may be.
         allowed: NumberSetting,
     },
+    /// The center or the size of a frame has a number that is not finite, or the size one that is not above 0.
+    #[error("a frame needs a finite center and a finite size above 0")]
+    BadFrame,
     /// The points of a tone curve do not make a curve.
     #[error(transparent)]
     BadCurve(#[from] CurveError),

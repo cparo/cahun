@@ -42,6 +42,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Orientation](compose.md#orientation)
   - [Compose edit](compose.md#compose-edit)
   - [Placed frame](compose.md#placed-frame)
+  - [Fitting the frame](compose.md#fitting-the-frame)
   - [Angle](compose.md#angle)
   - [Ratios](compose.md#ratios)
   - [Compose in starting chains and presets](compose.md#compose-in-starting-chains-and-presets)

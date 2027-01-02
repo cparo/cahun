@@ -19,6 +19,11 @@ pub struct LinearCamera;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinearSrgb;
 
+/// The colors of Rec. 2020 (its wide primaries, with D65 white), linear. White is (1, 1, 1). Edits that mix light do it in
+/// this space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinearRec2020;
+
 /// Oklab: lightness, then how green to red and how blue to yellow a color is. Not linear. White is
 /// (1, 0, 0). Edits work on images in this space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,9 +38,11 @@ pub trait Linear: ColorSpace {}
 
 impl Linear for LinearCamera {}
 impl Linear for LinearSrgb {}
+impl Linear for LinearRec2020 {}
 
 impl ColorSpace for LinearCamera {}
 impl ColorSpace for LinearSrgb {}
+impl ColorSpace for LinearRec2020 {}
 impl ColorSpace for Oklab {}
 impl ColorSpace for EncodedSrgb {}
 

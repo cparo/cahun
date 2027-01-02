@@ -10,8 +10,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use editor_core::EditError;
+use editor_core::compose::{Compose, Placed};
 use editor_core::edit::{Edit, EditKind};
 use editor_core::exposure::Exposure;
+use editor_core::frame::Framing;
 use editor_core::hot_pixels::HotPixelFix;
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
@@ -72,7 +74,7 @@ enum Control {
 
 const EXPOSURE: Step = Step::Edit(0);
 const CURVE: Step = Step::Edit(1);
-const SHARPENING: Step = Step::Edit(2);
+const SHARPENING: Step = Step::Edit(3);
 
 /// A setting that is a number.
 const fn slider(name: &'static str, step: Step, number: Number) -> Setting {
@@ -185,6 +187,9 @@ fn drag_curve(state: &mut State, step: Step, part: Part, share: f32) -> Option<(
 /// selecting another step to its left side. Since the wipe is hidden if nothing changes the image after a step, another exposure edit
 /// comes after sharpening, with and without it.
 ///
+/// With an `angle`, a compose edit that turns the photo by it and places a frame comes before sharpening, which then reads
+/// beyond that frame.
+///
 /// An export that runs meanwhile has to give way to `right_of_way`, as in the window.
 ///
 /// # Errors
@@ -195,12 +200,20 @@ pub fn time_previews(
     area: (u32, u32),
     level: Level,
     has_wipe: bool,
+    angle: Option<f32>,
     runs: usize,
     right_of_way: &RightOfWay,
 ) -> Result<Vec<PreviewTimes>, MeasureError> {
     let mut state = State::opening(sensor);
     // A photo that was cropped in the camera has a compose edit after these. Sharpening reads beyond the frame either way.
     let after_curve = state.chain.edits.split_off(2);
+    // It is skipped without an angle, so that the steps after it stay the same.
+    let full = Framing::of(sensor).size();
+    let turning = Edit {
+        enabled: angle.is_some(),
+        ..Edit::new(EditKind::Compose(turned(full, angle.unwrap_or_default())?))
+    };
+    state.chain.edits.push(turning);
     let sharpening = EditKind::Sharpening(Sharpening::default());
     state.chain.edits.push(Edit::new(sharpening));
     // The same chain with and without the wipe, so that both can be compared.
@@ -222,6 +235,15 @@ pub fn time_previews(
         times.push(time_selecting(sensor, &state, shown, runs)?);
     }
     Ok(times)
+}
+
+/// A compose edit that turns a photo of this size by this angle, with the largest frame of its ratio that fits.
+fn turned((width, height): (usize, usize), angle: f32) -> Result<Compose, EditError> {
+    let (width, height) = (width as f64, height as f64);
+    let placed = Placed::new([width / 2.0, height / 2.0], [width, height])?;
+    Ok(Compose::default()
+        .with_angle(angle)?
+        .with_placed(Some(placed)))
 }
 
 /// What is shown of the photo.
@@ -482,17 +504,19 @@ mod tests {
 
     #[test]
     fn test_time_previews_covers_every_setting() -> Result<(), Box<dyn Error>> {
-        for (level, halves, has_wipe) in [
-            (Level::Fit, 1, false),
-            (Level::Full, 0, false),
-            (Level::Fit, 1, true),
-            (Level::Full, 0, true),
+        for (level, halves, has_wipe, angle) in [
+            (Level::Fit, 1, false, None),
+            (Level::Full, 0, false, None),
+            (Level::Fit, 1, true, None),
+            (Level::Full, 0, true, None),
+            (Level::Fit, 1, true, Some(5.0)),
         ] {
             let times = time_previews(
                 &sensor()?,
                 (6, 6),
                 level,
                 has_wipe,
+                angle,
                 2,
                 &RightOfWay::default(),
             )?;
