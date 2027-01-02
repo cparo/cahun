@@ -1,7 +1,7 @@
 # ADR-0121 — Baselines are kept uncompressed in a test support crate
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #8
 - **Architecture:** [Comparison with baselines](../architecture/baselines.md#comparison-with-baselines)
