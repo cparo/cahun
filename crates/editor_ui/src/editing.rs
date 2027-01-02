@@ -480,6 +480,18 @@ impl Editing {
         }
     }
 
+    /// Gives the photo all that a preset holds. How it looks is one step that can be undone. The export settings are not.
+    pub fn apply_preset(&mut self, preset: &State) {
+        self.set_export(preset.export);
+        self.change(self.selected, |state| {
+            Look::from(preset).put_into(state);
+            Step::first(state)
+        });
+        // They were about another curve and another white balance, even if the same step is selected.
+        self.point = None;
+        self.picker = None;
+    }
+
     /// Exports the photo with these settings from now on. They are saved like an adjustment, but are no step to undo.
     pub fn set_export(&mut self, settings: ExportSettings) {
         if self.finished.export != settings {

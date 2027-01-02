@@ -110,9 +110,10 @@ fn test_quick_preview_of_a_closed_photo_is_dropped() -> Result<(), Box<dyn StdEr
     state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let late = quick_in(due(&mut state)).ok_or("no quick preview")?;
     let second = open(&mut state, "b.raf")?;
-    state.handle(Event::Read(second, Ok(raw_photo()?)));
+    read(&mut state, second, raw_photo()?);
     due(&mut state);
-    let (_, work) = developing(state.handle(Event::Saved(first, Ok(None))))?;
+    let next = state.handle(Event::Saved(first, Ok(None)));
+    let (_, work) = developing(without_preset(&mut state, next))?;
     state.handle(Event::Developed(second, finished(work, 12, 8)));
     reduce(&mut state)?;
     // Its ticket can be the same as one of the other photo.
@@ -130,7 +131,7 @@ fn test_starting_a_project_and_saving_elsewhere_keep_the_preview() -> Result<(),
     let mut state = State::new();
     state.handle(Event::Room(6.0, 6.0));
     let id = open(&mut state, "first.raf")?;
-    let (_, work) = developing(state.handle(Event::Read(id, Ok(raw_photo()?))))?;
+    let (_, work) = developing(read(&mut state, id, raw_photo()?))?;
     state.handle(Event::Developed(id, finished(work, 12, 8)));
     assert!(reduce(&mut state)?.is_empty());
     let before = shown(&state);
@@ -140,6 +141,7 @@ fn test_starting_a_project_and_saving_elsewhere_keep_the_preview() -> Result<(),
     let late = due(&mut state);
     let project = Arc::new(NoProject("first.cahun"));
     state.handle(Event::Started(id, Ok(project)));
+    remember(&mut state);
     assert!(due(&mut state).is_empty());
     assert!(before.is_some() && shown(&state).is_some());
     assert!(reduce_with(&mut state, late)?.is_empty());

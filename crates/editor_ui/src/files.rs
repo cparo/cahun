@@ -39,6 +39,83 @@ pub trait Files: Send + Sync + 'static {
     ///
     /// When it cannot be opened: what is wrong, in plain words for the user.
     fn read_photo(&self, path: &Path) -> Result<Opened, String>;
+
+    /// Shows the system's dialog for choosing a preset, which can be any file. `is_in_folder` says to start in the presets
+    /// folder. Called like [`Files::choose_photo`].
+    fn choose_preset(&self, is_in_folder: bool) -> Choice;
+
+    /// The presets in the presets folder. Called away from the window's thread, like all that follow.
+    ///
+    /// # Errors
+    ///
+    /// When the folder cannot be read: what is wrong, in plain words for the user.
+    fn list_presets(&self) -> Result<PresetList, String>;
+
+    /// Reads and checks the preset at `path`, without changing it.
+    ///
+    /// # Errors
+    ///
+    /// When no part of it can be used.
+    fn read_preset(&self, path: &Path) -> Result<CheckedPreset, PresetProblem>;
+
+    /// The preset that was used last, also before the program was started. `None` if that was none.
+    ///
+    /// # Errors
+    ///
+    /// When that is not known any more: what is wrong, in plain words for the user.
+    fn last_preset(&self) -> Result<Option<PathBuf>, String>;
+
+    /// Keeps which preset was used last.
+    ///
+    /// # Errors
+    ///
+    /// When that is not possible: what is wrong, in plain words for the user.
+    fn remember_preset(&self, preset: Option<&Path>) -> Result<(), String>;
+
+    /// Shows the presets folder in the system's file manager, and creates it if there is none.
+    ///
+    /// # Errors
+    ///
+    /// When that is not possible: what is wrong, in plain words for the user.
+    fn show_presets_folder(&self) -> Result<(), String>;
+}
+
+/// The file of a preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetFile {
+    /// Where it is.
+    pub path: PathBuf,
+    /// What to call it, for the user to read.
+    pub name: String,
+}
+
+/// The presets in the presets folder.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PresetList {
+    /// Their files, in the order to show them.
+    pub files: Vec<PresetFile>,
+    /// Whether some were left out, since there are too many.
+    pub is_cut: bool,
+}
+
+/// A preset that was read, without what is faulty in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckedPreset {
+    /// Its file.
+    pub file: PresetFile,
+    /// What it gives a photo.
+    pub state: State,
+    /// What is faulty, each in words for the user. Unless this is empty, the user has to agree first.
+    pub mistakes: Vec<String>,
+}
+
+/// Why no part of a preset can be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresetProblem {
+    /// There is no such file any more.
+    Gone,
+    /// What is wrong, in plain words for the user.
+    Unusable(String),
 }
 
 /// A photo that was read.

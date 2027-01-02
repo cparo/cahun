@@ -1,7 +1,8 @@
 # Presets
 
 A preset is a text file that holds edits to apply to any photo. Write one in a text editor and save it with a
-name ending in `.toml`. Cahun never changes it. A preset replaces the tone curve that a photo
+name ending in `.toml`. Cahun never changes it. Use it [in the window](#using-presets-in-the-window) or with
+[`cahun develop`](README.md#developing-a-photo). A preset replaces the tone curve that a photo
 gets without one, so add a [tone curve](#tone-curve) to it unless you want a flat image. This one makes a photo a third of a stop brighter
 and reduces its noise:
 
@@ -37,11 +38,52 @@ stops = 0.33
   - The other lines are the edit's own settings. Any left out has its default.
 - Anything after a `#` is a comment, for your own notes.
 
-If a preset has mistakes, Cahun lists them with their line numbers and creates no image. A name or version it
-does not know may come from a newer version of Cahun. A preset can be at most 1 MiB in size.
+If a preset has mistakes, `cahun develop` lists them with their line numbers and creates no image. The window
+[asks what to do](#presets-with-mistakes). A name or version that Cahun does not know may come from a newer version of it. A preset can be
+at most 1 MiB in size.
 
 If a setting is right but does not suit the photo, such as a demosaicing method for another sensor, Cahun uses a default
-instead or leaves the step out. It still creates the image, and shows a line that starts with `Warning:`.
+instead or leaves the step out. The window then says so in a bar above the photo. `cahun develop` still creates the image, and shows a line
+that starts with `Warning:`.
+
+## Using presets in the window
+
+While a raw file is open without a project, **Preset** beside the photo says which preset the photo is shown with. Choose another to try it.
+The photo changes at once, and nothing is saved.
+
+- **None** – no preset.
+- **Your presets** – each one in [the presets folder](#the-presets-folder), by its file's name.
+- **Choose a file…** – a preset kept anywhere else.
+
+To keep the result, [start a project](projects.md#starting-a-project) or [export the photo](README.md#exporting-a-photo). Cahun then remembers
+your choice, also **None**, and opens the next raw file with it, even after you have quit. Only trying a preset does not change that. If the
+file of that preset is gone, the photo opens without one, and a bar above it says so.
+
+If you change a preset in a text editor, choose it again to see the change.
+
+### The presets folder
+
+**Show Presets Folder**, beside the photo and in the **File** menu, opens the folder in the Finder. Presets that you put there appear in the
+list the next time you open it. Their names must end in `.toml`. The list holds up to 1,000.
+
+The folder is `~/Library/Application Support/Cahun/Presets`, in case you want to use one of its presets in the terminal.
+
+### Applying a preset to a project
+
+Choose **Apply Preset…** in the **File** menu, and then a preset. It replaces every edit in the project, the settings of its sensor stage and
+its export settings. Cahun also remembers it for the next raw file.
+
+**Undo** brings back the edits and the sensor stage in one step. The export settings stay as the preset set them.
+
+### Presets with mistakes
+
+If a preset has mistakes, Cahun lists them and asks what to do. The file is not changed either way.
+
+- **Skip Faulty Parts** – use the rest. An edit with a mistake is left out. A faulty setting of the sensor stage or for exporting gets its
+  default.
+- **Do Not Use Preset** – keep the preset that was chosen before. A photo that is just being opened gets none, and a project stays as it is.
+
+A file that is no valid TOML, is too large or comes from a newer version of Cahun cannot be used at all. Cahun says why.
 
 ## Export settings
 
@@ -58,8 +100,8 @@ chroma_subsampling = "4:4:4"
 [tiff_export]
 ```
 
-- **format** (`"jpeg"` / `"tiff"`, default `"jpeg"`) – the kind of file to suggest, once Cahun's window can export. For now it has no
-  effect, as the ending of the new image's name decides.
+- **format** (`"jpeg"` / `"tiff"`, default `"jpeg"`) – the kind of file that Cahun's window suggests when you export. It has no effect on
+  `cahun develop`, where the ending of the new image's name decides.
 - **quality** and **chroma_subsampling** – the same as the [options for JPEG files](README.md#image-files), with the same ranges and
   defaults. They are used for every JPEG file, and ignored for a TIFF file.
 - **[tiff_export]** has no settings yet.

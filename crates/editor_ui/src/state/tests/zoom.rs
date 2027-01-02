@@ -81,7 +81,7 @@ fn test_zoom_starts_afresh_with_each_photo_and_needs_one() -> Result<(), Box<dyn
     state.handle(Event::ZoomStepped(true));
     assert_ne!(state.zoom_level(), Some(Level::Fit));
     let id = open(&mut state, "second.raf")?;
-    let (_, work) = developing(state.handle(Event::Read(id, Ok(raw_photo()?))))?;
+    let (_, work) = developing(read(&mut state, id, raw_photo()?))?;
     assert_eq!(state.zoom_level(), None);
     state.handle(Event::ZoomedTo(Level::Full));
     state.handle(Event::Developed(id, finished(work, 60, 40)));

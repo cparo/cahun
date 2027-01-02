@@ -161,7 +161,7 @@ mod tests {
 
     impl Open {
         fn new(path: &Path) -> Result<Self, String> {
-            let opened = SystemFiles.read_photo(path)?;
+            let opened = SystemFiles::default().read_photo(path)?;
             let (photo, state): (Arc<dyn OpenPhoto>, _) = match &opened.source {
                 Source::Raw { raw, .. } => {
                     let room = opened.sensor.calibration().highlight_room;
@@ -266,6 +266,46 @@ mod tests {
         }
         assert!(std::fs::read(&raw)? == original);
         assert_eq!(names(&folder)?, ["a.raf"]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_export_with_a_preset_gives_the_same_file_as_the_command_line()
+    -> Result<(), Box<dyn Error>> {
+        let (folder, raw) = with_raw("a.raf")?;
+        let preset = folder.path().join("look.toml");
+        let edits = "[sensor_stage]\nwhite_balance = { temperature = 4000, tint = 8 }\n\
+                     noise_reduction = { amount = 0.4 }\n\
+                     [[edit]]\ntype = \"exposure\"\nstops = 0.7\n\
+                     [[edit]]\ntype = \"tone curve\"\n[[edit]]\ntype = \"sharpening\"\n";
+        for (format, name) in [(ExportFormat::Jpeg, "jpeg"), (ExportFormat::Tiff, "tiff")] {
+            let text = format!(
+                "format_version = 1\n[export]\nformat = \"{name}\"\n[jpeg_export]\nquality = 80\n{edits}"
+            );
+            std::fs::write(&preset, &text)?;
+            let read = SystemFiles::default().read_preset(&preset);
+            let read = read.map_err(|problem| format!("{problem:?}"))?;
+            assert!(read.mistakes.is_empty());
+            let ending = image_export::endings(format)[0];
+            let command = folder.path().join(format!("command.{ending}"));
+            let options = ExportOptions {
+                format,
+                ..ExportOptions::default()
+            };
+            develop(&raw, Some(&preset), &command, &options)?;
+            let command = std::fs::read(command)?;
+            // From the raw file, from a project started with it, and from that project opened again.
+            let window = folder.path().join(format!("window.{ending}"));
+            let mut open = Open::new(&raw)?;
+            open.state = read.state;
+            open.export(&window)?;
+            assert!(std::fs::read(&window)? == command, "{name}");
+            let project = start(&open, &open.state)?;
+            Open::new(&project)?.export(&window)?;
+            assert!(std::fs::read(&window)? == command, "{name}");
+            std::fs::remove_file(project)?;
+            assert_eq!(std::fs::read(&preset)?, text.as_bytes());
+        }
         Ok(())
     }
 

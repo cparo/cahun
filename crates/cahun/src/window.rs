@@ -11,22 +11,30 @@ use editor_core::metadata::Metadata;
 use editor_core::sensor::SensorValues;
 use editor_core::state::State;
 use editor_ui::{
-    Choice, Export, ExportChoice, Files, OpenPhoto, Opened, Project, RawPhoto, SaveError, Source,
-    StartError,
+    CheckedPreset, Choice, Export, ExportChoice, Files, OpenPhoto, Opened, PresetList,
+    PresetProblem, Project, RawPhoto, SaveError, Source, StartError,
 };
 use rfd::AsyncFileDialog;
 
 use crate::develop::is_project;
 use crate::export::{self, OpenFiles};
-use crate::platform::Platform;
+use crate::platform::{self, Platform};
+use crate::presets::PresetFiles;
 
 /// Shows the window until the user closes it, with the photo in the file `photo` if there is one.
 pub fn open(photo: Option<PathBuf>) -> Result<()> {
-    editor_ui::run(SystemFiles, Platform, photo).context("cannot open Cahun's window")
+    let files = SystemFiles {
+        presets: PresetFiles::new(platform::support_folder()),
+    };
+    editor_ui::run(files, Platform, photo).context("cannot open Cahun's window")
 }
 
 /// The system's files and dialogs.
-pub struct SystemFiles;
+#[derive(Debug, Default)]
+pub struct SystemFiles {
+    /// The presets, and which was used last. By default, there is no place for either.
+    pub presets: PresetFiles,
+}
 
 impl Files for SystemFiles {
     fn choose_photo(&self) -> Choice {
@@ -83,6 +91,38 @@ impl Files for SystemFiles {
             },
         })
     }
+
+    fn choose_preset(&self, is_in_folder: bool) -> Choice {
+        let mut dialog = AsyncFileDialog::new();
+        // No names are filtered, as a preset can be called anything.
+        if let Some(folder) =
+            (self.presets.folder()).filter(|folder| is_in_folder && folder.is_dir())
+        {
+            dialog = dialog.set_directory(folder);
+        }
+        let chosen = dialog.pick_file();
+        Box::pin(async move { chosen.await.map(|file| file.path().to_owned()) })
+    }
+
+    fn list_presets(&self) -> Result<PresetList, String> {
+        self.presets.list()
+    }
+
+    fn read_preset(&self, path: &Path) -> Result<CheckedPreset, PresetProblem> {
+        self.presets.read(path)
+    }
+
+    fn last_preset(&self) -> Result<Option<PathBuf>, String> {
+        self.presets.last()
+    }
+
+    fn remember_preset(&self, preset: Option<&Path>) -> Result<(), String> {
+        self.presets.remember(preset)
+    }
+
+    fn show_presets_folder(&self) -> Result<(), String> {
+        self.presets.show_folder(platform::show_folder)
+    }
 }
 
 /// The system's dialog for where to save a file, which offers the place `suggested` first.
@@ -102,7 +142,7 @@ fn save_dialog(suggested: &Path) -> AsyncFileDialog {
 const PROJECT_EXTENSION: &str = "cahun";
 
 /// An error in words for the user, with its cause, such as what the system said.
-fn words(error: impl std::error::Error + Send + Sync + 'static) -> String {
+pub fn words(error: impl std::error::Error + Send + Sync + 'static) -> String {
     format!("{:#}", anyhow::Error::from(error))
 }
 
@@ -237,7 +277,7 @@ mod tests {
         let folder = TemporaryFolder::new()?;
         let path = folder.path().join(name);
         std::fs::write(&path, content)?;
-        let result = SystemFiles.read_photo(&path);
+        let result = SystemFiles::default().read_photo(&path);
         assert!(std::fs::read(&path)? == content, "{name} changed");
         assert_eq!(std::fs::read_dir(folder.path())?.count(), 1);
         Ok(result.map(|opened| opened.sensor))
@@ -285,7 +325,7 @@ mod tests {
             );
         }
         for name in ["no such file.raf", "no such file.cahun"] {
-            let problem = SystemFiles.read_photo(Path::new(name)).err();
+            let problem = SystemFiles::default().read_photo(Path::new(name)).err();
             let problem = problem.ok_or("read a missing file")?;
             // With what the system said about it.
             assert!(
@@ -308,14 +348,14 @@ mod tests {
     type OpenedRaw = (Arc<dyn RawPhoto>, Option<PathBuf>);
 
     fn open_raw(path: &Path) -> Result<OpenedRaw, Box<dyn Error>> {
-        match SystemFiles.read_photo(path)?.source {
+        match SystemFiles::default().read_photo(path)?.source {
             Source::Raw { raw, project } => Ok((raw, project)),
             Source::Project { .. } => Err("not a raw file".into()),
         }
     }
 
     fn open_project(path: &Path) -> Result<(Arc<dyn Project>, State), Box<dyn Error>> {
-        match SystemFiles.read_photo(path)?.source {
+        match SystemFiles::default().read_photo(path)?.source {
             Source::Project { project, state } => Ok((project, state)),
             Source::Raw { .. } => Err("not a project".into()),
         }

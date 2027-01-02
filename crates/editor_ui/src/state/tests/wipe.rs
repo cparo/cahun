@@ -68,7 +68,7 @@ fn with(path: &str, photo: Opened) -> Result<State, Box<dyn StdError>> {
     state.handle(Event::Room(SIZE.0 as f32, SIZE.1 as f32));
     state.handle(Event::StripRoom(2000.0));
     let id = open(&mut state, path)?;
-    let (_, work) = developing(state.handle(Event::Read(id, Ok(photo))))?;
+    let (_, work) = developing(read(&mut state, id, photo))?;
     state.handle(Event::Developed(id, Ok(work.run(&Workers::all())?)));
     assert_eq!(work_off(&mut state)?, ["reduce", "left"]);
     Ok(state)
@@ -210,7 +210,7 @@ fn test_wipe_hides_and_comes_back_in_the_same_place() -> Result<(), Box<dyn StdE
     assert_eq!(shown(&state), Some(moved));
     // The next photo starts in the center.
     let id = open(&mut state, "b.raf")?;
-    let (_, work) = developing(state.handle(Event::Read(id, Ok(raw_photo()?))))?;
+    let (_, work) = developing(read(&mut state, id, raw_photo()?))?;
     state.handle(Event::Developed(id, Ok(work.run(&Workers::all())?)));
     work_off(&mut state)?;
     assert_eq!(shown(&state), Some(Wipe::default()));

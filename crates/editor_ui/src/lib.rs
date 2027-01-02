@@ -6,6 +6,7 @@
 //! - `editing`: the open project's edits, what can be undone, and when to save them.
 //! - `history`: what the user can undo and redo.
 //! - `exporting`: the settings in the export panel, and the export that is running.
+//! - `presets`: what the preset selector offers, and which preset was used last.
 //! - `kinds`: what each kind of edit is called, and which can be added.
 //! - `numbers`: the settings that are numbers, and how their sliders and fields show them.
 //! - `strip`: where the steps are in the strip under the photo, and what the pointer does to them.
@@ -49,6 +50,7 @@ mod numbers;
 mod photo_texture;
 mod photo_view;
 mod picture;
+mod presets;
 mod preview_times;
 mod previews;
 mod rendering;
@@ -70,8 +72,8 @@ mod zoom;
 pub use app::run;
 pub use error::{MeasureError, WindowError};
 pub use files::{
-    Choice, Export, ExportChoice, ExportPlace, Files, OpenPhoto, Opened, Project, RawPhoto,
-    SaveError, SeenFile, Source, StartError,
+    CheckedPreset, Choice, Export, ExportChoice, ExportPlace, Files, OpenPhoto, Opened, PresetFile,
+    PresetList, PresetProblem, Project, RawPhoto, SaveError, SeenFile, Source, StartError,
 };
 pub use preview_times::{PreviewTimes, time_previews};
 pub use system::{Request, Requests, System};

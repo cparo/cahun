@@ -11,7 +11,8 @@ use iced::Task;
 use iced::futures::channel::oneshot;
 
 use crate::editing::Save;
-use crate::files::{Export, Files, OpenPhoto, RawPhoto, SaveError, StartError};
+use crate::files::{Export, Files, OpenPhoto, PresetProblem, RawPhoto, SaveError, StartError};
+use crate::presets::StartingPreset;
 use crate::previews::Ticket;
 use crate::rendering::{ExactWork, Finished, LeftWork, QuickWork, ReduceWork};
 use crate::state::{Event, PhotoId};
@@ -21,6 +22,59 @@ pub fn read(id: PhotoId, path: PathBuf, files: &Arc<dyn Files>) -> Task<Event> {
     let files = Arc::clone(files);
     in_background(move || files.read_photo(&path))
         .map(move |read| Event::Read(id, read.unwrap_or_else(failed)))
+}
+
+/// Reads the preset that a raw file opens with: the last one used, which is `last` if that is known already.
+pub fn starting_preset(
+    id: PhotoId,
+    last: Option<Option<PathBuf>>,
+    files: &Arc<dyn Files>,
+) -> Task<Event> {
+    let files = Arc::clone(files);
+    let work = move || {
+        let last = last.map_or_else(|| files.last_preset(), Ok);
+        let preset = last.clone().ok().flatten();
+        let preset = preset.map(|path| files.read_preset(&path));
+        StartingPreset { last, preset }
+    };
+    in_background(work).map(move |starting| {
+        let failed = || StartingPreset {
+            last: failed(),
+            preset: None,
+        };
+        Event::StartingPresetRead(id, starting.unwrap_or_else(failed))
+    })
+}
+
+/// Reads and checks the preset at `path`.
+pub fn preset(id: PhotoId, path: PathBuf, files: &Arc<dyn Files>) -> Task<Event> {
+    let files = Arc::clone(files);
+    let read = path.clone();
+    in_background(move || files.read_preset(&read)).map(move |preset| {
+        let failed = || Err(PresetProblem::Unusable(FAILED.to_owned()));
+        Event::PresetRead(id, path.clone(), preset.unwrap_or_else(failed))
+    })
+}
+
+/// Lists the presets in the presets folder.
+pub fn presets(files: &Arc<dyn Files>) -> Task<Event> {
+    let files = Arc::clone(files);
+    in_background(move || files.list_presets())
+        .map(|list| Event::PresetsListed(list.unwrap_or_else(failed)))
+}
+
+/// Keeps which preset was used last.
+pub fn remember(preset: Option<PathBuf>, files: &Arc<dyn Files>) -> Task<Event> {
+    let files = Arc::clone(files);
+    in_background(move || files.remember_preset(preset.as_deref()))
+        .map(|result| Event::PresetRemembered(result.unwrap_or_else(failed)))
+}
+
+/// Shows the presets folder.
+pub fn show_presets_folder(files: &Arc<dyn Files>) -> Task<Event> {
+    let files = Arc::clone(files);
+    in_background(move || files.show_presets_folder())
+        .map(|result| Event::PresetsFolderShown(result.unwrap_or_else(failed)))
 }
 
 /// Develops a photo that was just opened.

@@ -99,6 +99,7 @@ fn test_export_of_a_raw_file_saves_no_project() -> Result<(), Box<dyn StdError>>
     let export = start(&mut state, id)?;
     assert_eq!(export.state.export.jpeg.quality.get(), 80);
     state.handle(Event::Exported(id, Ok(())));
+    remember(&mut state);
     assert!(due(&mut state).is_empty());
     assert!(state.opening_panel().is_some());
     // A project that is started now keeps the settings.
@@ -140,7 +141,7 @@ fn test_export_settings_are_saved_and_last_until_the_photo_closes() -> Result<()
     assert_eq!(*panel.settings(), saved);
     // The next photo has its own.
     let next = open(&mut state, "b.raf")?;
-    let (_, work) = developing(state.handle(Event::Read(next, Ok(raw_photo()?))))?;
+    let (_, work) = developing(read(&mut state, next, raw_photo()?))?;
     assert!(state.export_panel().is_none());
     state.handle(Event::Developed(next, finished(work, 60, 40)));
     state.handle(Event::ExportAsked);
@@ -235,8 +236,13 @@ fn test_leaving_waits_for_the_export() -> Result<(), Box<dyn StdError>> {
                 true => Err("the work was abandoned".to_owned()),
                 false => Ok(()),
             };
-            let next = state.handle(Event::Exported(id, result));
+            let mut next = state.handle(Event::Exported(id, result));
             assert!(state.error().is_none());
+            if !is_cancelled {
+                // The export has used the choice of no preset.
+                assert!(next.is_none());
+                next = remember(&mut state);
+            }
             match leave {
                 Event::Close => assert!(next.is_none() && state.photo_name().is_none()),
                 Event::CloseWindow => assert!(matches!(next, Some(Action::Quit))),
@@ -252,10 +258,11 @@ fn test_opening_another_photo_waits_for_the_export() -> Result<(), Box<dyn StdEr
     let (mut state, id) = with_photo()?;
     start(&mut state, id)?;
     let next = open(&mut state, "second.raf")?;
-    assert!(state.handle(Event::Read(next, Ok(raw_photo()?))).is_none());
+    assert!(read(&mut state, next, raw_photo()?).is_none());
     assert_eq!(state.photo_name(), Some("first.raf"));
     assert_eq!(sign(&state), Some("Finishing the export…"));
-    let (developed, _) = developing(state.handle(Event::Exported(id, Ok(()))))?;
+    let action = state.handle(Event::Exported(id, Ok(())));
+    let (developed, _) = developing(without_preset(&mut state, action))?;
     assert_eq!(developed, next);
     assert_eq!(state.photo_name(), Some("second.raf"));
     Ok(())
