@@ -16,7 +16,8 @@ made of them ([ADR-0046](0046-white-balance-is-a-temperature-and-a-tint-that.md)
 
 - One list names every number with its range from `editor_core`, its slider's steps and its place in the state. The same code moves,
   types, refuses, undoes and saves all of them.
-- The temperature slider is even in mired, in steps of 2.5 mired rounded to 10 K: 10 K at 2000 K, about 20 K for a light bulb and 75 K
+- The temperature slider is even in [mired](https://en.wikipedia.org/wiki/Mired) (one million divided by the temperature in kelvin, so that
+  equal steps look about equally large), in steps of 2.5 mired rounded to 10 K: 10 K at 2000 K, about 20 K for a light bulb and 75 K
   for daylight. Higher temperatures, which make the picture warmer, are on the right.
 - The other steps are 1 for tint, 0.01 for noise reduction, 0.05 for the amount, detail size and noise threshold of sharpening, 0.1 for
   its detail limit, and 1/3 stop for exposure as before. Fields take any allowed number.
