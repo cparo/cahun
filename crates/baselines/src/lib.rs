@@ -5,6 +5,8 @@
 //! - [`comparison`]: the difference between two outputs, and when it is flagged.
 //! - `ms_ssim`: the measure behind that difference.
 //! - [`output`]: rendered output, as kept in a baseline.
+//! - [`review`]: shows a person the flagged changes.
+//! - [`settle`]: writes down what the person decided on one.
 //! - `scenes`: the made-up images that edits start from.
 //! - `sensor_scenes`: the made-up sensor values that the sensor stage starts from.
 //! - `store`: the format of baseline files.
@@ -20,8 +22,10 @@ pub mod comparison;
 mod error;
 mod ms_ssim;
 pub mod output;
+pub mod review;
 mod scenes;
 mod sensor_scenes;
+pub mod settle;
 mod store;
 
 pub use error::BaselineError;

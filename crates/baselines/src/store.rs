@@ -6,6 +6,10 @@
 //!
 //! Nothing is compressed, since no compression method has been cleared of patents (ADR-0078).
 
+use std::io::ErrorKind;
+use std::path::Path;
+
+use crate::error::BaselineError;
 use crate::output::{Kind, Output};
 
 /// What every baseline file starts with. The digit is the version of the format.
@@ -56,6 +60,15 @@ pub fn read(file: &[u8]) -> Option<Output> {
         width,
         pixels: pixels.collect(),
     })
+}
+
+/// Reads the baseline at `path`, or gives `None` if there is no such file.
+pub fn read_if_any(path: &Path) -> Result<Option<Output>, BaselineError> {
+    match std::fs::read(path) {
+        Ok(file) => read(&file).map(Some).ok_or(BaselineError::Damaged),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The bytes that one number takes.

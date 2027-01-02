@@ -36,8 +36,10 @@ for. Otherwise, stop and use the `flag-risk` skill when you are about to:
   the platform crates, or code for an input format of the device or software that produced a file
   outside the I/O crate that reads it (`docs/architecture/crates.md` "Dependency rules").
   *(tag: `portability`)*
-- **Change how a released version renders an edit**, or **relax a rule in
-  `docs/architecture/constraints.md`**. *(tag: `product`)*
+- **Keep a rendering change that is flagged** by the comparison with baselines, which `cargo test` runs. Run
+  `cargo xtask review-baselines`, show the person the images and numbers, and ask for an outcome for each
+  baseline (`docs/architecture/baselines.md` "Flagged changes"). *(tag: `product`)*
+- **Relax a rule in `docs/architecture/constraints.md`**. *(tag: `product`)*
 - **Add a real photo to the repository.** Show the developer its metadata first. *(tag: `privacy`)*
 - **Change a persisted format**, **message or assign other people**, **publish a release**, or
   **change settings others share** (the repository's, CI's or a service's). Opening your own pull

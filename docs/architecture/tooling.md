@@ -4,7 +4,8 @@
 
 Repository maintenance tasks (documentation checks, ADR creation, the commit gate, hook
 installation, [pull request checks](#pull-request-checks), building a
-[release](releases.md#release-artifacts) folder with `dist`, printing the workspace version with
+[release](releases.md#release-artifacts) folder with `dist`, reviewing
+[flagged changes](baselines.md#flagged-changes), printing the workspace version with
 `version`) live in `crates/xtask` and run as `cargo xtask <command>`.
 
 `crates/xtask` must depend only on the standard library and `anyhow`
@@ -85,13 +86,21 @@ A pull request's description must name, under a `## xtask changes` heading, ever
 - a `.rs` file where it deletes or changes a line at or below the first line starting
   `#[cfg(test)]` in the base version, or deletes the whole file. Inserted lines do not count.
 
+Anywhere in the description, it must name every baseline and difference threshold it changes
+([Flagged changes](baselines.md#flagged-changes)):
+
+- an added or removed one by the baseline's name;
+- a replaced baseline on a line with its name and the words "new baseline";
+- a changed threshold, or a new one above 0, on a line with its name and the new number.
+
 A section is needed only when it has something to name. HTML comments in the description count
 for nothing. `cargo xtask pr-check` applies the rule: `--event <file>` in CI, or
 `--base <rev> --body-file <file>` locally, against `HEAD`'s commits. The
 `.github/workflows/pr-description.yml` job runs it on every pull request event, including edits
 to the description; it reads the description only from the event file, never through a workflow
 expression, and runs on `pull_request` with a read-only token
-([ADR-0008](../adrs/0008-pull-request-descriptions-must-name-xtask-and.md)).
+([ADR-0008](../adrs/0008-pull-request-descriptions-must-name-xtask-and.md),
+[ADR-0123](../adrs/0123-flagged-changes-are-settled-one-at-a-time-as-they.md)).
 
 ## Agent approval gates
 
@@ -100,9 +109,11 @@ Ask a Human". A developer's request or approved plan that names the specific act
 approval, and covers nothing it does not name
 ([ADR-0013](../adrs/0013-a-request-that-names-a-gated-action-is-its.md)).
 
-The list includes changing how a released version renders an edit, relaxing a
+The list includes keeping a rendering change that is [flagged](baselines.md#flagged-changes), relaxing a
 [domain constraint](constraints.md#rules-every-change-must-respect) and adding a real photo to the
-repository ([ADR-0020](../adrs/0020-agents-also-ask-before-changing-rendered-output.md)).
+repository. A rendering change needs approval only if it is flagged
+([ADR-0020](../adrs/0020-agents-also-ask-before-changing-rendered-output.md),
+[ADR-0077](../adrs/0077-a-person-settles-each-flagged-rendering-change-in.md)).
 
 ## Agent pull requests
 

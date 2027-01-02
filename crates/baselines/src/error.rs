@@ -39,6 +39,29 @@ pub enum BaselineError {
     /// An output is too small for MS-SSIM.
     #[error("no side may be shorter than 176 pixels")]
     TooSmall,
+    /// The change is within its threshold.
+    #[error("this change is not flagged, so there is nothing to settle")]
+    NotFlagged,
+    /// What would be accepted is not what the last review showed.
+    #[error(
+        "the last review did not show this change as it is now. Run `cargo xtask review-baselines`, and ask the \
+         person again"
+    )]
+    NotShown,
+    /// There is no number to raise the threshold to.
+    #[error(
+        "the threshold cannot be raised, since the difference is not a number or there is nothing to compare \
+         with. Ask the person for another outcome"
+    )]
+    NoDifference,
+    /// The new output would be flagged even against itself.
+    #[error("the new output cannot be a baseline, since it cannot be compared even with itself")]
+    NotComparable,
+    /// Baselines and thresholds come from one system only.
+    #[error(
+        "a change can be accepted only on macOS on Apple silicon, where the baselines come from"
+    )]
+    OtherSystem,
     /// The list of thresholds does not suit the cases.
     #[error("the list of thresholds is wrong: {0}")]
     Thresholds(String),
