@@ -85,29 +85,7 @@ impl Pipeline {
 
     /// Sends a picture to the graphics processor, in place of the last.
     fn upload(&mut self, picture: &Arc<Picture>, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let (width, height) = picture.size();
-        let size = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("photo"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let layout = wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * BYTES_PER_PIXEL),
-            rows_per_image: None,
-        };
-        queue.write_texture(texture.as_image_copy(), picture.bytes(), layout, size);
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = texture(picture, device, queue);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("photo"),
             layout: &self.layout,
@@ -128,7 +106,7 @@ impl Pipeline {
 
 impl shader::Pipeline for Pipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let module = device.create_shader_module(wgpu::include_wgsl!("photo_view.wgsl"));
+        let module = shader_with_srgb!(device, "photo_view.wgsl");
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -156,37 +134,7 @@ impl shader::Pipeline for Pipeline {
                 ),
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("photo"),
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
-        });
-        let fragment = if format.is_srgb() {
-            "linear"
-        } else {
-            "encoded"
-        };
-        let render = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("photo"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("cover"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(fragment),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(format.into())],
-            }),
-            multiview: None,
-            cache: None,
-        });
+        let render = render_pipeline(device, &module, &layout, format);
         let place = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("photo place"),
             size: 16,
@@ -201,6 +149,87 @@ impl shader::Pipeline for Pipeline {
         }
     }
 }
+
+/// Sends a picture to the graphics processor.
+pub fn texture(picture: &Picture, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let (width, height) = picture.size();
+    let size = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("photo"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(width * BYTES_PER_PIXEL),
+        rows_per_image: None,
+    };
+    queue.write_texture(texture.as_image_copy(), picture.bytes(), layout, size);
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// A way to draw with this shader, whose vertices are made by `cover`, and its colors by `linear` or `encoded`,
+/// depending on whether a window of this format applies sRGB's tone encoding itself.
+pub fn render_pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("photo"),
+        bind_group_layouts: &[layout],
+        push_constant_ranges: &[],
+    });
+    let fragment = if format.is_srgb() {
+        "linear"
+    } else {
+        "encoded"
+    };
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("photo"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("cover"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(fragment),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(format.into())],
+        }),
+        multiview: None,
+        cache: None,
+    })
+}
+
+/// A shader together with the functions of `srgb.wgsl`.
+macro_rules! shader_with_srgb {
+    ($device:expr, $file:literal) => {
+        $device.create_shader_module(iced::wgpu::ShaderModuleDescriptor {
+            label: Some($file),
+            source: iced::wgpu::ShaderSource::Wgsl(
+                concat!(include_str!("srgb.wgsl"), include_str!($file)).into(),
+            ),
+        })
+    };
+}
+pub(crate) use shader_with_srgb;
 
 #[cfg(test)]
 mod tests {

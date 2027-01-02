@@ -22,7 +22,7 @@ fn save_in(actions: Vec<Action>) -> Option<Save> {
 
 /// The exposure in this state, in steps.
 fn steps(state: &PhotoState) -> Option<f32> {
-    let editing = Editing::new(Arc::new(NoProject("")), state.clone());
+    let editing = Editing::new(Arc::new(NoProject("")), state.clone(), Step::Edit(0));
     editing.exposure().map(|stops| stops * 3.0)
 }
 

@@ -36,8 +36,5 @@ fn linear(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 // For a window that takes encoded values.
 @fragment
 fn encoded(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let value = color(position);
-    let low = 12.92 * value;
-    let high = 1.055 * pow(value, vec3<f32>(1.0 / 2.4)) - 0.055;
-    return vec4<f32>(select(high, low, value <= vec3<f32>(0.0031308)), 1.0);
+    return vec4<f32>(tone_encoded(color(position)), 1.0);
 }

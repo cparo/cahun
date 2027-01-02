@@ -1,16 +1,18 @@
 //! What the window looks like.
 
-use editor_core::exposure::Exposure;
 use iced::widget::{
-    button, center, column, container, mouse_area, opaque, row, scrollable, sensor, shader, slider,
-    space, stack, text, text_input,
+    button, center, column, container, mouse_area, opaque, row, scrollable, sensor, shader, space,
+    stack, text,
 };
 use iced::{Center, Color, Element, Fill, Theme};
 
 use crate::app::Message;
-use crate::editing::{Editing, STEPS_PER_STOP};
+use crate::controls::{controls, panel};
+use crate::editing::Editing;
 use crate::photo_view::PhotoView;
-use crate::state::{Content, Error, Event, OpeningPanel, Question, State};
+use crate::state::{Content, Error, Event, Menu, OpeningPanel, Question, State};
+use crate::strip_view;
+use crate::typing::ShortcutFilter;
 
 /// A neutral gray around the photo, so that it does not change how the photo's colors look.
 const SURROUND: Color = Color::from_rgb(0.12, 0.12, 0.12);
@@ -18,8 +20,8 @@ const SURROUND: Color = Color::from_rgb(0.12, 0.12, 0.12);
 /// The height of the bar with the menus.
 const MENU_BAR_HEIGHT: f32 = 30.0;
 
-/// The width of the area beside the photo.
-const PANEL_WIDTH: f32 = 260.0;
+/// The width of a menu's name.
+const MENU_NAME_WIDTH: f32 = 50.0;
 
 /// The most height that the lines of a message get before they scroll.
 const MESSAGE_HEIGHT: f32 = 320.0;
@@ -31,6 +33,20 @@ const COMMAND: &str = if cfg!(target_os = "macos") {
     "Ctrl+"
 };
 
+/// The Shift key in a shortcut.
+const SHIFT: &str = if cfg!(target_os = "macos") {
+    "⇧"
+} else {
+    "Shift+"
+};
+
+/// The Delete key in a shortcut.
+const DELETE: &str = if cfg!(target_os = "macos") {
+    "⌫"
+} else {
+    "Delete"
+};
+
 /// Everything in the window.
 pub fn view(state: &State) -> Element<'_, Message> {
     let beside = state.opening_panel().map(opening_panel);
@@ -40,20 +56,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
         save_warning(state),
         warnings(state),
         row![photo_area(state), beside],
+        state.strip().map(strip_view::view),
     ];
-    let menu = state.is_menu_open().then(|| file_menu(state));
-    stack![window, menu, state.question().map(question)].into()
+    let menu = state.menu().map(|menu| open_menu(state, menu));
+    let question = state.question().map(question);
+    // The topmost gets the keys first. iced leaves out what has no size at all.
+    let filter = shader(ShortcutFilter).width(1).height(1);
+    stack![window, menu, question, filter].into()
 }
 
 /// A button that sends this.
 fn press(words: &str, event: Event) -> button::Button<'_, Message> {
     button(text(words)).on_press(Message::State(event))
-}
-
-/// What is beside the photo.
-fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let panel = container(content).padding(16);
-    panel.width(PANEL_WIDTH).height(Fill).into()
 }
 
 /// What is beside a raw file without a project.
@@ -77,26 +91,6 @@ fn opening_panel(panel_state: OpeningPanel) -> Element<'static, Message> {
     });
     let problem = problem.map(text);
     panel(column![carry_on, text(hint), start, problem].spacing(12))
-}
-
-/// The controls of the open project. An edit that its chain does not have gets none.
-fn controls(editing: &Editing) -> Element<'_, Message> {
-    let exposure = editing.exposure().map(|stops| {
-        let steps = |stops: f32| stops * STEPS_PER_STOP;
-        let range = steps(Exposure::STOPS.min)..=steps(Exposure::STOPS.max);
-        let slider = slider(range, steps(stops), |steps| {
-            Message::State(Event::ExposureMoved(steps))
-        });
-        let slider = slider.on_release(Message::State(Event::AdjustmentFinished));
-        let field = text_input("", &editing.exposure_text())
-            .on_input(|text| Message::State(Event::ExposureTyped(text)))
-            .on_submit(Message::State(Event::ExposureEntered))
-            .width(70);
-        let heading = row![text("Exposure").width(Fill), field, text("stops")];
-        let problem = editing.exposure_problem().map(text);
-        column![heading.spacing(8).align_y(Center), slider, problem].spacing(12)
-    });
-    panel(column![exposure])
 }
 
 /// The bar that says that the project is not saved, or that the photo closes once it is.
@@ -134,45 +128,93 @@ fn question(question: Question) -> Element<'static, Message> {
 
 /// The names of the menus.
 fn menu_bar() -> Element<'static, Message> {
-    let file = button(text("File").size(14))
-        .style(button::text)
-        .on_press(Message::State(Event::MenuToggled));
-    container(file)
+    let menu = |name, menu| {
+        button(text(name).size(14))
+            .style(button::text)
+            .width(MENU_NAME_WIDTH)
+            .on_press(Message::State(Event::MenuToggled(menu)))
+    };
+    container(row![menu("File", Menu::File), menu("Edit", Menu::Edit)])
         .width(Fill)
         .height(MENU_BAR_HEIGHT)
         .align_y(Center)
         .into()
 }
 
-/// The open menu. A press anywhere else only closes it.
-fn file_menu(state: &State) -> Element<'_, Message> {
+/// This menu, open. A press anywhere else only closes it.
+fn open_menu(state: &State, menu: Menu) -> Element<'_, Message> {
+    let (commands, from_left) = match menu {
+        Menu::File => (file_commands(state), 0.0),
+        Menu::Edit => (edit_commands(state), MENU_NAME_WIDTH),
+    };
+    let commands = container(opaque(commands))
+        .width(220)
+        .padding(4)
+        .style(container::bordered_box);
+    let below_its_name = column![
+        space().height(MENU_BAR_HEIGHT),
+        row![space().width(from_left), commands],
+    ];
+    let elsewhere = mouse_area(container(below_its_name).width(Fill).height(Fill));
+    opaque(elsewhere.on_press(Message::State(Event::MenuToggled(menu))))
+}
+
+fn file_commands(state: &State) -> Element<'_, Message> {
     let close = if state.has_photo() {
         "Close Photo"
     } else {
         "Close Window"
     };
-    let commands = column![
-        command("Open…", "O", Event::ChooseFile),
-        state.editing().map(|_| command("Save", "S", Event::Save)),
-        command(close, "W", Event::Close),
-    ];
-    let menu = container(opaque(commands))
-        .width(220)
-        .padding(4)
-        .style(container::bordered_box);
-    let below_its_name = column![space().height(MENU_BAR_HEIGHT), menu];
-    let elsewhere = mouse_area(container(below_its_name).width(Fill).height(Fill));
-    opaque(elsewhere.on_press(Message::State(Event::MenuToggled)))
+    column![
+        command("Open…", format!("{COMMAND}O"), Some(Event::ChooseFile)),
+        state
+            .editing()
+            .map(|_| command("Save", format!("{COMMAND}S"), Some(Event::Save))),
+        command(close, format!("{COMMAND}W"), Some(Event::Close)),
+    ]
+    .into()
 }
 
-/// A command in a menu, with its shortcut.
-fn command(name: &'static str, key: &str, event: Event) -> Element<'static, Message> {
-    let shortcut = text(format!("{COMMAND}{key}")).size(14);
-    button(row![text(name).size(14).width(Fill), shortcut])
-        .style(button::subtle)
-        .width(Fill)
-        .on_press(Message::State(event))
-        .into()
+fn edit_commands(state: &State) -> Element<'_, Message> {
+    let editing = state.editing();
+    let if_any = |is_any: fn(&Editing) -> bool, event| editing.filter(|e| is_any(e)).map(|_| event);
+    column![
+        command(
+            "Undo",
+            format!("{COMMAND}Z"),
+            if_any(Editing::can_undo, Event::Undo)
+        ),
+        command(
+            "Redo",
+            format!("{SHIFT}{COMMAND}Z"),
+            if_any(Editing::can_redo, Event::Redo)
+        ),
+        command(
+            "Remove Edit",
+            DELETE.to_owned(),
+            if_any(
+                |editing| editing.selected_edit().is_some(),
+                Event::EditRemoved
+            )
+        ),
+    ]
+    .into()
+}
+
+/// A command in a menu, with its shortcut. Without an event, it cannot be chosen now.
+fn command(
+    name: &'static str,
+    shortcut: String,
+    event: Option<Event>,
+) -> Element<'static, Message> {
+    button(row![
+        text(name).size(14).width(Fill),
+        text(shortcut).size(14)
+    ])
+    .style(button::subtle)
+    .width(Fill)
+    .on_press_maybe(event.map(Message::State))
+    .into()
 }
 
 /// The bar above the photo, if there is something to warn about.

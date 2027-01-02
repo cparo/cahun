@@ -31,7 +31,7 @@ use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
 
 /// The most edits a preset or a project may have.
-pub const MAX_EDITS: usize = 1000;
+pub const MAX_EDITS: usize = EditChain::MAX_EDITS;
 
 /// The version of the layout that this module reads.
 pub const FORMAT_VERSION: u32 = 1;

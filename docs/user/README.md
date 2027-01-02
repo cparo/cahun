@@ -5,8 +5,8 @@ Cahun is a [digital darkroom](glossary.md#digital-darkroom): an editor for photo
 controls and commands. It assumes you know the basics of photography; the [glossary](glossary.md) has a
 short description of each photographic term used here, with a link to read more.
 
-**So far, the only edit in Cahun's window is [exposure](projects.md#exposure).** The others are made with [presets](presets.md) from the
-command line. Each feature is described here once it works.
+**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), but [exposure](projects.md#exposure) is the only one
+whose settings it can change.** The others are set with [presets](presets.md) from the command line. Each feature is described here once it works.
 
 ## Installing
 
@@ -67,6 +67,11 @@ Developing the photo takes about a second on a fast Mac, and longer on others. A
   **Dismiss** closes it.
 - If a file cannot be opened, a message in the middle of the window says why. **OK** or Escape closes it.
 - A project with an edit, setting or version that this Cahun does not know cannot be opened yet. The message lists them.
+
+### Edit menu
+
+- **Undo** (Cmd+Z) and **Redo** (Shift+Cmd+Z) – [take back changes](projects.md#undo), and make them again.
+- **Remove Edit** (Delete) – remove the edit that is selected in [the strip](projects.md#the-strip).
 
 ### File menu
 

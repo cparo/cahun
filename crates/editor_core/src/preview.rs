@@ -11,7 +11,7 @@ use crate::develop::{SensorStage, Warning, camera_colors, finish, retint};
 use crate::edit::{EditChain, EditKind};
 use crate::error::Abandoned;
 use crate::image::{Image, LinearCamera, LinearSrgb, Oklab};
-use crate::reduce::{reduce, reduce_as};
+use crate::reduce::{average_as, fitted_size, reduce, reduce_as};
 use crate::sensor::{Calibration, SensorValues, Turn};
 use crate::state::Step;
 use crate::workers::Workers;
@@ -89,6 +89,37 @@ impl KeptStage {
         fit_to_srgb(chain.apply(self.image.copied(workers)?, workers)?, workers)
     }
 
+    /// The same finished image, together with a small picture of the image after each step. Each picture is made by
+    /// averaging the full-size image, and is as large as fits in `room`, a width and a height.
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned.
+    pub fn finish_with_steps(
+        &self,
+        chain: &EditChain,
+        room: (usize, usize),
+        workers: &Workers,
+    ) -> Result<(Image<LinearSrgb>, StepPictures), Abandoned> {
+        let size = fitted_size((self.image.width(), self.image.height()), room);
+        let picture = |image: &Image<Oklab>| -> Result<Image<LinearSrgb>, Abandoned> {
+            let small: Image<LinearSrgb> = average_as(image, srgb_from_oklab, size, workers)?;
+            fit_to_srgb(to_oklab(small, workers)?, workers)
+        };
+        let sensor_stage = picture(&self.image)?;
+        let mut image = self.image.copied(workers)?;
+        let mut edits = Vec::new();
+        for edit in enabled(&chain.edits) {
+            image = edit.apply(image, 1.0, workers)?;
+            edits.push(picture(&image)?);
+        }
+        let pictures = StepPictures {
+            sensor_stage,
+            edits,
+        };
+        Ok((fit_to_srgb(image, workers)?, pictures))
+    }
+
     /// The camera colors reduced so that they have this width and height once they are upright.
     fn reduced_camera(
         &self,
@@ -117,6 +148,15 @@ impl KeptStage {
         let pixels = self.image.pixels().len() as f64 / (width * height) as f64;
         pixels.sqrt() as f32
     }
+}
+
+/// Small pictures of the image after each step, in the colors of linear sRGB from 0 to 1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepPictures {
+    /// The image after the sensor stage.
+    pub sensor_stage: Image<LinearSrgb>,
+    /// The image after each edit that is not skipped.
+    pub edits: Vec<Image<LinearSrgb>>,
 }
 
 /// A quick preview, in the colors of linear sRGB from 0 to 1. It is only close to the finished image, and so it can
@@ -521,6 +561,54 @@ mod tests {
             let finished = stage.finish(&chain(0.5, 0)?, &workers)?;
             assert_eq!(finished, fit_to_srgb(edited, &workers)?);
             assert_eq!(stage.bytes(), 2 * 90 * 60 * 12);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_finish_with_steps_shows_the_image_after_each_step() -> Result<(), Box<dyn Error>> {
+        let (stage, workers) = (kept_stage()?, Workers::all());
+        let whole = chain(0.5, 2)?;
+        let (image, pictures) = stage.finish_with_steps(&whole, SIZE, &workers)?;
+        assert_eq!(image, stage.finish(&whole, &workers)?);
+        assert_eq!(pictures.edits.len(), whole.edits.len());
+        // Each is the last one of the chain that ends there.
+        for length in 0..=whole.edits.len() {
+            let start = EditChain {
+                edits: whole.edits[..length].to_vec(),
+            };
+            let (end, start) = stage.finish_with_steps(&start, SIZE, &workers)?;
+            assert_eq!(start.sensor_stage, pictures.sensor_stage);
+            assert_eq!(start.edits, pictures.edits[..length]);
+            let last = start.edits.last().unwrap_or(&start.sensor_stage);
+            assert_eq!((last.width(), last.height()), SIZE);
+            let end: Image<LinearSrgb> = average_as(&end, |pixel| pixel, SIZE, &workers)?;
+            let pairs = last.pixels().iter().zip(end.pixels());
+            let error: f32 = pairs.map(|(one, other)| (one[1] - other[1]).abs()).sum();
+            assert!(
+                error / (SIZE.0 * SIZE.1) as f32 <= 0.02,
+                "{length}: {error}"
+            );
+        }
+        // The room is wider than the photo.
+        let (_, wide) = stage.finish_with_steps(&whole, (300, 20), &workers)?;
+        let wide = wide.sensor_stage;
+        assert_eq!((wide.width(), wide.height()), (30, 20));
+        Ok(())
+    }
+
+    #[test]
+    fn test_finish_with_steps_leaves_out_skipped_edits() -> Result<(), Box<dyn Error>> {
+        let (stage, workers) = (kept_stage()?, Workers::all());
+        for skipped in 0..3 {
+            let mut with = chain(0.5, 0)?;
+            let mut without = with.clone();
+            with.edits[skipped].enabled = false;
+            without.edits.remove(skipped);
+            assert_eq!(
+                stage.finish_with_steps(&with, SIZE, &workers)?,
+                stage.finish_with_steps(&without, SIZE, &workers)?
+            );
         }
         Ok(())
     }
