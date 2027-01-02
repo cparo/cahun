@@ -63,7 +63,7 @@ impl Angle {
     }
 
     /// This offset after turning it.
-    fn turn(&self, [across, down]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn turn(&self, [across, down]: [f64; 2]) -> [f64; 2] {
         [
             self.cos * across - self.sin * down,
             self.sin * across + self.cos * down,
@@ -71,7 +71,7 @@ impl Angle {
     }
 
     /// This offset before it was turned.
-    fn turn_back(&self, [across, down]: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn turn_back(&self, [across, down]: [f64; 2]) -> [f64; 2] {
         [
             self.cos * across + self.sin * down,
             self.cos * down - self.sin * across,
