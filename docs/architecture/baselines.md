@@ -1,7 +1,7 @@
 # Baselines
 
-These rules apply once the comparison is built, which must be before the first release. Until then,
-[Edit versions](editing.md#edit-versions) says who judges a change.
+The comparison runs with `cargo test`. Until the review of [flagged changes](#flagged-changes) is built too (#108), which must be
+before the first release, [Edit versions](editing.md#edit-versions) says who judges a change.
 
 ## Comparison with baselines
 
@@ -16,9 +16,25 @@ three Oklab channels.
 - Output that has not changed must give a difference of exactly 0 on macOS on Apple silicon, so a baseline must not lose
   precision that the new output keeps.
 - PSNR must be reported, and must not decide anything.
+- A difference that is not a number must always be flagged, with the reason.
 - Nothing may be flagged by comparing single pixels or small tiles.
 
-([ADR-0075](../adrs/0075-rendered-output-is-compared-with-baselines-by.md))
+([ADR-0075](../adrs/0075-rendered-output-is-compared-with-baselines-by.md),
+[ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md))
+
+The `baselines` crate holds all of it:
+
+| What | Where in `crates/baselines/` |
+|---|---|
+| Cases: a test image, what is done to it, and the baseline's name | `src/case.rs` |
+| Baselines, as plain numbers that Cahun must not compress | `approved/<name>.baseline` |
+| Difference thresholds, one line each | `thresholds.txt` |
+| The allowance for each other system | `src/comparison.rs` |
+
+- On a system with an allowance, and when anything is flagged, the test must print every baseline's difference.
+- `cargo run -p baselines --example write_baselines -- <name>...` replaces the named baselines.
+
+([ADR-0121](../adrs/0121-baselines-are-kept-uncompressed-in-a-test-support.md))
 
 ## How MS-SSIM is computed
 
@@ -35,10 +51,12 @@ what every difference threshold means.
 - The window is an 11 × 11 Gaussian with a sigma of 1.5, used only where it fits inside the image.
 - There are five scales, weighted 0.0448, 0.2856, 0.3001, 0.2363 and 0.1333 from the finest, for every channel. Contrast and
   structure count at every scale, and luminance only at the coarsest.
+- Luminance, and contrast and structure, must each be averaged over a scale before they are combined.
 - Each scale halves the last by averaging blocks of 2 × 2 pixels, and drops a leftover row or column.
 - When a scale's average contrast and structure score is negative, that average must be set to 0. Single windows are not limited.
 
-([ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md))
+([ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md),
+[ADR-0121](../adrs/0121-baselines-are-kept-uncompressed-in-a-test-support.md))
 
 ## Limits on the comparison
 
@@ -61,7 +79,11 @@ patent research and a person's approval.
 - Each version of an edit, of the hot pixel fix, of noise reduction and of demosaicing must have its own baselines. A few
   more must cover the whole path from sensor values to the exported image.
 - An edit's baseline must start from a fixed image and hold the edit's direct output in Oklab, values above white included.
-  The hot pixel fix, noise reduction and demosaicing must start from sensor values. A whole-path baseline must hold the exported image.
+  The hot pixel fix, noise reduction and demosaicing must start from sensor values, and hold the sensor stage's whole image in
+  Oklab, with the other steps that can be turned off turned off.
+- A whole-path baseline must hold the 16-bit values of the exported TIFF file.
+- A test image whose noise is measured must be large enough for that, and is 486 × 390 pixels.
+- Test images must be calculated only with operations that every system rounds alike, such as sums, products and square roots.
 - A test image should be 256 × 256 pixels and show one kind of feature that a change is likely to harm, such as a hard edge
   or the border of a clipped highlight. No side may be shorter than 176 pixels.
 - Every version of an edit must have at least one baseline from a smooth, near-neutral test image, to catch color tints. Its
@@ -70,7 +92,8 @@ patent research and a person's approval.
   person or place, and a person must approve each one ([Agent approval gates](tooling.md#agent-approval-gates)).
 
 ([ADR-0076](../adrs/0076-baselines-use-small-test-images-and-mostly-cover.md),
-[ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md))
+[ADR-0103](../adrs/0103-cahun-builds-its-own-ms-ssim-for-tests-only.md),
+[ADR-0122](../adrs/0122-steps-on-sensor-values-are-compared-by-the-sensor.md))
 
 ## Flagged changes
 
