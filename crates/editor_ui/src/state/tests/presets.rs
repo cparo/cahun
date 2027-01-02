@@ -45,7 +45,10 @@ fn faulty(name: &str, stops: f32) -> Result<CheckedPreset, Box<dyn StdError>> {
 }
 
 /// Opens the raw file `a.raf` for which the last preset used has to be read, which is asked for with `last`.
-fn open_raw(state: &mut State, last: Option<Option<&str>>) -> Result<PhotoId, Box<dyn StdError>> {
+pub(super) fn open_raw(
+    state: &mut State,
+    last: Option<Option<&str>>,
+) -> Result<PhotoId, Box<dyn StdError>> {
     let id = open(state, "a.raf")?;
     let expected = last.map(|last| last.map(|name| file(name).path));
     match state.handle(Event::Read(id, Ok(raw_photo()?))) {
@@ -55,7 +58,7 @@ fn open_raw(state: &mut State, last: Option<Option<&str>>) -> Result<PhotoId, Bo
 }
 
 /// The last preset used was read, with this result.
-fn start_with(
+pub(super) fn start_with(
     state: &mut State,
     id: PhotoId,
     name: &str,

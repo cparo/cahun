@@ -81,10 +81,9 @@ fn write(state: &State, layout: &FilterLayout, file: Layout) -> String {
     out
 }
 
-/// Whether a saved preset has this edit. Skipped edits are left out, and so are compose edits: without one, the preset
-/// gives each photo its frame as shot.
+/// Whether a saved preset has this edit. Only skipped ones are left out.
 pub fn goes_in_preset(edit: &Edit) -> bool {
-    edit.enabled && !edit.kind.sets_frame()
+    edit.enabled
 }
 
 /// One edit as an `[[edit]]` block, for this kind of file.
@@ -347,7 +346,7 @@ pub mod tests {
     }
 
     #[test]
-    fn test_write_preset_text_leaves_out_only_skipped_and_compose_edits()
+    fn test_write_preset_text_leaves_out_skipped_edits_and_what_belongs_to_one_photo()
     -> Result<(), Box<dyn Error>> {
         let text = write_preset_text(&changed()?, &x_trans()?);
         let expected = "format_version = 1
@@ -385,6 +384,13 @@ amount = 1.1
 detail_size = 1.7
 noise_threshold = 0.3
 detail_limit = 12.3
+
+[[edit]]
+type = \"compose\"
+version = 1
+ratio = \"7:5\"
+guide = \"golden ratio\"
+spiral = { quadrant = \"upper left\", direction = \"counterclockwise\", stretched = false }
 ";
         assert_eq!(text, expected);
         // The user's own white balance is the only one that is written as numbers.

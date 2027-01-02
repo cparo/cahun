@@ -7,7 +7,8 @@ use iced::border::Radius;
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::shader::Action;
 use iced::widget::{
-    Id, center, column, container, pick_list, row, scrollable, sensor, shader, space, stack, text,
+    Id, button, center, column, container, pick_list, row, scrollable, sensor, shader, space,
+    stack, text,
 };
 use iced::{Border, Center, Color, Element, Fill, Rectangle, Task, Theme, mouse, window};
 
@@ -16,7 +17,7 @@ use crate::kinds::NewEdit;
 use crate::rendering::STEP_PICTURE;
 use crate::state::Event;
 use crate::step_picture::StepPicture;
-use crate::strip::{ADD_WIDTH, GAP, STEP_WIDTH, Share, Strip, StripStep, WHOLE};
+use crate::strip::{ADD_WIDTH, GAP, NEXT_WIDTH, STEP_WIDTH, Share, Strip, StripStep, WHOLE};
 use crate::unseen::Unseen;
 
 /// The name of the part that scrolls.
@@ -30,6 +31,9 @@ const PICTURE: (f32, f32) = (STEP_PICTURE.0 as f32 / 2.0, STEP_PICTURE.1 as f32 
 
 /// The height of a step's name.
 const NAME_HEIGHT: f32 = 20.0;
+
+/// The height of the mark on an edit that waits for the user.
+const MARK_HEIGHT: f32 = 20.0;
 
 /// The height of a step.
 const STEP_HEIGHT: f32 = PICTURE.1 + NAME_HEIGHT + 2.0 * PADDING;
@@ -60,6 +64,7 @@ pub fn view(strip: Strip) -> Element<'static, Message> {
         is_dragging: strip.dragged.is_some(),
         is_pulled: strip.is_pulled,
     };
+    let next = strip.steps.iter().any(|step| step.needs_input).then(next);
     let landing = strip.dragged.map(|(_, before)| before);
     let add = strip.may_change.then(|| add(strip.has_room));
     let mut line = row![gap(false)];
@@ -84,7 +89,7 @@ pub fn view(strip: Strip) -> Element<'static, Message> {
         .width(Fill);
     let pointer = shader(pointer).width(Fill).height(STEP_HEIGHT);
     let has_room = |size: iced::Size| Message::State(Event::StripRoom(size.width));
-    let strip = sensor(stack![scrolled, pointer])
+    let strip = sensor(row![stack![scrolled, pointer].width(Fill), next])
         .on_show(has_room)
         .on_resize(has_room);
     let height = STEP_HEIGHT + SCROLL_BAR.0 + SCROLL_BAR.1 + 2.0 * GAP;
@@ -125,7 +130,8 @@ fn step_view(step: StripStep, is_selected: bool, is_dragged: bool) -> Element<'s
     let mark = step.is_skipped.then(|| text("Skipped").size(13));
     let is_dimmed = step.is_skipped || is_dragged;
     let shade = is_dimmed.then(|| center(mark).style(|_: &Theme| container::background(DIMMED)));
-    let picture = container(stack![picture, shade])
+    let waits = step.needs_input.then(needs_input);
+    let picture = container(stack![picture, shade, waits])
         .width(PICTURE.0)
         .height(PICTURE.1);
     let name = text(step.name).size(13);
@@ -150,6 +156,33 @@ fn step_view(step: StripStep, is_selected: bool, is_dragged: bool) -> Element<'s
         })
     })
     .into()
+}
+
+/// The mark on a step that waits for the user, at the bottom of its picture. Its own background keeps it readable on any picture,
+/// and the edge that shows the selected step stays free.
+fn needs_input() -> Element<'static, Message> {
+    let mark = container(text("Needs input").size(13))
+        .center_x(Fill)
+        .center_y(MARK_HEIGHT)
+        .style(|theme: &Theme| {
+            let colors = theme.extended_palette().warning.base;
+            container::background(colors.color).color(colors.text)
+        });
+    container(mark).align_bottom(Fill).into()
+}
+
+/// The button that selects the next edit that waits for the user, beside the strip, in the color of their marks.
+fn next() -> Element<'static, Message> {
+    let words = text("Next edit that needs input").size(13);
+    let button = button(words.width(Fill).align_x(Center))
+        .style(button::warning)
+        .on_press(Message::State(Event::NextWaitingAsked));
+    container(button)
+        .padding([0.0, GAP])
+        .width(NEXT_WIDTH)
+        .height(STEP_HEIGHT)
+        .align_y(Center)
+        .into()
 }
 
 /// The list of edits to add, after the last step.

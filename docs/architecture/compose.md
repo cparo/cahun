@@ -123,9 +123,9 @@ button must swap landscape and portrait.
   the end of the preset's chain.
 - An as-shot compose edit from a preset must be applied without asking for input.
 - With any other ratio, the photo must keep its as-shot frame until the user places the new one. The window must
-  highlight the edit, and the command line must say that it was skipped.
+  [mark the edit](window.md#strip), and the command line must say that it was skipped.
 - Selecting an edit that waits must show the largest centered frame of its ratio as a proposal. It must take effect only when
-  the user changes it or presses "Use This Frame". Until then the edit must stay highlighted.
+  the user changes it or presses "Use This Frame". Until then the edit must keep its mark.
 
 ([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md),
 [ADR-0111](../adrs/0111-a-ratio-from-a-preset-takes-effect-once-the-user.md))

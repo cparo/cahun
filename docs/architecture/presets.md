@@ -149,7 +149,7 @@ Folder" must open it in the Finder, and create it first if there is none. A pres
 - Only the ratios of the preset may be [turned to suit the photo](compose.md#ratios).
 
 ([ADR-0096](../adrs/0096-applying-a-preset-to-an-open-project-is-one-undo.md),
-[ADR-0153](../adrs/0153-saved-presets-leave-out-compose-until-its-controls.md))
+[ADR-0163](../adrs/0163-saved-presets-keep-the-ratio-and-guide-of-each.md))
 
 ## Saving a preset
 
@@ -157,7 +157,10 @@ Folder" must open it in the Finder, and create it first if there is none. A pres
 
 - It must hold the sensor stage settings, chain and export settings as they are when the save dialog closes. A control that still moves must be
   finished first. Where no demosaicing method was chosen, the default for the photo's sensor must be written.
-- [Skipped edits](editing.md#skipped-edits) must be left out. So must compose edits for now.
+- [Skipped edits](editing.md#skipped-edits) must be left out. Every other edit must stay in its place.
+- A [compose edit](compose.md#compose-in-starting-chains-and-presets) must be saved with its ratio and its guide with the options, and never with its angle, center or
+  size. The guide last used on the photo must be left out.
+- Reading the preset again must give no mistake.
 - It must not be an undo step, leave the project unsaved, or change the last preset used.
 - The dialog must suggest the name `New preset.toml` in the [presets folder](#presets-folder), which must be created if there is none. If there
   can be none, it must suggest the project's folder.
@@ -169,7 +172,7 @@ Folder" must open it in the Finder, and create it first if there is none. A pres
 - A preset over the limits for reading one must not be saved. A failed save must leave the old file as it was, and no incomplete file.
 
 ([ADR-0150](../adrs/0150-cahun-asks-before-a-saved-preset-replaces-a-file.md),
-[ADR-0153](../adrs/0153-saved-presets-leave-out-compose-until-its-controls.md))
+[ADR-0163](../adrs/0163-saved-presets-keep-the-ratio-and-guide-of-each.md))
 
 ## Presets on the command line
 

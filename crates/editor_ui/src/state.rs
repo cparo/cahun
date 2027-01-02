@@ -37,7 +37,7 @@ use crate::rendering::{
     ExactWork, Finished, Left, LeftDone, LeftWork, Look, QuickDone, QuickWork, ReduceWork, Reduced,
     StepPictures,
 };
-use crate::strip::{Scroll, Strip, StripStep, WHOLE, step_at};
+use crate::strip::{NEXT_WIDTH, Scroll, Strip, StripStep, WHOLE, next_waiting, step_at};
 use crate::wipe::{Labels, Wipe};
 use crate::zoom::{Level, Zoom, physical_room};
 
@@ -171,10 +171,12 @@ pub enum Event {
     StripHeld(f32, f32),
     /// It was let go there, or else outside the window, where it has no place.
     StripReleased(Option<f32>),
-    /// The visible part of the strip is this wide now, in logical pixels.
+    /// The strip is this wide now, with the button beside it, in logical pixels.
     StripRoom(f32),
     /// The strip was scrolled to this place.
     StripScrolled(f32),
+    /// The user wants to see the next edit that waits for them.
+    NextWaitingAsked,
     /// The user wants to add this edit.
     EditAdded(NewEdit),
     /// The user wants to remove the selected edit.
@@ -364,8 +366,10 @@ pub struct State {
     /// Whether the system's dialog is shown.
     is_choosing: bool,
     menu: Option<Menu>,
-    /// Which part of the strip is visible.
+    /// Which part of the strip is visible. Its width is right after [`fit_strip`](Self::fit_strip).
     scroll: Scroll,
+    /// How wide the strip is, with the button beside it, in logical pixels.
+    strip_width: f32,
     /// Whether the strip scrolls because an edit is dragged to one of its ends.
     is_pulled: bool,
     /// Whether the photo is to close, once nothing is pending.
@@ -631,6 +635,7 @@ impl State {
             is_choosing: false,
             menu: None,
             scroll: Scroll::default(),
+            strip_width: 0.0,
             is_pulled: false,
             is_closing: false,
             quitting: None,
@@ -985,8 +990,14 @@ impl State {
                 }
                 self.editing_mut()?.drop_edit();
             }
-            Event::StripRoom(width) => self.scroll.resize(width),
+            Event::StripRoom(width) => self.strip_width = width,
             Event::StripScrolled(offset) => self.scroll.moved_to(offset),
+            Event::NextWaitingAsked => {
+                let file = &mut self.photo.as_mut()?.file;
+                let next = next_waiting(&file.state().chain, file.selected())?;
+                file.select(next);
+                self.show_selected()?;
+            }
             Event::EditAdded(new) => self.change(|editing| editing.add_edit(new.edit()))?,
             Event::EditRemoved => self.change(Editing::remove_edit)?,
             Event::Deleted => self.change(Editing::delete)?,
@@ -1292,8 +1303,23 @@ impl State {
         }
         let editing = self.editing_mut()?;
         change(editing);
-        let (step, edits) = (editing.selected(), editing.state().chain.edits.len());
-        self.scroll.show(step, edits);
+        self.show_selected()
+    }
+
+    /// Takes into account whether the button beside the strip leaves it less room. It comes and goes with the edits that wait.
+    fn fit_strip(&mut self) {
+        let waits = |photo: &Photo| photo.file.state().chain.waiting().next().is_some();
+        let is_narrower = self.photo.as_ref().is_some_and(waits);
+        let taken = if is_narrower { NEXT_WIDTH } else { 0.0 };
+        self.scroll.resize((self.strip_width - taken).max(0.0));
+    }
+
+    /// Scrolls the strip to the selected step. `None` without a photo.
+    fn show_selected(&mut self) -> Option<()> {
+        self.fit_strip();
+        let file = &self.photo.as_ref()?.file;
+        let edits = file.state().chain.edits.len();
+        self.scroll.show(file.selected(), edits);
         Some(())
     }
 
@@ -1317,18 +1343,14 @@ impl State {
     /// The pointer was pressed this far into the visible part of the strip: selects the step there, and takes hold of
     /// it if it can be moved.
     fn press_strip(&mut self, visible: f32) -> Option<()> {
+        self.fit_strip();
         let file = &mut self.photo.as_mut()?.file;
         let edits = file.state().chain.edits.len();
         let at = self.scroll.place(visible, edits);
         let step = step_at(at, edits)?;
-        match file {
-            PhotoFile::Raw(raw) => raw.selected = step,
-            PhotoFile::Project(editing) => {
-                editing.select(step);
-                if let Step::Edit(edit) = step {
-                    editing.hold_edit(edit, at);
-                }
-            }
+        file.select(step);
+        if let (PhotoFile::Project(editing), Step::Edit(edit)) = (file, step) {
+            editing.hold_edit(edit, at);
         }
         Some(())
     }
@@ -1337,6 +1359,7 @@ impl State {
     /// edit that it drags follows, and at the ends the strip scrolls.
     fn hold_strip(&mut self, visible: f32, seconds: f32) -> Option<()> {
         self.is_pulled = false;
+        self.fit_strip();
         let PhotoFile::Project(editing) = &mut self.photo.as_mut()?.file else {
             return None;
         };
@@ -1821,6 +1844,7 @@ impl State {
             picture: pictures.map(|pictures| Arc::clone(pictures.after(0))),
             part: WHOLE,
             is_skipped: false,
+            needs_input: false,
         };
         let steps = edits.iter().zip(parts).enumerate();
         let steps = steps.map(|(at, (edit, part))| StripStep {
@@ -1828,6 +1852,7 @@ impl State {
             picture: picture_after(at).filter(|_| part.is_some()).cloned(),
             part: part.unwrap_or(WHOLE),
             is_skipped: !edit.enabled,
+            needs_input: edit.need().is_some(),
         });
         let editing = self.editing();
         let drag = editing.and_then(Editing::drag);
@@ -1899,6 +1924,14 @@ impl PhotoFile {
         match self {
             Self::Raw(raw) => raw.selected,
             Self::Project(editing) => editing.selected(),
+        }
+    }
+
+    /// Selects this step, which finishes what was done to the last one.
+    fn select(&mut self, step: Step) {
+        match self {
+            Self::Raw(raw) => raw.selected = step,
+            Self::Project(editing) => editing.select(step),
         }
     }
 }
@@ -2644,6 +2677,7 @@ pub(crate) mod tests {
     mod straightening;
     mod strip;
     mod tone_curve;
+    mod waiting;
     mod wipe;
     mod zoom;
 }

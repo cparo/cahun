@@ -23,8 +23,9 @@ pub enum Comments {
     Unknown,
 }
 
-/// Saves a preset at `path` that gives other photos this state, without its skipped edits and its compose edits. Where no demosaicing method
-/// was chosen, it names the default for the photo's filters, `layout`.
+/// Saves a preset at `path` that gives other photos this state, without its skipped edits. A compose edit keeps its ratio and
+/// guide, and loses its angle and frame. Where no demosaicing method was chosen, the preset names the default for the photo's
+/// filters, `layout`.
 ///
 /// # Errors
 ///

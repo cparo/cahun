@@ -201,8 +201,9 @@ mod tests {
     use std::error::Error;
     use std::process::Command;
 
+    use editor_core::compose::{ChosenRatio, Compose, Guide, Placed, Ratio};
     use editor_core::develop::WhiteBalanceSetting;
-    use editor_core::edit::{Edit, EditKind};
+    use editor_core::edit::{Edit, EditKind, Need};
     use editor_core::export::ExportFormat;
     use editor_core::exposure::Exposure;
     use editor_core::frame::Framing;
@@ -215,7 +216,7 @@ mod tests {
 
     use super::*;
     use crate::arguments::ExportOptions;
-    use crate::develop::develop;
+    use crate::develop::{Note, develop};
     use crate::replacing::chosen;
     use crate::window::SystemFiles;
 
@@ -491,13 +492,65 @@ mod tests {
         let from_preset = image(&started.raw, Some(&preset), "preset.tif")?;
         assert!(from_project == from_preset);
         assert!(image(&started.raw, None, "plain.tif")? != from_preset);
-        // The window reads it without a question, and has all but the skipped edit and the compose edit.
+        // The window reads it without a question, and has all but the skipped edit.
         let read = PresetFiles::default().read(&preset);
         let read = read.map_err(|error| format!("{error:?}"))?;
         assert!(read.mistakes.is_empty());
         let mut expected = started.state.chain.clone();
-        (expected.edits).retain(|edit| edit.enabled && !edit.kind.sets_frame());
+        expected.edits.retain(|edit| edit.enabled);
+        assert!(expected.has_compose());
         assert_eq!(read.state.chain, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn test_saved_ratio_waits_with_the_same_image_in_the_window_and_from_develop()
+    -> Result<(), Box<dyn Error>> {
+        let mut started = Started::new()?;
+        let options = ExportOptions {
+            format: ExportFormat::Tiff,
+            ..ExportOptions::default()
+        };
+        let plain = started.at("plain.toml");
+        assert_eq!(started.save(&plain), Ok(()));
+        let ratio = ChosenRatio::new(1, 1).ok_or("no ratio")?;
+        let placed = Placed::new([2.0, 1.0], [2.0, 2.0])?;
+        let compose = Compose::new(1, Ratio::Of(ratio), Guide::Thirds)?;
+        let compose = compose.with_angle(90.0)?.with_placed(Some(placed));
+        for edit in &mut started.state.chain.edits {
+            if edit.kind.sets_frame() {
+                edit.kind = EditKind::Compose(compose);
+            }
+        }
+        let preset = started.at("square.toml");
+        assert_eq!(started.save(&preset), Ok(()));
+        // What the window does with it for another photo: it starts a project, and exports that.
+        let read = PresetFiles::default().read(&preset);
+        let read = read.map_err(|error| format!("{error:?}"))?;
+        let state = read.state.suited_to(&Framing::of(&started.opened.sensor));
+        let Source::Raw { raw, .. } = &started.opened.source else {
+            return Err("not a raw file".into());
+        };
+        let project = raw.start_project(&state, None);
+        let project = project.map_err(|error| format!("{error:?}"))?;
+        let image = |source: &Path, preset: Option<&Path>, name: &str| {
+            let path = started.at(name);
+            let notes = develop(source, preset, &path, &options)?;
+            Ok::<_, Box<dyn Error>>((notes, std::fs::read(path)?))
+        };
+        let in_window = image(&project.path(), None, "window.tif")?;
+        let from_preset = image(&started.raw, Some(&preset), "preset.tif")?;
+        assert!(in_window == from_preset);
+        // The frame is that of the camera, and the user is told which edit waits.
+        let (notes, as_shot) = image(&started.raw, Some(&plain), "plain.tif")?;
+        assert!(from_preset.1 == as_shot);
+        assert!(!notes.iter().any(|note| matches!(note, Note::Waiting(..))));
+        let need = Need::Frame(Ratio::Of(ratio));
+        assert!(
+            from_preset
+                .0
+                .contains(&Note::Waiting(state.chain.edits.len(), need))
+        );
         Ok(())
     }
 

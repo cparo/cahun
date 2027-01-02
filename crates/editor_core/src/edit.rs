@@ -76,7 +76,7 @@ impl EditKind {
     }
 
     /// What the user has to do before the edit can do all that its settings ask for. `None` if nothing.
-    pub fn need(&self) -> Option<Need> {
+    fn need(&self) -> Option<Need> {
         match self {
             Self::Exposure(_) | Self::ToneCurve(_) | Self::Sharpening(_) => None,
             Self::Compose(compose) => compose.is_waiting().then(|| Need::Frame(compose.ratio())),
@@ -132,6 +132,11 @@ impl Edit {
             kind,
             enabled: true,
         }
+    }
+
+    /// What the edit waits for. `None` if nothing, as for every edit that is not enabled.
+    pub fn need(&self) -> Option<Need> {
+        self.kind.need().filter(|_| self.enabled)
     }
 
     /// Whether the image after the edit can be another than before it. It is the same after one that is not enabled,
@@ -232,12 +237,8 @@ impl EditChain {
 
     /// The enabled edits that wait for the user, as their places in the chain, and what each needs.
     pub fn waiting(&self) -> impl Iterator<Item = (usize, Need)> {
-        let enabled = self
-            .edits
-            .iter()
-            .enumerate()
-            .filter(|(_, edit)| edit.enabled);
-        enabled.filter_map(|(at, edit)| edit.kind.need().map(|need| (at, need)))
+        let edits = self.edits.iter().enumerate();
+        edits.filter_map(|(at, edit)| edit.need().map(|need| (at, need)))
     }
 
     /// The chain cut off after this step, but for the later edits that set the frame: what gives the image after the step

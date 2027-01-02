@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use editor_core::edit::EditChain;
 use editor_core::state::Step;
 
 use crate::picture::Picture;
@@ -17,6 +18,9 @@ pub const GAP: f32 = 8.0;
 
 /// How much room there is for adding an edit, after the last step.
 pub const ADD_WIDTH: f32 = 130.0;
+
+/// How much room the button beside the strip takes, while there is one.
+pub const NEXT_WIDTH: f32 = 128.0;
 
 /// From the start of a step to that of the next.
 const PITCH: f32 = STEP_WIDTH + GAP;
@@ -64,6 +68,20 @@ pub struct StripStep {
     pub part: Share,
     /// Whether it is an edit that is not applied.
     pub is_skipped: bool,
+    /// Whether it is an edit that waits for the user. Never one that is skipped.
+    pub needs_input: bool,
+}
+
+/// The next edit of this chain after the step `selected` that waits for the user. After the last comes the first, so it can be
+/// the selected one itself. `None` if none waits.
+pub fn next_waiting(chain: &EditChain, selected: Step) -> Option<Step> {
+    let is_later = |at: &usize| match selected {
+        Step::SensorStage => true,
+        Step::Edit(edit) => *at > edit,
+    };
+    let places = || chain.waiting().map(|(at, _)| at);
+    let next = places().find(is_later).or_else(|| places().next());
+    next.map(Step::Edit)
 }
 
 /// Where a step starts.
@@ -225,7 +243,50 @@ impl Scroll {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+
+    use editor_core::compose::{Compose, Guide, Ratio};
+    use editor_core::edit::{Edit, EditKind};
+
     use super::*;
+
+    #[test]
+    fn test_next_waiting_goes_around_from_the_selected_step() -> Result<(), Box<dyn Error>> {
+        let edit = |ratio| Compose::new(1, ratio, Guide::None).map(EditKind::Compose);
+        let chain = |waiting: &str| -> Result<EditChain, Box<dyn Error>> {
+            let edits = waiting.chars().map(|sign| {
+                let ratio = if sign == '.' {
+                    Ratio::AsShot
+                } else {
+                    Ratio::Free
+                };
+                let enabled = sign != 's';
+                Ok(Edit {
+                    kind: edit(ratio)?,
+                    enabled,
+                })
+            });
+            let edits: Result<_, Box<dyn Error>> = edits.collect();
+            Ok(EditChain { edits: edits? })
+        };
+        // A dot for an edit that does not wait, `w` for one that does, and `s` for one that would if it were not skipped.
+        for (edits, selected, expected) in [
+            ("", None, None),
+            (".s.", Some(0), None),
+            ("w.w", None, Some(0)),
+            ("w.w", Some(0), Some(2)),
+            ("w.w", Some(1), Some(2)),
+            ("w.w", Some(2), Some(0)),
+            ("sw.", Some(1), Some(1)),
+            ("sw.", Some(2), Some(1)),
+            (".ws", Some(1), Some(1)),
+        ] {
+            let selected = selected.map_or(Step::SensorStage, Step::Edit);
+            let found = next_waiting(&chain(edits)?, selected);
+            assert_eq!(found, expected.map(Step::Edit), "{edits} {selected:?}");
+        }
+        Ok(())
+    }
 
     /// The middle of this edit.
     fn middle(edit: usize) -> f32 {

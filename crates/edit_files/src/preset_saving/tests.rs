@@ -2,11 +2,14 @@ use std::error::Error;
 use std::process::Command;
 use std::sync::Arc;
 
+use editor_core::compose::{ChosenRatio, Compose, Guide, Placed, Ratio, Spiral};
 use editor_core::develop::WhiteBalanceSetting;
-use editor_core::edit::{Edit, EditChain, EditKind};
+use editor_core::edit::{Edit, EditChain, EditKind, Need};
 use editor_core::export::{ChromaSubsampling, ExportFormat, JpegQuality};
 use editor_core::exposure::Exposure;
+use editor_core::frame::Framing;
 use editor_core::noise_reduction::NoiseReduction;
+use editor_core::sensor::AspectRatio;
 use editor_core::setting::NumberSetting;
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::tone_curve::{CurvePoint, Position, ToneCurve};
@@ -23,12 +26,17 @@ use crate::state::tests::{changed, x_trans};
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The state that a preset saved from this one gives a photo.
-fn without_left_out(state: &State) -> State {
+fn without_left_out(state: &State) -> Result<State, Box<dyn Error>> {
     let mut state = state.clone();
     let edits = &mut state.chain.edits;
-    edits.retain(|edit| edit.enabled && !matches!(edit.kind, EditKind::Compose(_)));
+    edits.retain(|edit| edit.enabled);
+    for edit in edits {
+        if let EditKind::Compose(compose) = &mut edit.kind {
+            *compose = compose.with_angle(0.0)?.with_placed(None);
+        }
+    }
     state.last_guide = None;
-    state
+    Ok(state)
 }
 
 /// Saves this state as a preset, and gives what is read from it. Saving that again must give the same file.
@@ -50,11 +58,11 @@ fn exact(state: &State) -> String {
 }
 
 #[test]
-fn test_write_preset_is_read_back_without_skipped_and_compose_edits() -> Outcome {
+fn test_write_preset_is_read_back_without_skipped_edits() -> Outcome {
     let changed = changed()?;
     let read = save_and_read(&changed)?;
-    assert_eq!(read, without_left_out(&changed));
-    assert_eq!((changed.chain.edits.len(), read.chain.edits.len()), (5, 2));
+    assert_eq!(read, without_left_out(&changed)?);
+    assert_eq!((changed.chain.edits.len(), read.chain.edits.len()), (5, 3));
     let Some(EditKind::ToneCurve(curve)) = read.chain.edits.first().map(|edit| &edit.kind) else {
         return Err("no curve".into());
     };
@@ -68,6 +76,49 @@ fn test_write_preset_is_read_back_without_skipped_and_compose_edits() -> Outcome
         assert_eq!(stage.white_balance, WhiteBalanceSetting::AsShot);
         // The default for the photo is named, so that it stays the same later.
         assert!(stage.demosaicing.is_some() && expected.demosaicing.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn test_write_preset_keeps_each_ratio_and_guide_but_no_place() -> Outcome {
+    let two = |width, height| ChosenRatio::new(width, height).map(Ratio::Of);
+    let spiral = Guide::GoldenRatio(Some(Spiral::default()));
+    let placed = Some(Placed::new([12.5, 7.0], [600.0, 400.0])?);
+    let turned = |ratio, guide| -> Result<Edit, Box<dyn Error>> {
+        let compose = Compose::new(1, ratio, guide)?.with_angle(-3.5)?;
+        Ok(Edit::new(EditKind::Compose(compose.with_placed(placed))))
+    };
+    let skipped = Edit {
+        enabled: false,
+        ..turned(Ratio::Free, Guide::None)?
+    };
+    let exposure = Edit::new(EditKind::Exposure(Exposure::new(1, 0.5)?));
+    let mut state = State::default();
+    // A project can have several, which all stay in their places.
+    state.chain.edits = vec![
+        turned(Ratio::AsShot, Guide::Thirds)?,
+        exposure,
+        turned(two(2, 3).ok_or("no ratio")?, spiral)?,
+        skipped,
+        turned(Ratio::FullImage, Guide::Diagonals)?,
+        turned(Ratio::Free, Guide::None)?,
+    ];
+    state.last_guide = Some(Guide::CenterLines);
+    let read = save_and_read(&state)?;
+    assert_eq!(read.chain, without_left_out(&state)?.chain);
+    assert_eq!((read.chain.edits.len(), read.last_guide), (5, None));
+    // One that is as shot needs nothing, whatever frame it had. The ratio of an upright photo lies in one that lies.
+    let camera = AspectRatio {
+        width: 3,
+        height: 2,
+    };
+    for (size, expected) in [((6000, 4000), (3, 2)), ((4000, 6000), (2, 3))] {
+        let suited = read.clone().suited_to(&Framing::new(size, camera));
+        let found: Vec<_> = suited.chain.waiting().collect();
+        let ratio = two(expected.0, expected.1).ok_or("no ratio")?;
+        let needs = [(2, ratio), (3, Ratio::FullImage), (4, Ratio::Free)];
+        assert_eq!(found, needs.map(|(at, ratio)| (at, Need::Frame(ratio))));
     }
     Ok(())
 }
