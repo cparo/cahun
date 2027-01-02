@@ -62,6 +62,17 @@ impl Part {
         })
     }
 
+    /// The smallest part that holds both.
+    pub(crate) fn joined(&self, other: &Self) -> Self {
+        let (left, top) = (self.left.min(other.left), self.top.min(other.top));
+        Self {
+            left,
+            top,
+            width: self.right().max(other.right()) - left,
+            height: self.bottom().max(other.bottom()) - top,
+        }
+    }
+
     /// The same place in the image once that has the size `to` and not `from`, both as width and height: the smallest
     /// part that shows all of it.
     pub fn resized(&self, from: (usize, usize), to: (usize, usize)) -> Self {
@@ -169,6 +180,8 @@ mod tests {
         assert_eq!(one.overlap(&part(20, 10, 5, 5)), None);
         assert!(one.holds(&part(12, 10, 8, 10)) && !one.holds(&part(12, 10, 9, 10)));
         assert_eq!(part(12, 11, 3, 4).within(&one), part(2, 1, 3, 4));
+        assert_eq!(one.joined(&part(15, 5, 50, 10)), part(10, 5, 55, 15));
+        assert_eq!(one.joined(&part(12, 12, 2, 2)), one);
     }
 
     #[test]

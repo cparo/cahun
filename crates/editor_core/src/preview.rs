@@ -13,14 +13,15 @@ use std::sync::Arc;
 
 use crate::color::{fit_to_srgb, srgb_from_oklab, to_oklab};
 use crate::develop::{SensorStage, Warning, camera_colors, finish, framed, retint};
-use crate::edit::{EditChain, EditKind};
+use crate::edit::{Edit, EditChain, EditKind};
 use crate::error::{Abandoned, PickError};
 use crate::frame::{Framed, Framing};
 use crate::histogram::Histogram;
 use crate::image::{Image, LinearCamera, LinearSrgb, Oklab};
 use crate::neutral;
 use crate::part::Part;
-use crate::reduce::{Grid, average_as, fitted_size, reduce_as};
+use crate::reduce::{Grid, Pixels, average_as, fitted_size, reduce_as};
+use crate::route::Route;
 use crate::sensor::{Calibration, SensorValues};
 use crate::state::Step;
 use crate::white_balance::ChosenLight;
@@ -160,34 +161,56 @@ impl KeptStage {
         workers: &Workers,
     ) -> Result<FinishedSteps, Abandoned> {
         let picture = |framed: &Framed| -> Result<Image<LinearSrgb>, Abandoned> {
-            let frame = framed.frame;
+            let frame = framed.frame.part();
             let size = fitted_size(frame.size(), room);
+            let frame = frame.within(&framed.has);
             let small: Image<LinearSrgb> =
                 average_as(&framed.image, srgb_from_oklab, &frame, size, workers)?;
             fit_to_srgb(to_oklab(small, workers)?, workers)
         };
         let sensor_stage = picture(&self.image)?;
+        let route = chain.route(self.framing(), self.image.frame);
+        // Where a curve is, skipped or not, its histogram counts the whole photo. Each other place has a picture of its frame.
+        let mut curves = Vec::new();
+        let mut place = 0;
+        for edit in &chain.edits {
+            if matches!(edit.kind, EditKind::ToneCurve(_)) {
+                curves.push(place);
+            }
+            place += usize::from(edit.enabled);
+        }
+        let parts = route.full_size(|place| {
+            let frame = route.frame(place);
+            let is_counted = curves.contains(&place);
+            Some(if is_counted {
+                Part::whole(frame.pose().size())
+            } else {
+                frame.part()
+            })
+        });
         let mut framed = self.copied(workers)?;
         let mut edits = Vec::new();
         let mut histograms: Vec<(usize, Histogram)> = Vec::new();
-        let frame = chain.frame(self.framing());
-        let finished = |framed: &Framed| fit_to_srgb(framed.image.part(&frame, workers)?, workers);
+        let finished = |framed: &Framed, next: usize| {
+            self.finish_framing(framed, &chain.edits[next..], workers)
+        };
         let mut after_step = match after {
-            Some(Step::SensorStage) => Some(finished(&framed)?),
+            Some(Step::SensorStage) => Some(finished(&framed, 0)?),
             _ => None,
         };
         for (at, edit) in chain.edits.iter().enumerate() {
             // A curve that is skipped can still be edited, so it has one too. Several in a row can share one.
             let is_counted = histograms.last().is_some_and(|(at, _)| *at == edits.len());
             if matches!(edit.kind, EditKind::ToneCurve(_)) && !is_counted {
-                histograms.push((edits.len(), Histogram::of(&framed.image, workers)?));
+                histograms.push((edits.len(), Histogram::of_photo(&framed, workers)?));
             }
             if edit.enabled {
-                framed = edit.kind.apply_framed(framed, workers)?;
+                let number = edits.len();
+                framed = route.apply_framed(number, framed, parts[number + 1], workers)?;
                 edits.push(picture(&framed)?);
             }
             if after == Some(Step::Edit(at)) {
-                after_step = Some(finished(&framed)?);
+                after_step = Some(finished(&framed, at + 1)?);
             }
         }
         let pictures = StepPictures {
@@ -202,12 +225,30 @@ impl KeptStage {
         })
     }
 
-    /// The camera colors, which are not upright, reduced so that they have this grid once they are, and of them those
-    /// that then make up this part of it.
+    /// The finished picture if only those of the edits `later` were applied to this image that set the frame.
+    fn finish_framing(
+        &self,
+        framed: &Framed,
+        later: &[Edit],
+        workers: &Workers,
+    ) -> Result<Image<LinearSrgb>, Abandoned> {
+        let later = enabled(later).filter(|edit| edit.sets_frame());
+        let route = Route::new(later, self.framing(), framed.frame);
+        let has = route.full_size(|_| None)[0];
+        let copy = Framed {
+            image: framed.pixels_in(&has, workers)?,
+            has,
+            ..*framed
+        };
+        let framed = route.apply_all(copy, workers)?;
+        fit_to_srgb(framed.cut(workers)?, workers)
+    }
+
+    /// The camera colors, which are not upright, reduced so that they are these pixels once
+    /// they are upright.
     fn reduced_camera(
         &self,
-        grid: &Grid,
-        part: &Part,
+        Pixels { grid, part }: &Pixels,
         workers: &Workers,
     ) -> Result<Image<LinearCamera>, Abandoned> {
         let (grid, part) = grid.before_turn(self.calibration.turn, part);
@@ -217,11 +258,10 @@ impl KeptStage {
         reduce_as(&self.camera, |pixel| pixel, &grid, &part, workers)
     }
 
-    /// This part of the image that edits work on, reduced to this grid.
+    /// These pixels of the image that edits work on.
     fn reduced_image(
         &self,
-        grid: &Grid,
-        part: &Part,
+        Pixels { grid, part }: &Pixels,
         workers: &Workers,
     ) -> Result<Image<Oklab>, Abandoned> {
         let image = &self.image.image;
@@ -314,22 +354,17 @@ pub struct Quick<'a> {
 
 impl Quick<'_> {
     /// What to calculate to show the picture with this width and height.
-    fn plan(&self, framing: &Framing, size: (usize, usize)) -> Plan {
-        let grid = Grid::new(framing.size(), self.chain.frame(framing), size);
-        let (reduction, framed) = (grid.reduction(), grid.framed());
-        let edits: Vec<&EditKind> = self.edits().collect();
+    fn plan(&self, route: &Route<'_>, size: (usize, usize)) -> Plan {
+        let frame = route.last();
+        let grid = Grid::new(frame.pose().size(), frame.part(), size);
+        let framed = grid.framed();
         let visible = self.part.resized(self.size, grid.size());
-        let mut parts = vec![visible.moved((framed.left, framed.top))];
-        for edit in edits.iter().rev() {
-            let after = parts[parts.len() - 1];
-            // Beyond the frame there are more of the photo's pixels, and an edit needs those too.
-            parts.push(after.widened(edit.margin(reduction), grid.whole()));
-        }
-        parts.reverse();
-        Plan {
+        let end = Pixels {
             grid,
-            reduction,
-            parts,
+            part: visible.moved((framed.left, framed.top)),
+        };
+        Plan {
+            places: route.needed(end),
         }
     }
 
@@ -364,17 +399,20 @@ impl Quick<'_> {
 /// What a quick preview calculates.
 #[derive(Debug)]
 struct Plan {
-    /// The reduced pixels of the whole photo.
-    grid: Grid,
-    /// How many of the full-size image's pixels one pixel is wide and high.
-    reduction: f32,
-    /// The part of the grid that is needed before the first edit, and after each. It becomes smaller with each that
-    /// looks beyond a pixel's own place.
-    parts: Vec<Part>,
+    /// The reduced pixels that are needed before the first edit, and after each. They become fewer with each that
+    /// looks beyond a pixel's own place. Each grid is that of the whole photo, which changes where an edit turns it.
+    places: Vec<Pixels>,
+}
+
+impl Plan {
+    /// The pixels to show.
+    fn end(&self) -> Pixels {
+        self.places[self.places.len() - 1]
+    }
 }
 
 /// Those of the edits that are not skipped.
-fn enabled(edits: &[crate::edit::Edit]) -> impl Iterator<Item = &EditKind> {
+fn enabled(edits: &[Edit]) -> impl Iterator<Item = &EditKind> {
     edits
         .iter()
         .filter(|edit| edit.enabled)
@@ -423,9 +461,8 @@ pub struct KeptImages {
 struct KeptImage {
     /// The settings of the [`KeptStage`] that it was made from.
     from: SensorStage,
-    grid: Grid,
-    /// Which part of that grid it is.
-    part: Part,
+    /// Which ones it has.
+    pixels: Pixels,
     content: Content,
 }
 
@@ -454,10 +491,9 @@ impl KeptImage {
 
     /// Whether this quick preview could start from it, with one of these plans.
     fn is_useful(&self, quick: &Quick<'_>, plans: &[Plan], stage: &KeptStage) -> bool {
-        let plan = plans.iter().find(|plan| plan.grid == self.grid);
-        let Some(plan) = plan.filter(|_| self.from == stage.settings) else {
+        if self.from != stage.settings {
             return false;
-        };
+        }
         let (is_same, edits) = match &self.content {
             Content::Camera(_) => (true, 0),
             Content::Edited(settings, edits, _) => {
@@ -467,8 +503,11 @@ impl KeptImage {
                 (is_same, edits.len())
             }
         };
-        let needed = plan.parts.get(edits);
-        is_same && needed.is_some_and(|needed| self.part.holds(needed))
+        let mut needed = plans.iter().filter_map(|plan| plan.places.get(edits));
+        is_same
+            && needed.any(|needed| {
+                needed.grid == self.pixels.grid && self.pixels.part.holds(&needed.part)
+            })
     }
 }
 
@@ -526,13 +565,14 @@ impl KeptImages {
         let to_selected = sides.map(|_| quick.edits_to_selected());
         self.selected = quick.place();
         self.room = room;
-        let plans = [quick.size, half(quick.size)].map(|size| quick.plan(stage.framing(), size));
+        let route = (quick.chain).route(stage.framing(), stage.image.frame);
+        let plans = [quick.size, half(quick.size)].map(|size| quick.plan(&route, size));
         self.images
             .retain(|image| image.is_useful(quick, &plans, stage));
         let plan = &plans[usize::from(quick.is_half)];
-        let visible = plan.parts[plan.parts.len() - 1];
-        let framed = plan.grid.framed();
-        let [left, right] = sides.map_or([visible; 2], |sides| {
+        let end = plan.end();
+        let framed = end.grid.framed();
+        let [left, right] = sides.map_or([end.part; 2], |sides| {
             sides.map(|part| {
                 let part = part.resized(quick.size, framed.size());
                 part.moved((framed.left, framed.top))
@@ -545,18 +585,28 @@ impl KeptImages {
                 part: part.within(&framed),
             })
         };
-        // The image after so many edits, if that is the selected step. It is a copy of its own, which no edit gets.
+        // The image after so many edits, if that is the selected step, in the finished frame. It is a copy of its own, which no
+        // other edit gets than those that set the frame.
         let selected = |image: &Image<Oklab>, edits: usize| -> Result<_, Abandoned> {
             if to_selected != Some(edits) {
                 return Ok(None);
             }
-            let image = image.part(&left.within(&plan.parts[edits]), workers)?;
+            let places = route.needed_to_frame(Pixels { part: left, ..end });
+            let has = plan.places[edits].part;
+            let mut image = image.part(&places[edits].part.within(&has), workers)?;
+            for number in edits..route.edits().len() {
+                if route.edits()[number].sets_frame() {
+                    let (from, to) = (&places[number], &places[number + 1]);
+                    (image, _) = route.apply(number, image, from, to, workers)?;
+                }
+            }
             shown(image, left).map(Some)
         };
         let most = to_selected.unwrap_or(usize::MAX);
-        let (mut image, done) = match self.longest(&plan.grid, most) {
+        let (mut image, done) = match self.longest(plan, most) {
             Some((image, part, done)) => {
-                (image.part(&plan.parts[done].within(&part), workers)?, done)
+                let needed = plan.places[done].part.within(&part);
+                (image.part(&needed, workers)?, done)
             }
             None => {
                 let image = self.sensor_stage(stage, quick, plan, workers)?;
@@ -566,36 +616,38 @@ impl KeptImages {
         };
         // Patent condition (ADR-0090): each edit gets one image, which is either reduced or not. At 50%, and
         // where the photo is made smaller to fit, that is a reduced one, and all that the edits learn of the full-size
-        // image is `reduction`. At 100% and above it is a part of the full-size image itself, `reduction` is 1, and no
+        // image is how much. At 100% and above it is a part of the full-size image itself, that number is 1, and no
         // reduced image is used.
         let mut after_selected = selected(&image, done)?;
-        for (number, edit) in quick.edits().enumerate().skip(done) {
-            image = edit.apply(image, plan.reduction, workers)?;
-            let (before, after) = (&plan.parts[number], &plan.parts[number + 1]);
-            if before != after {
-                image = image.part(&after.within(before), workers)?;
+        for number in done..route.edits().len() {
+            let (from, to) = (&plan.places[number], &plan.places[number + 1]);
+            let has;
+            (image, has) = route.apply(number, image, from, to, workers)?;
+            if has != to.part {
+                image = image.part(&to.part.within(&has), workers)?;
             }
             self.keep_edited(stage, quick, plan, number + 1, &image, workers)?;
             if after_selected.is_none() {
                 after_selected = selected(&image, number + 1)?;
             }
         }
-        if right != visible {
-            image = image.part(&right.within(&visible), workers)?;
+        if right != end.part {
+            image = image.part(&right.within(&end.part), workers)?;
         }
         Ok((shown(image, right)?, after_selected))
     }
 
-    /// The image on this grid after the most edits, but at most this many, which part of the grid it is, and how many edits
-    /// those are. Only images that are useful may be left.
-    fn longest(&self, grid: &Grid, most: usize) -> Option<(&Image<Oklab>, Part, usize)> {
-        let images = self.images.iter().filter(|image| image.grid == *grid);
-        let edited = images.filter_map(|kept| match &kept.content {
-            Content::Edited(_, edits, image) => Some((&**image, kept.part, edits.len())),
+    /// The image after the most edits, but at most this many, that this plan can start from, which part of its grid it is,
+    /// and how many edits those are. Only images that are useful may be left.
+    fn longest(&self, plan: &Plan, most: usize) -> Option<(&Image<Oklab>, Part, usize)> {
+        let edited = self.images.iter().filter_map(|kept| match &kept.content {
+            Content::Edited(_, edits, image) => Some((kept.pixels, &**image, edits.len())),
             Content::Camera(_) => None,
         });
-        let edited = edited.filter(|(_, _, edits)| *edits <= most);
-        edited.max_by_key(|(_, _, edits)| *edits)
+        let edited = edited
+            .filter(|(pixels, _, edits)| *edits <= most && pixels.grid == plan.places[*edits].grid);
+        let longest = edited.max_by_key(|(_, _, edits)| *edits);
+        longest.map(|(pixels, image, edits)| (image, pixels.part, edits))
     }
 
     /// The part of the reduced image after the sensor stage that the edits need.
@@ -606,30 +658,30 @@ impl KeptImages {
         plan: &Plan,
         workers: &Workers,
     ) -> Result<Image<Oklab>, Abandoned> {
-        let (grid, needed) = (&plan.grid, plan.parts[0]);
+        let pixels = plan.places[0];
         if stage.settings == *quick.sensor_stage {
-            return stage.reduced_image(grid, &needed, workers);
+            return stage.reduced_image(&pixels, workers);
         }
         let camera = self.images.iter().find_map(|image| match &image.content {
-            Content::Camera(camera) if image.grid == *grid => {
-                Some((Arc::clone(camera), image.part))
+            Content::Camera(camera) if image.pixels.grid == pixels.grid => {
+                Some((Arc::clone(camera), image.pixels.part))
             }
             _ => None,
         });
         let (camera, part) = match camera {
             Some(camera) => camera,
             None => {
-                let camera = Arc::new(stage.reduced_camera(grid, &needed, workers)?);
+                let camera = Arc::new(stage.reduced_camera(&pixels, workers)?);
                 let content = Content::Camera(Arc::clone(&camera));
-                self.keep(stage, grid, needed, content);
-                (camera, needed)
+                self.keep(stage, pixels, content);
+                (camera, pixels.part)
             }
         };
         let to = quick.sensor_stage.white_balance;
         let from = stage.settings.white_balance;
         // It is kept as the camera recorded it, not upright.
         let turn = stage.calibration.turn;
-        let (_, needed) = needed.within(&part).before_turn(turn, part.size());
+        let (_, needed) = (pixels.part.within(&part)).before_turn(turn, part.size());
         let camera = camera.part(&needed, workers)?;
         let camera = retint(camera, &stage.calibration, from, to, workers)?;
         finish(camera, &stage.calibration, to, workers)
@@ -651,16 +703,15 @@ impl KeptImages {
         let done = quick.edits().take(edits).cloned().collect();
         let image = Arc::new(image.copied(workers)?);
         let content = Content::Edited(*quick.sensor_stage, done, image);
-        self.keep(stage, &plan.grid, plan.parts[edits], content);
+        self.keep(stage, plan.places[edits], content);
         Ok(())
     }
 
     /// Keeps an image, unless it is the first to drop.
-    fn keep(&mut self, stage: &KeptStage, grid: &Grid, part: Part, content: Content) {
+    fn keep(&mut self, stage: &KeptStage, pixels: Pixels, content: Content) {
         self.images.push(KeptImage {
             from: stage.settings,
-            grid: *grid,
-            part,
+            pixels,
             content,
         });
         self.limit_to(self.room);
@@ -681,9 +732,8 @@ mod tests {
     use std::error::Error;
 
     use super::*;
-    use crate::compose::Compose;
+    use crate::compose::{Compose, Placed};
     use crate::develop::{WhiteBalanceSetting, develop};
-    use crate::edit::Edit;
     use crate::exposure::Exposure;
     use crate::hot_pixels::HotPixelFix;
     use crate::reduce::reduce;
@@ -748,6 +798,13 @@ mod tests {
         Ok(Edit::new(EditKind::Exposure(Exposure::new(1, stops)?)))
     }
 
+    /// A compose edit that turns by this angle, with the frame placed here.
+    fn turned(angle: f32, center: [f64; 2], size: [f64; 2]) -> Result<EditKind, crate::EditError> {
+        let compose = Compose::default().with_angle(angle)?;
+        let compose = compose.with_placed(Some(Placed::new(center, size)?));
+        Ok(EditKind::Compose(compose))
+    }
+
     /// The starting chain with sharpening, and then a number of exposure edits.
     fn chain(stops: f32, more: usize) -> Result<EditChain, crate::EditError> {
         let mut chain = EditChain::starting(0.72);
@@ -775,7 +832,7 @@ mod tests {
     fn kept(images: &KeptImages) -> Vec<((usize, usize), usize)> {
         let images = images.images.iter();
         let mut kept: Vec<_> = images
-            .map(|image| (image.grid.size(), image.place().0))
+            .map(|image| (image.pixels.grid.size(), image.place().0))
             .collect();
         kept.sort();
         kept
@@ -984,18 +1041,30 @@ mod tests {
         let stage = KeptStage::develop(&sensor, &settings()?, &workers)?;
         let mut chain = chain(0.5, 2)?;
         chain.edits[3].enabled = false;
-        let compose = EditKind::Compose(Compose::default());
-        chain.edits.insert(2, Edit::new(compose));
-        let plain = stage.finish_with_steps(&chain, None, SIZE, &workers)?;
-        for (step, cut) in cut_off(&chain) {
-            let mut found = stage.finish_with_steps(&chain, Some(step), SIZE, &workers)?;
-            let after_step = found.after_step.take();
-            assert!(
-                after_step == Some(stage.finish(&cut, &workers)?),
-                "{step:?}"
-            );
-            // Nothing else is another because of it.
-            assert!(found == plain);
+        for compose in [
+            vec![EditKind::Compose(Compose::default())],
+            vec![turned(-21.0, [40.0, 30.0], [50.0, 44.0])?],
+            vec![
+                turned(90.0, [40.0, 30.0], [50.0, 44.0])?,
+                turned(8.0, [45.0, 30.0], [30.0, 24.0])?,
+            ],
+        ] {
+            let mut chain = chain.clone();
+            for (place, compose) in [2, 5].into_iter().zip(compose) {
+                chain.edits.insert(place, Edit::new(compose));
+            }
+            let plain = stage.finish_with_steps(&chain, None, SIZE, &workers)?;
+            assert!(plain.image == stage.finish(&chain, &workers)?);
+            for (step, cut) in cut_off(&chain) {
+                let mut found = stage.finish_with_steps(&chain, Some(step), SIZE, &workers)?;
+                let after_step = found.after_step.take();
+                assert!(
+                    after_step == Some(stage.finish(&cut, &workers)?),
+                    "{step:?}"
+                );
+                // Nothing else is another because of it.
+                assert!(found == plain);
+            }
         }
         Ok(())
     }
@@ -1016,9 +1085,14 @@ mod tests {
         let mut framed = chain.clone();
         let compose = EditKind::Compose(Compose::default());
         framed.edits.insert(3, Edit::new(compose));
+        let mut tilted = chain.clone();
+        let first = turned(11.0, [90.0, 80.0], [120.0, 100.0])?;
+        tilted.edits.insert(1, Edit::new(first));
+        let second = turned(-90.0, [80.0, 80.0], [60.0, 90.0])?;
+        tilted.edits.insert(5, Edit::new(second));
         // From the last step to the first, so that images that reach further than the selected step are kept too.
         let mut images = KeptImages::default();
-        for chain in [chain, framed] {
+        for chain in [chain, framed, tilted] {
             let full = chain.frame(stage.framing()).size();
             let halved = fitted_size(full, (100, 75));
             for settings in [settings()?, warmer] {
@@ -1145,6 +1219,79 @@ mod tests {
     }
 
     #[test]
+    fn test_render_of_a_turned_photo_is_close_to_the_exact_preview() -> Result<(), Box<dyn Error>> {
+        let workers = Workers::all();
+        let stage = KeptStage::develop(
+            &sensor_of((401, 299), Turn::Clockwise)?,
+            &settings()?,
+            &workers,
+        )?;
+        let sharpening = EditKind::Sharpening(Sharpening::default());
+        let inside = turned(-90.0, [190.0, 120.0], [90.0, 140.0])?;
+        for (angle, second) in [
+            (3.0, None),
+            (-57.0, None),
+            (90.0, None),
+            (12.0, Some(inside)),
+        ] {
+            let first = turned(angle, [190.0, 120.0], [240.0, 160.0])?;
+            let kinds = [Some(first), second, Some(sharpening.clone())];
+            let chain = EditChain {
+                edits: kinds.into_iter().flatten().map(Edit::new).collect(),
+            };
+            let exact = stage.finish(&chain, &workers)?;
+            for room in [(120, 80), (77, 77)] {
+                let size = fitted_size((exact.width(), exact.height()), room);
+                let settings = settings()?;
+                let quick = Quick {
+                    size,
+                    part: Part::whole(size),
+                    ..quick(&settings, &chain, Step::SensorStage)
+                };
+                let found = KeptImages::default().render(&stage, &quick, 0, &workers)?;
+                let exact = reduce(&exact, size.0, size.1, &workers)?;
+                let pairs = found.pixels().iter().zip(exact.pixels());
+                let error: f32 = pairs.map(|(one, other)| (one[1] - other[1]).abs()).sum();
+                let error = error / found.pixels().len() as f32;
+                assert!(error < 0.03, "{angle}, {size:?}: {error}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_histogram_after_a_turn_counts_the_whole_photo_and_nothing_beside_it()
+    -> Result<(), Box<dyn Error>> {
+        let (stage, workers) = (kept_stage()?, Workers::all());
+        let curve = Edit::new(EditKind::ToneCurve(ToneCurve::default()));
+        let steps = |kinds: Vec<EditKind>| {
+            let mut edits: Vec<Edit> = kinds.into_iter().map(Edit::new).collect();
+            edits.push(curve.clone());
+            stage.finish_with_steps(&EditChain { edits }, None, SIZE, &workers)
+        };
+        let upright = steps(Vec::new())?.pictures.histograms.remove(0).1;
+        let count = |histogram: &Histogram| {
+            histogram.bins().iter().sum::<u32>() + histogram.below() + histogram.above()
+        };
+        assert_eq!(count(&upright), 90 * 60);
+        let small = ([20.0, 20.0], [10.0, 10.0]);
+        // Quarter turns only move the pixels, so the same ones are counted.
+        let quarter = steps(vec![turned(90.0, small.0, small.1)?])?;
+        assert_eq!(quarter.pictures.histograms[0].1, upright);
+        assert_eq!((quarter.image.width(), quarter.image.height()), (10, 10));
+        for angle in [5.0, 45.0, -100.0] {
+            let found = steps(vec![turned(angle, small.0, small.1)?])?;
+            let found = &found.pictures.histograms[0].1;
+            assert!(
+                count(found).abs_diff(90 * 60) < 40,
+                "{angle}: {}",
+                count(found)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_suits_only_other_white_balances() -> Result<(), Box<dyn Error>> {
         let stage = kept_stage()?;
         assert!(stage.suits(&settings()?));
@@ -1265,6 +1412,9 @@ mod tests {
                 | EditKind::Compose(_) => {}
             }
         }
+        let tilted = turned(7.5, [150.0, 150.0], [300.0, 200.0])?;
+        let on_its_side = turned(90.0, [200.0, 150.0], [201.0, 280.0])?;
+        let inside = turned(-49.0, [190.0, 120.0], [90.0, 70.0])?;
         let chains = [
             vec![],
             vec![&exposure],
@@ -1274,6 +1424,9 @@ mod tests {
             vec![&sharpening, &exposure, &strong, &curve],
             vec![&compose],
             vec![&strong, &compose, &sharpening, &curve],
+            vec![&sharpening, &tilted, &strong, &curve],
+            vec![&strong, &on_its_side, &sharpening],
+            vec![&on_its_side, &sharpening, &inside, &strong],
         ];
         let chain = |kinds: Vec<&EditKind>| EditChain {
             edits: kinds.into_iter().cloned().map(Edit::new).collect(),
@@ -1329,6 +1482,9 @@ mod tests {
                 (settings()?, &chains[4]),
                 (warmer, &chains[7]),
                 (settings()?, &chains[7]),
+                (warmer, &chains[8]),
+                (settings()?, &chains[9]),
+                (settings()?, &chains[10]),
             ] {
                 let frame = chain.frame(stage.framing());
                 // At 100%, 50% and some size between that and half of it.
@@ -1426,7 +1582,9 @@ mod tests {
             part: last,
             ..quick(&settings, &chain, Step::Edit(0))
         };
-        let parts = quick.plan(stage.framing(), size).parts;
+        let route = chain.route(stage.framing(), stage.image.frame);
+        let places = quick.plan(&route, size).places;
+        let parts: Vec<Part> = places.iter().map(|place| place.part).collect();
         assert_eq!(parts, [first, before, before, last]);
         Ok(())
     }

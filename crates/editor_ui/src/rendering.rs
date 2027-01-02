@@ -8,10 +8,9 @@ use std::sync::Arc;
 use editor_core::Abandoned;
 use editor_core::develop::SensorStage;
 use editor_core::edit::{Edit, EditChain};
-use editor_core::frame::Framing;
+use editor_core::frame::{Frame, Framing};
 use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
-use editor_core::part::Part;
 use editor_core::preview::{KeptImages, KeptStage, Quick};
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State, Step};
@@ -46,7 +45,7 @@ impl Look {
     }
 
     /// The frame that the finished image then has, in a photo with this framing.
-    pub fn frame(&self, framing: &Framing) -> Part {
+    pub fn frame(&self, framing: &Framing) -> Frame {
         self.chain.frame(framing)
     }
 
@@ -76,7 +75,7 @@ impl Look {
 pub const STEP_PICTURE: Size = (240, 160);
 
 /// Small pictures of the image after each step, for the strip, and the histograms that are shown behind tone curves.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StepPictures {
     sensor_stage: Arc<Picture>,
     /// Those after each edit that is not skipped.
@@ -210,8 +209,8 @@ pub struct Finished {
     pub stage: Arc<KeptStage>,
     /// The finished image, in the colors that an export would have and cut to its frame.
     pub image: Arc<Image<LinearSrgb>>,
-    /// That frame, in pixels of the whole photo.
-    pub frame: Part,
+    /// That frame.
+    pub frame: Frame,
     /// The exact preview, if there is room for one.
     pub picture: Option<Arc<Picture>>,
     /// The left side of the wipe, if it was asked for and there is room.
@@ -251,7 +250,7 @@ impl ExactWork {
         let (image, steps) = (made.image, made.pictures);
         // Nothing but the strip shows these, and it has no use for a frame.
         let small = |image: &Image<LinearSrgb>| {
-            let whole = Part::whole((image.width(), image.height()));
+            let whole = Frame::whole((image.width(), image.height()));
             Picture::whole(image, whole, workers).map(Arc::new)
         };
         let steps = StepPictures {
@@ -350,8 +349,8 @@ impl LeftWork {
 pub struct ReduceWork {
     /// The finished image.
     pub image: Arc<Image<LinearSrgb>>,
-    /// Its frame, in pixels of the whole photo.
-    pub frame: Part,
+    /// Its frame.
+    pub frame: Frame,
     /// The size of the preview.
     pub size: Size,
     /// The left side of the wipe, if that is to be made too.
@@ -390,6 +389,7 @@ mod tests {
     use editor_core::edit::{Edit, EditKind};
     use editor_core::exposure::Exposure;
     use editor_core::hot_pixels::HotPixelFix;
+    use editor_core::part::Part;
     use editor_core::sharpening::Sharpening;
     use editor_core::white_balance::ChosenLight;
 
@@ -434,7 +434,7 @@ mod tests {
             let developed = develop(&sensor, &wanted.sensor_stage, &workers)?;
             let edited = wanted.chain.apply(developed.image, &workers)?;
             let export = fit_to_srgb(edited.cut(&workers)?, &workers)?;
-            let expected = Picture::new(&export, (6, 4), Part::whole((12, 8)), &workers)?;
+            let expected = Picture::new(&export, (6, 4), Frame::whole((12, 8)), &workers)?;
             for room in [0, 1000, usize::MAX] {
                 let mut stage = Arc::clone(&first.stage);
                 let mut kept = KeptImages::default();

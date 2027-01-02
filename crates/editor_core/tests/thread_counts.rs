@@ -100,13 +100,14 @@ fn photo(layout: [&str; TILE], turn: Turn) -> Result<SensorValues, Box<dyn Error
 }
 
 /// The starting chain with every kind of edit doing something. Compose comes before sharpening, so that this reads beyond
-/// the frame.
+/// the frame, and again after it to turn the photo.
 fn chain() -> Result<EditChain, Box<dyn Error>> {
     let mut chain = EditChain::starting(1.0);
     for kind in [
         EditKind::Exposure(Exposure::new(1, 0.7)?),
         EditKind::Compose(Compose::default()),
         EditKind::Sharpening(Sharpening::default()),
+        EditKind::Compose(Compose::default().with_angle(-6.3)?),
     ] {
         chain.edits.push(Edit::new(kind));
     }

@@ -61,7 +61,8 @@ While a control moves, the window must show a quick preview. When an adjustment 
 plus sharpening and another exposure edit, moved by the window's own controls ([numbers](window.md#controls-of-numbers), [tone curve](window.md#tone-curve-editor)),
 from a new setting to the picture that the graphics processor gets, both at fit and at 100%, each with and without the
 [wipe](window.md#wipe). It is the test of [Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on
-the reference machine after a change that could slow the previews. A new setting must be added to it. With `--while-exporting` before the photo, it measures the same during exports. Photos used for it must stay out of the repository.
+the reference machine after a change that could slow the previews. A new setting must be added to it. With `--while-exporting` before the photo, it measures the same during exports, and with `--turned`, with a
+photo that a compose edit turns, and how long that takes at full size. Photos used for it must stay out of the repository.
 
 ([ADR-0070](../adrs/0070-the-100-ms-rule-allows-an-approximate-preview-and.md))
 
@@ -95,11 +96,14 @@ The photo must be shown inside its [frame](compose.md#compose-edit) only. The si
 view go by, is that of the frame.
 
 - A quick preview must be reduced from inside the finished frame, in pixels that line up with it, and read beyond it where an edit needs that.
-- Each picture must say which frame it has. Pictures with another frame than the newest must not be drawn with it.
-- A place that the user picks in the picture must be turned into a place in the whole photo with the frame of the picture shown.
+- Where the chain turns the photo, each edit must get the pixels of the grid that the photo has at that step, and a compose edit must turn the
+  reduced image by itself. `editor_core::route` must work out which pixels each edit needs, for quick and exact previews and exports alike.
+- Each picture must say which frame and angle it has. Pictures with another frame than the newest must not be drawn with it.
+- A place that the user picks in the picture must be turned into a place in the whole upright photo with the frame and angle of the picture shown.
 
 ([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md),
-[ADR-0152](../adrs/0152-a-strip-picture-shows-the-frame-of-its-step-and-a.md))
+[ADR-0152](../adrs/0152-a-strip-picture-shows-the-frame-of-its-step-and-a.md),
+[ADR-0154](../adrs/0154-a-frame-shifts-before-it-shrinks-and-beyond-a.md))
 
 ## Step pictures, histogram and wipe
 
@@ -109,7 +113,7 @@ view go by, is that of the frame.
 - The pictures must be averaged in linear light, and then fitted to sRGB. They must fit in 240 x 160 pixels. A skipped edit must get the
   picture of the step before it. Until an exact preview of a changed chain is ready, the strip may show the last pictures.
 - Each step's picture must have the frame that the image has after that step.
-- The histogram must count every pixel of the full-size image, those outside the frame too, that reaches the tone curve edit, skipped or not, by its Oklab lightness in
+- The histogram must count every pixel of the full-size image that shows the photo, those outside the frame too, that reaches the tone curve edit, skipped or not, by its Oklab lightness in
   stops: 256 equal bars from -12 to +4, one count for all below that, zero and negative lightness included, and one for all above. Those
   two must be shown as bars beside the grid. It may only be drawn ([Tone curve](editing.md#tone-curve)).
 - The [wipe](window.md#wipe)'s left side must come from the image kept at the selected step, put into the finished angle and frame. It must

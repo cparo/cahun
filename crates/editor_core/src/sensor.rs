@@ -103,6 +103,17 @@ pub enum Turn {
     Counterclockwise,
 }
 
+impl Turn {
+    /// The turn that undoes this one.
+    pub(crate) fn reversed(self) -> Self {
+        match self {
+            Self::Clockwise => Self::Counterclockwise,
+            Self::Counterclockwise => Self::Clockwise,
+            other => other,
+        }
+    }
+}
+
 /// What the numbers from the sensor mean, and how the camera was held.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Calibration {

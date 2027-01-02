@@ -1,7 +1,7 @@
 //! Color spaces and the conversions between them.
 
 use crate::error::{Abandoned, SensorError};
-use crate::image::{EncodedSrgb, Image, LinearCamera, LinearSrgb, Oklab};
+use crate::image::{EncodedSrgb, Image, LinearCamera, LinearRec2020, LinearSrgb, Oklab};
 use crate::workers::Workers;
 
 /// Three rows of three numbers that turn one kind of color into another.
@@ -41,6 +41,21 @@ const CONES_TO_SRGB: [[f32; 3]; 3] = [
     [4.076_741_7, -3.307_711_6, 0.230_969_94],
     [-1.268_438, 2.609_757_4, -0.341_319_38],
     [-0.004_196_086_3, -0.703_418_6, 1.707_614_7],
+];
+
+/// Linear Rec. 2020 to the cone responses. This is [`SRGB_TO_CONES`] after Rec. 2020 is turned into sRGB, with both spaces'
+/// matrices calculated from their primaries and D65 white (ITU-R BT.2020, IEC 61966-2-1).
+const REC_2020_TO_CONES: [[f32; 3]; 3] = [
+    [0.616_755_8, 0.360_198_4, 0.023_045_815],
+    [0.265_133_06, 0.635_839_4, 0.099_027_57],
+    [0.100_102_63, 0.203_906_52, 0.695_990_86],
+];
+
+/// The cone responses to linear Rec. 2020.
+const CONES_TO_REC_2020: [[f32; 3]; 3] = [
+    [2.139_906_6, -1.246_389_5, 0.106_482_77],
+    [-0.884_735_9, 2.163_231, -0.278_495_13],
+    [-0.048_573_76, -0.454_503_15, 1.503_076_9],
 ];
 
 /// How far outside 0 to 1 a linear value may be from rounding alone. Without this, rounding could push
@@ -157,6 +172,30 @@ pub(crate) fn srgb_from_oklab(oklab: [f32; 3]) -> [f32; 3] {
     apply(
         &CONES_TO_SRGB,
         apply(&OKLAB_TO_CONE_ROOTS, oklab).map(|root| root * root * root),
+    )
+}
+
+/// Converts an image to linear Rec. 2020, where an edit can mix its light. No value is limited.
+pub(crate) fn to_rec_2020(
+    image: Image<Oklab>,
+    workers: &Workers,
+) -> Result<Image<LinearRec2020>, Abandoned> {
+    image.map(workers, rec_2020_from_oklab)
+}
+
+/// The linear Rec. 2020 color of one Oklab color. Colors outside that space give values below 0 or above 1.
+fn rec_2020_from_oklab(oklab: [f32; 3]) -> [f32; 3] {
+    apply(
+        &CONES_TO_REC_2020,
+        apply(&OKLAB_TO_CONE_ROOTS, oklab).map(|root| root * root * root),
+    )
+}
+
+/// The Oklab color of one linear Rec. 2020 color, which may lie outside that space.
+pub(crate) fn oklab_from_rec_2020(rec_2020: [f32; 3]) -> [f32; 3] {
+    apply(
+        &CONE_ROOTS_TO_OKLAB,
+        apply(&REC_2020_TO_CONES, rec_2020).map(f32::cbrt),
     )
 }
 
@@ -428,6 +467,33 @@ mod tests {
                 .fold(1.0_f32, |size, value| size.max(value.abs()));
             assert_close(srgb_from_oklab(oklab_from_srgb(srgb)), srgb, 1e-5 * size);
         }
+    }
+
+    #[test]
+    fn test_rec_2020_gives_back_any_color_and_holds_all_of_srgb() {
+        for srgb in grid(&[-0.5, 0.0, 0.001, 0.2, 1.0, 8.0]) {
+            let oklab = oklab_from_srgb(srgb);
+            let wide = rec_2020_from_oklab(oklab);
+            let size = srgb
+                .iter()
+                .fold(1.0_f32, |size, value| size.max(value.abs()));
+            // By way of light, as Oklab exaggerates what rounding does to values close to 0.
+            assert_close(
+                srgb_from_oklab(oklab_from_rec_2020(wide)),
+                srgb,
+                1e-5 * size,
+            );
+            if srgb.iter().all(|value| (0.0..=1.0).contains(value)) {
+                assert!(
+                    wide.iter().all(|value| *value > -1e-5),
+                    "{srgb:?}: {wide:?}"
+                );
+            }
+        }
+        // Red of sRGB, in the published conversion (ITU-R BT.2087).
+        let red = rec_2020_from_oklab(oklab_from_srgb([1.0, 0.0, 0.0]));
+        assert_close(red, [0.6274, 0.0691, 0.0164], 1e-4);
+        assert_close(rec_2020_from_oklab([1.0, 0.0, 0.0]), [1.0; 3], 1e-5);
     }
 
     #[test]

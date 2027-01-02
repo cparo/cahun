@@ -1,13 +1,14 @@
 //! Measures how soon the window's preview follows each control, on a photo of your own:
 //!
 //! ```sh
-//! cargo run --release -p cahun --example preview_times -- [--while-exporting] PHOTO.RAF [WIDTH HEIGHT]
+//! cargo run --release -p cahun --example preview_times -- [--while-exporting] [--turned] PHOTO.RAF [WIDTH HEIGHT]
 //! ```
 //!
 //! The photo is only read. The width and height are those of the photo area in physical pixels, 2560 x 1600 unless
 //! given. They are measured with the whole photo in view and at 100%, each without the wipe and with it. With
 //! `--while-exporting`, the photo is exported over and over meanwhile, as the window does it, into files in the system's
-//! temporary folder that are deleted again. This is the benchmark for "Stay responsive" in `docs/architecture/constraints.md`.
+//! temporary folder that are deleted again. With `--turned`, a compose edit before sharpening turns the photo by 5 degrees,
+//! and turning the full photo is measured too. This is the benchmark for "Stay responsive" in `docs/architecture/constraints.md`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,9 +17,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use editor_core::color::{encode_srgb, fit_to_srgb};
-use editor_core::develop::develop;
-use editor_core::edit::{Edit, EditKind};
+use editor_core::compose::{Compose, Placed};
+use editor_core::develop::{SensorStage, develop};
+use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::export::ExportFormat;
+use editor_core::frame::Framing;
 use editor_core::sensor::SensorValues;
 use editor_core::sharpening::Sharpening;
 use editor_core::state::State;
@@ -29,14 +32,18 @@ use image_export::Existing;
 /// How often each preview is made.
 const RUNS: usize = 9;
 
+/// How far `--turned` turns the photo, in degrees.
+const ANGLE: f32 = 5.0;
+
 fn main() -> Result<()> {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
-    let is_exporting = arguments
-        .first()
-        .is_some_and(|first| first == "--while-exporting");
-    if is_exporting {
-        arguments.remove(0);
-    }
+    let mut has = |option: &str| {
+        let count = arguments.len();
+        arguments.retain(|argument| argument != option);
+        arguments.len() < count
+    };
+    let (is_exporting, is_turned) = (has("--while-exporting"), has("--turned"));
+    let angle = is_turned.then_some(ANGLE);
     let (photo, area) = match arguments.as_slice() {
         [photo] => (photo, (2560, 1600)),
         [photo, width, height] => {
@@ -58,15 +65,42 @@ fn main() -> Result<()> {
     for (name, level) in [("fit", Level::Fit), ("100%", Level::Full)] {
         for (wipe, has_wipe) in [("hidden", false), ("shown", true)] {
             println!("\nZoom: {name}. Wipe: {wipe}.\n");
-            let times = editor_ui::time_previews(&sensor, area, level, has_wipe, RUNS, &right)?;
+            let times =
+                editor_ui::time_previews(&sensor, area, level, has_wipe, angle, RUNS, &right)?;
             print_times(times);
         }
+    }
+    if let Some(angle) = angle {
+        let times = summary(time_turning(&sensor, angle)?);
+        println!("\nMilliseconds to turn the full photo by {angle} degrees: {times}.");
     }
     done.abandon();
     if let Some(Ok(times)) = exports.map(|exports| exports.join()) {
         println!("\nMilliseconds for one export: {}.", summary(times?));
     }
     Ok(())
+}
+
+/// How long it takes to turn all of the photo by this angle, with the largest frame of its ratio, at full size.
+fn time_turning(sensor: &SensorValues, angle: f32) -> Result<Vec<Duration>> {
+    let workers = Workers::all();
+    let photo = develop(sensor, &SensorStage::default(), &workers)?.image;
+    let (width, height) = Framing::of(sensor).size();
+    let (width, height) = (width as f64, height as f64);
+    let placed = Placed::new([width / 2.0, height / 2.0], [width, height])?;
+    let compose = Compose::default().with_angle(angle)?;
+    let compose = compose.with_placed(Some(placed));
+    let chain = EditChain {
+        edits: vec![Edit::new(EditKind::Compose(compose))],
+    };
+    let mut times = Vec::new();
+    for _ in 0..RUNS {
+        let photo = photo.clone();
+        let start = Instant::now();
+        chain.apply(photo, &workers)?;
+        times.push(start.elapsed());
+    }
+    Ok(times)
 }
 
 /// Exports the photo with the chain that it opens with and sharpening, as a JPEG and a TIFF file in turn, until that is

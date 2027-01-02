@@ -18,8 +18,8 @@ Cropping and straightening must be one positioned edit, compose. Its settings ar
 
 - The frame must set the bounds of the picture without discarding what lies outside. Later edits must be able to read
   the real pixels beyond it, and an edit that fits the picture's shape, such as a vignette, must fit the frame. Only
-  export cuts to the frame, and what is [shown](preview.md#frames) is the part inside it. `editor_core::frame::Framed` carries the whole
-  image with its frame through the chain, and must be cut (`Framed::cut`) before anything can be exported.
+  export cuts to the frame, and what is [shown](preview.md#frames) is the part inside it. `editor_core::frame::Framed` carries the image
+  with its frame through the chain, and must be cut (`Framed::cut`) before anything can be exported.
 - The frame must always lie inside the photo, so that no empty corner can show. When the angle changes, the frame
   must shrink or shift only as much as it must, keeping its ratio, and grow back when the angle is undone.
 - A chain may hold several compose edits. Each works on the frame of the one before and must stay inside it.
@@ -39,7 +39,27 @@ whole upright photo.
 - Turning the image around a pivot must move the placed frame's center over the photo, so that the frame stays still on screen.
 - An edit whose frame the user has not placed must be stored without a center and size.
 
+- The size is the width and height as the frame is seen, whatever the angle. The center may lie outside the photo, and the size may be larger
+  than it: both must be fitted, and must not be a mistake.
+
 ([ADR-0109](../adrs/0109-a-project-keeps-the-frame-as-the-user-placed-it.md))
+
+## Fitting the frame
+
+Version 1 of the edit must find the visible frame in this order (`editor_core::fitting`):
+
+1. If the placed frame fits at its own size inside the frame that the edit receives, turned with the image, it must keep that size. Its center
+   must move by the shortest way.
+2. Only if it fits nowhere must it shrink, to the largest size of its ratio that fits.
+3. Its longer side must then be a whole number of pixels, and the other the nearest one, at least 1. Its corner goes to the nearest pixel that
+   keeps all of it inside.
+4. A frame that is not placed must be the largest of the ratio as shot around the middle of the frame received. That ratio must lie on its side
+   once the photo is turned by more than 45° from upright or upside down.
+5. Where not one pixel fits, the edit must change nothing.
+
+An edit that [waits](#compose-in-starting-chains-and-presets) for its frame must not apply its angle either.
+
+([ADR-0154](../adrs/0154-a-frame-shifts-before-it-shrinks-and-beyond-a.md))
 
 ## Angle
 
@@ -48,12 +68,19 @@ The angle must run from -180° to +180°, positive clockwise, in steps of 0.1°,
 - Whole quarter turns must copy pixels exactly, and so must an angle of 0. Frames must start and end on whole pixels.
 - Any other angle must be resampled once, from the image the edit receives, with bicubic interpolation
   (Catmull-Rom) in linear RGB ([Working color space](editing.md#working-color-space)).
+- The angle must be added to those of the compose edits before it. The sine and cosine must be calculated with sums and products only.
+- The turned image is the smallest rectangle of whole pixels that holds the whole turned photo, with the same middle
+  (`editor_core::turning::Pose`). Only the part that the frame and later edits need may be calculated.
+- Beyond the photo's edge, turning must read the image it receives mirrored at the outermost pixels. Later edits may read the result
+  there, but none of it may be in the frame, a picture or a [histogram](preview.md#step-pictures-histogram-and-wipe).
+- `Pose` must turn places in the whole upright photo into places in the turned image, and back.
 - Buttons must turn the photo by 90° left or right, and turn the frame with it.
 - While [straightening](#composing-in-the-window) is on, a protractor must turn the image by dragging: outside its ring to
   turn the image around the pivot, inside the ring to move the pivot. The frame must stay still on screen meanwhile, except where it must shrink or shift to stay
   inside the photo. The pivot must not be stored.
 
-([ADR-0051](../adrs/0051-cropping-and-straightening-are-one-edit-compose.md))
+([ADR-0051](../adrs/0051-cropping-and-straightening-are-one-edit-compose.md),
+[ADR-0154](../adrs/0154-a-frame-shifts-before-it-shrinks-and-beyond-a.md))
 
 ## Ratios
 

@@ -1,11 +1,17 @@
 //! Reading and writing the settings of a compose edit.
 
 use editor_core::EditError;
-use editor_core::compose::{ChosenRatio, Compose, Direction, Guide, Quadrant, Ratio, Spiral};
+use editor_core::compose::{
+    ChosenRatio, Compose, Direction, Guide, Placed, Quadrant, Ratio, Spiral,
+};
 use toml::de::DeValue;
 
-use crate::table::{Mistakes, Table};
-use crate::text::string;
+use crate::preset::Layout;
+use crate::table::{Mistakes, Table, to_number};
+use crate::text::{list, long_number, number, string};
+
+/// The settings that belong to one photo, and so are only in a project.
+pub const PHOTO_SETTINGS: &[&str] = &["angle", "center", "size"];
 
 /// The ratios that have a name.
 const RATIOS: [Ratio; 3] = [Ratio::AsShot, Ratio::Free, Ratio::FullImage];
@@ -33,7 +39,7 @@ const DIRECTIONS: &[(&str, Direction)] = &[
     ("counterclockwise", Direction::Counterclockwise),
 ];
 
-/// Reads the settings of a compose edit of this version.
+/// Reads the settings of a compose edit of this version, in this kind of file.
 ///
 /// # Errors
 ///
@@ -42,6 +48,7 @@ pub fn read_compose(
     table: &mut Table<'_>,
     mistakes: &mut Mistakes,
     version: u32,
+    file: Layout,
 ) -> Result<Compose, EditError> {
     let ratio = read_ratio(table, mistakes);
     let before = mistakes.count();
@@ -59,7 +66,58 @@ pub fn read_compose(
             guide
         }
     };
-    Compose::new(version, ratio, guide)
+    let compose = Compose::new(version, ratio, guide)?;
+    match file {
+        // The table refuses them there, and says why.
+        Layout::Preset => Ok(compose),
+        Layout::Project => {
+            let angle = table.number(mistakes, "angle", &Compose::ANGLE);
+            let placed = read_placed(table, mistakes);
+            Ok(compose.with_angle(angle)?.with_placed(placed))
+        }
+    }
+}
+
+/// Reads the placed frame. `None` if there is none or it is wrong.
+fn read_placed(table: &mut Table<'_>, mistakes: &mut Mistakes) -> Option<Placed> {
+    const CENTER: &str = "two numbers such as [3000, 2000]";
+    const SIZE: &str = "two numbers above 0 such as [600, 400]";
+    let center = read_pair(table, mistakes, "center", CENTER, |_| true);
+    let size = read_pair(table, mistakes, "size", SIZE, |number| number > 0.0);
+    match (center, size) {
+        (Some(_), None) => {
+            table.add_missing(mistakes, "size", &format!("{SIZE} beside \"center\""));
+        }
+        (None, Some(_)) => {
+            table.add_missing(mistakes, "center", &format!("{CENTER} beside \"size\""));
+        }
+        _ => {}
+    }
+    // Always valid, as every number was just checked.
+    Placed::new(center??, size??).ok()
+}
+
+/// Reads two finite numbers that `is_allowed` allows. `None` if there are none, and `Some(None)` if they are wrong.
+fn read_pair(
+    table: &mut Table<'_>,
+    mistakes: &mut Mistakes,
+    name: &'static str,
+    allowed: &str,
+    is_allowed: impl Fn(f64) -> bool,
+) -> Option<Option<[f64; 2]>> {
+    let value = table.get(name)?;
+    let number = |value: &DeValue<'_>| {
+        to_number(value).filter(|number| number.is_finite() && is_allowed(*number))
+    };
+    let pair = value.get_ref().as_array().and_then(|list| {
+        let [one, other] = [list.first()?, list.get(1)?];
+        let pair = [number(one.get_ref())?, number(other.get_ref())?];
+        (list.len() == 2).then_some(pair)
+    });
+    if pair.is_none() {
+        table.add_wrong(mistakes, name, value, allowed);
+    }
+    Some(pair)
 }
 
 /// Reads the ratio, or gives the default if there is none or it is wrong.
@@ -114,8 +172,9 @@ fn read_spiral(table: &mut Table<'_>, mistakes: &mut Mistakes) -> Option<Spiral>
     Some(spiral)
 }
 
-/// The settings of a compose edit, each on a line of its own. The spiral is left out if there is none.
-pub fn write_compose(compose: &Compose) -> String {
+/// The settings of a compose edit for this kind of file, each on a line of its own. The spiral is left out if there is none, and so
+/// are the center and the size of a frame that is not placed.
+pub fn write_compose(compose: &Compose, file: Layout) -> String {
     let spiral = match compose.guide() {
         Guide::GoldenRatio(Some(spiral)) => format!(
             "spiral = {{ quadrant = {}, direction = {}, stretched = {} }}\n",
@@ -129,8 +188,20 @@ pub fn write_compose(compose: &Compose) -> String {
         Guide::GoldenRatio(_) => Guide::GoldenRatio(None),
         other => other,
     };
+    let placed = match file {
+        Layout::Preset => String::new(),
+        Layout::Project => {
+            let pair = |numbers: [f64; 2]| list(numbers.map(long_number));
+            let placed = compose.placed().map(|placed| {
+                let (center, size) = (pair(placed.center()), pair(placed.size()));
+                format!("center = {center}\nsize = {size}\n")
+            });
+            let angle = number(compose.angle());
+            format!("angle = {angle}\n{}", placed.unwrap_or_default())
+        }
+    };
     format!(
-        "ratio = {}\nguide = {}\n{spiral}",
+        "{placed}ratio = {}\nguide = {}\n{spiral}",
         string(&compose.ratio().to_string()),
         string(name(GUIDES, guide))
     )
@@ -146,7 +217,9 @@ fn name<T: PartialEq>(names: &[(&'static str, T)], value: T) -> &'static str {
 mod tests {
     use std::error::Error;
 
-    use editor_core::edit::EditKind;
+    use editor_core::edit::{Edit, EditChain, EditKind};
+    use editor_core::frame::Framing;
+    use editor_core::sensor::AspectRatio;
 
     use crate::preset::{Layout, parse_state};
     use crate::state::tests::x_trans;
@@ -212,10 +285,11 @@ mod tests {
         for ratio in ratios {
             for guide in &guides {
                 let compose = Compose::new(1, ratio, *guide)?;
-                let text = write_compose(&compose);
                 for layout in [Layout::Preset, Layout::Project] {
+                    let text = write_compose(&compose, layout);
                     assert_eq!(read(&text, layout)?, compose, "{text}");
                 }
+                let text = write_compose(&compose, Layout::Project);
                 let has_spiral = matches!(guide, Guide::GoldenRatio(Some(_)));
                 assert_eq!(text.contains("spiral"), has_spiral);
             }
@@ -227,11 +301,18 @@ mod tests {
     fn test_write_compose_writes_the_agreed_names() -> Result<(), Box<dyn Error>> {
         let guide = Guide::GoldenRatio(Some(Spiral::default()));
         let compose = Compose::new(1, Ratio::AsShot, guide)?;
-        assert_eq!(
-            write_compose(&compose),
-            "ratio = \"as shot\"\nguide = \"golden ratio\"\nspiral = { quadrant = \"lower right\", \
-             direction = \"clockwise\", stretched = true }\n"
-        );
+        let shared = "ratio = \"as shot\"\nguide = \"golden ratio\"\nspiral = { quadrant = \"lower right\", \
+             direction = \"clockwise\", stretched = true }\n";
+        assert_eq!(write_compose(&compose, Layout::Preset), shared);
+        let found = write_compose(&compose, Layout::Project);
+        assert_eq!(found, format!("angle = 0.0\n{shared}"));
+        let placed = Placed::new([3000.25, 2000.0], [600.0, 400.0])?;
+        let compose = compose.with_angle(-2.5)?.with_placed(Some(placed));
+        let placed = "angle = -2.5\ncenter = [3000.25, 2000.0]\nsize = [600.0, 400.0]\n";
+        let found = write_compose(&compose, Layout::Project);
+        assert_eq!(found, format!("{placed}{shared}"));
+        // Not even a mistake elsewhere can take them into a preset.
+        assert_eq!(write_compose(&compose, Layout::Preset), shared);
         Ok(())
     }
 
@@ -273,9 +354,99 @@ mod tests {
                 "{found}"
             );
             assert!(!found.contains("newer"), "{found}");
-            // A project can only have one from a newer Cahun.
-            let found = read(setting, Layout::Project).err().ok_or("no mistake")?;
-            assert!(found.to_string().contains("newer Cahun"), "{found}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_angle_and_frame_come_back_bit_for_bit() -> Result<(), Box<dyn Error>> {
+        let pairs = [
+            ([3000.0, 2000.0], [600.0, 400.0]),
+            ([-0.1, 1.0 / 3.0], [1e-300, 5e-324]),
+            ([-1e300, f64::MAX], [f64::MAX, 2e9]),
+        ];
+        for angle in [0.0, 0.1, -3.7, 90.0, -180.0, 180.0, 1.0 / 3.0, 1e-30] {
+            for (center, size) in pairs {
+                let placed = Placed::new(center, size)?;
+                let compose = Compose::default().with_angle(angle)?;
+                let compose = compose.with_placed(Some(placed));
+                let text = write_compose(&compose, Layout::Project);
+                assert_eq!(read(&text, Layout::Project)?, compose, "{text}");
+            }
+        }
+        // Whole numbers will do, and nothing has to be given.
+        let found = read(
+            "angle = 5\ncenter = [30, 2e1]\nsize = [6, 4]",
+            Layout::Project,
+        )?;
+        assert_eq!(found.angle(), 5.0);
+        assert_eq!(found.placed(), Some(Placed::new([30.0, 20.0], [6.0, 4.0])?));
+        assert_eq!(read("", Layout::Project)?, Compose::default());
+        Ok(())
+    }
+
+    #[test]
+    fn test_turning_back_gives_the_placed_frame_after_saving_too() -> Result<(), Box<dyn Error>> {
+        let as_shot = AspectRatio {
+            width: 3,
+            height: 2,
+        };
+        let framing = Framing::new((6000, 4000), as_shot);
+        let frame = |compose| {
+            let edits = vec![Edit::new(EditKind::Compose(compose))];
+            EditChain { edits }.frame(&framing)
+        };
+        for (center, size) in [
+            ([3000.0, 2000.0], [5900.0, 3900.0]),
+            ([5000.0, 700.0], [1999.0, 1399.0]),
+            ([8000.0, -100.0], [9000.0, 10.0]),
+        ] {
+            let placed = Some(Placed::new(center, size)?);
+            let straight = Compose::default().with_placed(placed);
+            let mut compose = straight;
+            for angle in [3.3, -45.0, 90.0, 180.0, -0.1] {
+                compose = compose.with_angle(angle)?;
+                assert_ne!(frame(compose), frame(straight));
+                // The frame that fits is never stored, so it cannot become the placed one.
+                let text = write_compose(&compose, Layout::Project);
+                compose = read(&text, Layout::Project)?;
+                assert_eq!(compose.placed(), placed);
+                assert_eq!(frame(compose.with_angle(0.0)?), frame(straight));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_compose_rejects_bad_angles_and_frames() -> Result<(), Box<dyn Error>> {
+        let huge = format!("size = [1, 0x{}]", "f".repeat(999));
+        for (settings, expected) in [
+            (
+                "angle = 180.1",
+                "\"angle\" is 180.1, but must be a number from -180 to 180",
+            ),
+            ("angle = -1e99", "\"angle\" is"),
+            ("angle = nan", "\"angle\" is"),
+            ("angle = \"5\"", "\"angle\" is"),
+            ("center = [1, 2]", "\"size\" is missing"),
+            ("size = [1, 2]", "\"center\" is missing"),
+            ("center = [nan, 2]\nsize = [1, 2]", "\"center\" is"),
+            ("center = [1, -inf]\nsize = [1, 2]", "\"center\" is"),
+            ("center = [1]\nsize = [1, 2]", "\"center\" is"),
+            ("center = [1, 2, 3]\nsize = [1, 2]", "\"center\" is"),
+            ("center = 1\nsize = [1, 2]", "\"center\" is 1"),
+            ("center = [1, \"2\"]\nsize = [1, 2]", "\"center\" is"),
+            ("center = [1, 2]\nsize = [0, 2]", "\"size\" is"),
+            ("center = [1, 2]\nsize = [1, -2]", "\"size\" is"),
+            ("center = [1, 2]\nsize = [1, 1e999]", "\"size\" is"),
+            (&format!("center = [1, 2]\n{huge}"), "\"size\" is"),
+            ("center = [1, 2]\nsize = []", "\"size\" is"),
+            ("center = [1, 2]\nsize = { width = 1 }", "\"size\" is"),
+        ] {
+            let found = read(settings, Layout::Project);
+            let found = found.err().ok_or(settings)?.to_string();
+            assert!(found.contains(expected), "{settings}: {found}");
+            assert_eq!(found.matches("line ").count(), 1, "{found}");
         }
         Ok(())
     }

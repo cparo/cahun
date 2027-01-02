@@ -7,9 +7,9 @@ use std::time::Instant;
 
 use editor_core::develop::{SensorStage, Warning};
 use editor_core::export::{ChromaSubsampling, ExportFormat};
+use editor_core::frame::Frame;
 use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
-use editor_core::part::Part;
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State as PhotoState, Step};
@@ -386,8 +386,8 @@ struct Developed {
     stage: Arc<KeptStage>,
     /// The finished image, with the edits of the last exact preview.
     finished: Arc<Image<LinearSrgb>>,
-    /// Its frame, in pixels of the whole photo.
-    frame: Part,
+    /// Its frame.
+    frame: Frame,
     /// The full-size image after a step, with how it looks, if one was needed for the left side of the wipe. It is made
     /// again if it is missing, so dropping it only costs time.
     left: Option<(Look, Arc<Image<LinearSrgb>>)>,
@@ -884,10 +884,9 @@ impl State {
             Event::PickerToggled => self.editing_mut()?.toggle_picker(),
             Event::PlacePicked(place) => {
                 let developed = self.photo.as_ref()?.developed.as_ref()?;
-                // What is shown may still have the frame of earlier edits. The sensor stage has the whole photo.
+                // What is shown may still have the frame and the angle of earlier edits. The sensor stage has the whole upright photo.
                 let frame = developed.shown_frame();
-                let light =
-                    (developed.stage).neutral_light((frame.left + place.0, frame.top + place.1));
+                let light = developed.stage.neutral_light(frame.photo_pixel(place));
                 self.change(|editing| editing.pick(light))?;
             }
             Event::StripPressed(visible) => self.press_strip(visible)?,
@@ -1837,8 +1836,8 @@ impl Photo {
 }
 
 impl Developed {
-    /// The frame of the finished image that is shown, in pixels of the whole photo.
-    fn shown_frame(&self) -> Part {
+    /// The frame of the finished image that is shown.
+    fn shown_frame(&self) -> Frame {
         let newest = self.previews.pictures().last();
         newest.map_or(self.frame, |sides| sides.right.frame())
     }
@@ -1873,8 +1872,9 @@ impl Developed {
 }
 
 /// The width and height of a finished image with this frame.
-fn full_size(frame: Part) -> Size {
-    (frame.width as u32, frame.height as u32)
+fn full_size(frame: Frame) -> Size {
+    let (width, height) = frame.size();
+    (width as u32, height as u32)
 }
 
 /// The light that the camera found, if its levels suit any.
@@ -2023,7 +2023,7 @@ pub(crate) mod tests {
         let workers = Workers::all();
         let size = work.size;
         let finished = work.run(&workers).map_err(|error| error.to_string())?;
-        assert_eq!(finished.frame, Part::whole((width, height)));
+        assert_eq!(finished.frame, Frame::whole((width, height)));
         let image = Image::new(width, vec![[0.5; 3]; width * height]).ok_or("no image")?;
         let picture =
             size.map(|size| Picture::new(&image, size, finished.frame, &workers).map(Arc::new));

@@ -126,9 +126,11 @@ mod tests {
     use std::error::Error;
 
     use edit_files::Project;
+    use editor_core::compose::{Compose, Placed};
     use editor_core::develop::LeftOut;
-    use editor_core::edit::EditKind;
+    use editor_core::edit::{Edit, EditKind};
     use editor_core::export::{ChromaSubsampling, ExportFormat, JpegQuality};
+    use editor_core::sharpening::Sharpening;
     use test_files::folder::TemporaryFolder;
 
     use super::*;
@@ -443,6 +445,64 @@ mod tests {
             images.push(image);
         }
         assert!(images[1] == images[2]);
+        Ok(())
+    }
+
+    /// A TIFF file of a made-up photo with these compose edits, each as its angle, center and size, before sharpening.
+    fn composed(edits: &[(f32, [f64; 2], [f64; 2])]) -> Result<Vec<u8>, Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let file = |name: &str| folder.path().join(name);
+        let (raw, project, output) = (file("a.raf"), file("a.cahun"), file("a"));
+        std::fs::write(&raw, test_files::raw::raf())?;
+        let mut state = State::starting(0.72);
+        for (angle, center, size) in edits {
+            let compose = Compose::default().with_angle(*angle)?;
+            let compose = compose.with_placed(Some(Placed::new(*center, *size)?));
+            let compose = EditKind::Compose(compose);
+            state.chain.edits.push(Edit::new(compose));
+        }
+        let sharpening = EditKind::Sharpening(Sharpening::default());
+        state.chain.edits.push(Edit::new(sharpening));
+        std::fs::write(&project, project_in(&raw, state)?)?;
+        // All that it says is about the noise of so small a photo.
+        assert_eq!(develop(&project, None, &output, &tiff())?.len(), 1);
+        Ok(std::fs::read(&output)?)
+    }
+
+    #[test]
+    fn test_develop_turns_and_frames_the_photo_of_a_project() -> Result<(), Box<dyn Error>> {
+        // The made-up photo has 4 x 3 pixels.
+        let whole = ([2.0, 1.5], [4.0, 3.0]);
+        let plain = composed(&[])?;
+        assert!(composed(&[(0.0, whole.0, whole.1)])? == plain);
+        let quarter = composed(&[(90.0, whole.0, [3.0, 4.0])])?;
+        assert_eq!(tiff_size(&quarter)?, (3, 4));
+        // Frames are in pixels of the upright photo, whatever it was turned by.
+        let quarters: Vec<_> = (0..4)
+            .map(|at| (90.0, whole.0, [[3.0, 4.0], [4.0, 3.0]][at % 2]))
+            .collect();
+        assert!(composed(&quarters)? == plain);
+        // Two pixels each way would fit, but not on whole pixels.
+        let small = composed(&[(45.0, whole.0, [2.0, 2.0])])?;
+        assert_eq!(tiff_size(&small)?, (1, 1));
+        let inside = composed(&[(0.0, [1.0, 1.0], [2.0, 2.0]), (0.0, [9.0, 9.0], [1.0, 2.0])])?;
+        assert_eq!(tiff_size(&inside)?, (1, 2));
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_survives_extreme_angles_and_frames() -> Result<(), Box<dyn Error>> {
+        let numbers = [f64::MIN_POSITIVE, 1e-9, 0.49, 1.0, 1e9, f64::MAX];
+        for angle in [0.0, f32::MIN_POSITIVE, 1e-6, -44.999_996, 90.000_01, -180.0] {
+            for center in [[0.0, 0.0], [-f64::MAX, f64::MAX], [1e-300, 1.5]] {
+                for size in numbers.iter().zip(numbers.iter().rev()) {
+                    let size = [*size.0, *size.1];
+                    let image = composed(&[(angle, center, size), (-angle, center, size)])?;
+                    let (width, height) = tiff_size(&image)?;
+                    assert!((1..=4).contains(&width) && (1..=4).contains(&height));
+                }
+            }
+        }
         Ok(())
     }
 

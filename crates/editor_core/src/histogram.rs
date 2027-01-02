@@ -4,6 +4,7 @@
 //! Nothing in this crate may use it to calculate, suggest or adjust a curve. It only counts.
 
 use crate::error::Abandoned;
+use crate::frame::Framed;
 use crate::image::{Image, Oklab};
 use crate::tone_curve::{ToneCurve, stops};
 use crate::workers::Workers;
@@ -29,16 +30,39 @@ impl Histogram {
         above: 0,
     };
 
+    /// Counts the pixels of this image that show the photo, but not those beside a photo that was turned in it. It must have
+    /// every pixel that does.
+    pub(crate) fn of_photo(framed: &Framed, workers: &Workers) -> Result<Self, Abandoned> {
+        let (pose, has) = (framed.frame.pose(), framed.has);
+        if pose.is_filled() {
+            return Self::of(&framed.image, workers);
+        }
+        Self::where_shown(&framed.image, workers, |at| {
+            pose.shows_photo(has.left + at % has.width, has.top + at / has.width)
+        })
+    }
+
     /// Counts the pixels of this image.
     pub(crate) fn of(image: &Image<Oklab>, workers: &Workers) -> Result<Self, Abandoned> {
+        Self::where_shown(image, workers, |_| true)
+    }
+
+    /// Counts the pixels at the places for which `is_shown` says so, counted row by row.
+    fn where_shown(
+        image: &Image<Oklab>,
+        workers: &Workers,
+        is_shown: impl Fn(usize) -> bool + Sync,
+    ) -> Result<Self, Abandoned> {
         let pieces = image.pixels().chunks(PIECE);
         let mut counted = vec![Self::EMPTY; pieces.len()];
         workers.share(
-            pieces.zip(&mut counted),
+            pieces.zip(&mut counted).enumerate(),
             || (),
-            |(), (pixels, counts)| {
-                for [lightness, ..] in pixels {
-                    counts.count(*lightness);
+            |(), (piece, (pixels, counts))| {
+                for (at, [lightness, ..]) in (piece * PIECE..).zip(pixels) {
+                    if is_shown(at) {
+                        counts.count(*lightness);
+                    }
                 }
             },
         )?;

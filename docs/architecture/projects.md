@@ -74,6 +74,9 @@ fractions = [[10, 1000]]        # or text = "...", integers = [...], decimals = 
   may be used to recognize a field. A name is only to show.
 - `data` is bytes in hexadecimal. A decimal that is not a number must be its 64 bits in hexadecimal, as a text.
 - `edits.toml` must not have a `format_version`, and must always name a demosaicing method that has a name.
+- In a project, a compose edit must also have its `angle` in degrees, and if the user has [placed its frame](compose.md#placed-frame),
+  `center = [x, y]` and `size = [width, height]`. One of these two without the other, a size that is not above 0 and a number that is not
+  finite are mistakes. An edit without an `angle` has an angle of 0.
 - A snapshot must start with `name`, a text, and `time`, a date and time with its offset from UTC. Its state must follow, kept word
   for word. Snapshots are numbered from 0001 to 9999 in rising order, and numbers may be left out.
 - Numbers must read back bit for bit. The same project must always give the same bytes.
@@ -81,7 +84,8 @@ fractions = [[10, 1000]]        # or text = "...", integers = [...], decimals = 
   those of [a preset](presets.md#mistakes-in-presets). The number of values in the metadata and in all snapshots must be limited too.
   Every size must be checked before memory is reserved for it. Cahun must write nothing that it would refuse to read.
 
-([ADR-0129](../adrs/0129-a-project-names-every-part-of-its-entries-and.md))
+([ADR-0109](../adrs/0109-a-project-keeps-the-frame-as-the-user-placed-it.md),
+[ADR-0129](../adrs/0129-a-project-names-every-part-of-its-entries-and.md))
 
 ## Starting a project
 
