@@ -1,23 +1,13 @@
-//! The settings and edits that a project keeps, and writing them in the tables that a preset has too.
+//! Writing the state that a project keeps, in the tables that a preset has too.
 
 use editor_core::develop::{Demosaicing, SensorStage, WhiteBalanceSetting};
-use editor_core::edit::{Edit, EditChain, EditKind};
-use editor_core::export::{ExportFormat, ExportSettings};
+use editor_core::edit::{Edit, EditKind};
+use editor_core::export::ExportFormat;
 use editor_core::sensor::FilterLayout;
+use editor_core::state::State;
 use editor_core::tone_curve::{CurvePoint, Position};
 
 use crate::text::{list, number, string};
-
-/// Everything about a photo that the user can change.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct State {
-    /// The settings of the sensor stage.
-    pub sensor_stage: SensorStage,
-    /// The edits after it, skipped ones included.
-    pub chain: EditChain,
-    /// How to export the photo.
-    pub export: ExportSettings,
-}
 
 /// The state as TOML, with every setting. Where no demosaicing method was chosen, the default for this layout
 /// is written, so that the photo looks the same in a later version with another default.
@@ -128,7 +118,8 @@ fn write_point(point: &CurvePoint) -> String {
 pub mod tests {
     use std::error::Error;
 
-    use editor_core::export::{ChromaSubsampling, JpegQuality, JpegSettings};
+    use editor_core::edit::EditChain;
+    use editor_core::export::{ChromaSubsampling, ExportSettings, JpegQuality, JpegSettings};
     use editor_core::exposure::Exposure;
     use editor_core::hot_pixels::HotPixelFix;
     use editor_core::noise_reduction::NoiseReduction;

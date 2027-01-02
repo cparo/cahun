@@ -5,8 +5,8 @@ Cahun is a [digital darkroom](glossary.md#digital-darkroom): an editor for photo
 controls and commands. It assumes you know the basics of photography; the [glossary](glossary.md) has a
 short description of each photographic term used here, with a link to read more.
 
-**Cahun's window can only show a photo so far.** For now, photos are edited with [presets](presets.md) from the command line.
-Each feature is described here once it works.
+**So far, the only edit in Cahun's window is [exposure](projects.md#exposure).** The others are made with [presets](presets.md) from the
+command line. Each feature is described here once it works.
 
 ## Installing
 
@@ -44,21 +44,21 @@ cahun DSCF0001.RAF
 
 ## The window
 
-The window shows one photo, as large as it fits, with the same colors that an [exported image](#image-files) would have. Nothing
-can be adjusted in it yet. The raw file is never changed.
+The window shows one photo, as large as it fits, with the same colors that an [exported image](#image-files) would have. To edit a photo,
+[start a project](projects.md#starting-a-project) for it. Until then, you can only look at it. The raw file is never changed.
 
 ### Opening a photo
 
-There are four ways to open a raw file. Each works whether or not a photo is open already:
+There are four ways to open a raw file or a [project](projects.md). Each works whether or not a photo is open already:
 
 - **Open…** in the middle of the empty window or in the [**File** menu](#file-menu), which shows the system's dialog.
 - Dropping the file on the window.
-- In the Finder, Control-clicking the file and choosing **Open With** > **Cahun**. Double-clicking it still opens the application that
-  you use for raw files now. The Finder also offers Cahun for other cameras' raw files, which it cannot open.
+- In the Finder, double-clicking a project, or Control-clicking a raw file and choosing **Open With** > **Cahun**. Double-clicking a raw
+  file still opens the application that you use for raw files now. The Finder also offers Cahun for other cameras' raw files, which it cannot open.
 - Naming it on the command line, as above. This always opens a new window. A file named exactly `develop` or `metadata` is taken for
   the command of that name, unless you put its folder in front, as in `./develop`.
 
-Developing the photo takes about a second on a fast Mac, and longer on others. It looks the way [`cahun develop`](#developing-a-photo) makes it without a preset.
+Developing the photo takes about a second on a fast Mac, and longer on others. A raw file looks the way [`cahun develop`](#developing-a-photo) makes it without a preset.
 
 - The window holds one photo. Opening another closes the first, but only once Cahun has read and checked the new file. If that
   fails, the first photo stays open.
@@ -66,14 +66,15 @@ Developing the photo takes about a second on a fast Mac, and longer on others. I
 - The same bar tells you if something about the photo could not be done, such as measuring its [noise](glossary.md#noise).
   **Dismiss** closes it.
 - If a file cannot be opened, a message in the middle of the window says why. **OK** or Escape closes it.
-- The window cannot open [projects](#developing-a-project) yet.
+- A project with an edit, setting or version that this Cahun does not know cannot be opened yet. The message lists them.
 
 ### File menu
 
-- **Open…** (Cmd+O) – choose a raw file to open.
+- **Open…** (Cmd+O) – choose a raw file or project to open.
+- **Save** (Cmd+S) – [save the project](projects.md#saving) now. It is there only while a project is open.
 - **Close Photo** (Cmd+W) – close the photo and keep the window. With no photo open, it is called **Close Window**, and quits Cahun.
 
-Closing the window also quits Cahun, and so does Cmd+Q.
+Closing the window also quits Cahun, and so does Cmd+Q. Both wait for the project to be saved.
 
 ## Developing a photo
 
@@ -110,14 +111,11 @@ cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001-export.jpg
 cahun develop DSCF0001.cahun DSCF0001-export.jpg
 ```
 
-A project (`.cahun`) is one file that holds a photo with its edits, so that you can go on without the raw file. Cahun cannot make
-projects yet, but this command can already develop one, with the edits and export settings in it. The project is not changed.
+This turns a [project](projects.md) into an image, with the edits and export settings in it. The project is not changed.
 
 - A preset cannot be applied to a project.
 - If the project is damaged, or has an edit, setting or version that this Cahun does not know, Cahun says what is wrong and creates
   no image.
-- Besides the photo, a project holds everything its raw file records, such as the location and the camera's serial number. Whoever gets
-  the project can read that.
 
 ### Image files
 

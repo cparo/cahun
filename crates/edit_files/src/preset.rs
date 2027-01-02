@@ -17,6 +17,7 @@ use editor_core::exposure::Exposure;
 use editor_core::hot_pixels::HotPixelFix;
 use editor_core::noise_reduction::NoiseReduction;
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
+use editor_core::state::State;
 use editor_core::tone_curve::ToneCurve;
 use editor_core::white_balance::ChosenLight;
 use toml::Spanned;
@@ -24,7 +25,6 @@ use toml::de::{DeTable, DeValue};
 
 use crate::curve::read_tone_curve;
 use crate::error::PresetError;
-use crate::state::State;
 use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
 
 /// The largest preset that is read, and the largest state in a project.

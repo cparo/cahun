@@ -30,7 +30,7 @@ static RECEIVER: OnceLock<Receiver> = OnceLock::new();
 /// From now on, `open` gets the files that macOS asks the program to open, each time at least one. Their paths are
 /// untrusted.
 ///
-/// macOS also asks `ask_to_quit` before it ends the program, and waits for [`agree_to_quit`]. If `ask_to_quit`
+/// macOS also asks `ask_to_quit` before it ends the program, and waits for [`answer_quit`]. If `ask_to_quit`
 /// gives `false`, nobody is there to answer, and the program ends at once.
 ///
 /// Must be called before the window toolkit starts. Only the first call counts.
@@ -60,10 +60,11 @@ pub fn connect(
     }
 }
 
-/// Lets macOS end the program, after it asked. Does nothing when called from another thread than the main one.
-pub fn agree_to_quit() {
+/// Tells macOS whether it may end the program, after it asked. If not, it gives up, and so does a logout. Does
+/// nothing when called from another thread than the main one.
+pub fn answer_quit(may_quit: bool) {
     if let Some(main_thread) = MainThreadMarker::new() {
-        NSApplication::sharedApplication(main_thread).replyToApplicationShouldTerminate(true);
+        NSApplication::sharedApplication(main_thread).replyToApplicationShouldTerminate(may_quit);
     }
 }
 

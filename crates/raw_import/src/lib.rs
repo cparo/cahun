@@ -1,7 +1,7 @@
 //! Reads camera raw files, starting with those of the Fujifilm X-E3. Raw files are never modified.
 //!
-//! [`read_metadata`] reads what the file says about the photo, and [`read_sensor_values`] the photo
-//! itself. Modules:
+//! [`read_metadata`] reads what the file says about the photo, [`read_sensor_values`] the photo
+//! itself, and [`read_photo`] both. Modules:
 //!
 //! - `raf`: Fujifilm's raw file container, which holds everything else.
 //! - `jpeg`: the metadata of the preview embedded in it.
@@ -58,6 +58,17 @@ pub fn read_sensor_values(path: &Path) -> Result<SensorValues, RawError> {
     raf::read_sensor_values(&load(path)?)
 }
 
+/// Reads both at once, so that they are of the same photo even if the file is replaced. Damage to the
+/// metadata does not keep the photo from being read.
+///
+/// # Errors
+///
+/// Those of [`read_sensor_values`]. Within the result, those of [`read_metadata`].
+pub fn read_photo(path: &Path) -> Result<(SensorValues, Result<Metadata, RawError>), RawError> {
+    let file = load(path)?;
+    Ok((raf::read_sensor_values(&file)?, raf::read_metadata(&file)))
+}
+
 /// The whole content of the raw file at `path`.
 fn load(path: &Path) -> Result<Vec<u8>, RawError> {
     // Checked before opening, which would wait forever on a named pipe.
@@ -111,6 +122,21 @@ mod tests {
         let after = std::fs::read(&path)?;
         std::fs::remove_file(&path)?;
         assert_eq!(result?, raf::read_sensor_values(&original)?);
+        assert_eq!(after, original);
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_photo_reads_both_and_leaves_the_file_unchanged() -> Result<(), Box<dyn Error>> {
+        let path = std::env::temp_dir().join(format!("cahun-photo-{}.raf", std::process::id()));
+        let original = test_file::raf();
+        std::fs::write(&path, &original)?;
+        let result = read_photo(&path);
+        let after = std::fs::read(&path)?;
+        std::fs::remove_file(&path)?;
+        let (sensor, metadata) = result?;
+        assert_eq!(sensor, raf::read_sensor_values(&original)?);
+        assert_eq!(metadata?, raf::read_metadata(&original)?);
         assert_eq!(after, original);
         Ok(())
     }
