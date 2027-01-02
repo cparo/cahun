@@ -1,7 +1,7 @@
 # ADR-0126 — iced and rfd are built with as few features as possible
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #111
 - **Architecture:** [In-house and third-party code](../architecture/crates.md#in-house-and-third-party-code)
