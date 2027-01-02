@@ -1,7 +1,7 @@
 # ADR-0134 — The newest edits are previewed next and no older picture replaces a newer one
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #115
 - **Architecture:** [Quick and exact previews](../architecture/preview.md#quick-and-exact-previews)
