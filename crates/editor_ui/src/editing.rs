@@ -3,17 +3,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use editor_core::edit::{Edit, EditChain, EditKind};
-use editor_core::exposure::Exposure;
+use editor_core::PickError;
+use editor_core::develop::WhiteBalanceSetting;
+use editor_core::edit::{Edit, EditChain};
+use editor_core::hot_pixels::HotPixelFix;
 use editor_core::state::{State, Step};
+use editor_core::white_balance::{ChosenLight, Light};
 
 use crate::files::{Project, SaveError};
 use crate::history::History;
+use crate::numbers::Number;
 use crate::rendering::Look;
 use crate::strip::Drag;
-
-/// How many steps of the exposure slider make up a stop.
-pub const STEPS_PER_STOP: f32 = 3.0;
 
 /// The open project, whose edits the user changes.
 #[derive(Debug)]
@@ -21,8 +22,12 @@ pub struct Editing {
     project: Arc<dyn Project>,
     /// What the controls show, which changes while one moves.
     state: State,
+    /// The light that the camera found, if its levels suit any.
+    as_shot: Option<Light>,
     /// The step whose controls are shown.
     selected: Step,
+    /// The white balance picker, while it is in use.
+    picker: Option<Picker>,
     /// The edit that the pointer holds in the strip, if any.
     drag: Option<Drag>,
     /// The finished changes.
@@ -31,8 +36,8 @@ pub struct Editing {
     is_moving: bool,
     /// The state after the last adjustment that was finished, which is what is saved.
     finished: State,
-    /// What the user has typed for the exposure and not entered yet.
-    typed: Option<String>,
+    /// What the user has typed for a number and not entered yet.
+    typed: Option<(Number, String)>,
     /// Whether that was entered and is not allowed.
     is_typed_wrong: bool,
     /// Whether the finished state is neither in the file nor on its way there.
@@ -50,6 +55,13 @@ pub struct Editing {
     is_asking: bool,
 }
 
+/// The white balance picker, which waits for the user to click a place in the photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Picker {
+    /// Why the last place clicked gave no white balance.
+    pub problem: Option<PickError>,
+}
+
 /// What a save needs.
 #[derive(Debug, Clone)]
 pub struct Save {
@@ -64,10 +76,18 @@ pub struct Save {
 }
 
 impl Editing {
-    /// This project, which was just read or saved with this state. The controls of this step are shown.
-    pub fn new(project: Arc<dyn Project>, state: State, selected: Step) -> Self {
+    /// This project, which was just read or saved with this state. The controls of this step are shown. `as_shot` is
+    /// the light that the camera found.
+    pub fn new(
+        project: Arc<dyn Project>,
+        state: State,
+        as_shot: Option<Light>,
+        selected: Step,
+    ) -> Self {
         Self {
+            as_shot,
             selected,
+            picker: None,
             drag: None,
             history: History::default(),
             project,
@@ -118,7 +138,15 @@ impl Editing {
     pub fn select(&mut self, step: Step) {
         if step != self.selected {
             self.settle();
-            self.selected = step;
+            self.go_to(step);
+        }
+    }
+
+    /// Selects this step. The picker is of use only for the sensor stage.
+    fn go_to(&mut self, step: Step) {
+        self.selected = step;
+        if step != Step::SensorStage {
+            self.picker = None;
         }
     }
 
@@ -128,48 +156,63 @@ impl Editing {
         self.clear_typed();
     }
 
-    /// The exposure of the selected edit. `None` if that is of another kind.
-    pub fn exposure(&self) -> Option<f32> {
-        match &self.selected_edit()?.kind {
-            EditKind::Exposure(exposure) => Some(exposure.stops()),
-            _ => None,
+    /// The selected step's settings that are numbers.
+    pub fn numbers(&self) -> &'static [Number] {
+        Number::of_step(&self.state, self.selected)
+    }
+
+    /// This number in the selected step. `None` if that has no such setting, or if it is part of a white balance as
+    /// shot that suits no light.
+    pub fn value(&self, number: Number) -> Option<f32> {
+        number.get(&self.state, self.selected, self.as_shot)
+    }
+
+    /// What its field shows when nothing was typed.
+    fn shown_text(&self, number: Number) -> String {
+        let value = self.value(number);
+        value.map_or_else(String::new, |value| number.text(value))
+    }
+
+    /// What its field shows.
+    pub fn text(&self, number: Number) -> String {
+        match &self.typed {
+            Some((typed_for, text)) if *typed_for == number => text.clone(),
+            _ => self.shown_text(number),
         }
     }
 
-    /// What the field for the exposure shows.
-    pub fn exposure_text(&self) -> String {
-        let shown = || self.exposure().map(stops_text);
-        self.typed.clone().or_else(shown).unwrap_or_default()
+    /// What is wrong with what the user entered for it, if anything.
+    pub fn problem_with(&self, number: Number) -> Option<String> {
+        let is_for_it = self
+            .typed
+            .as_ref()
+            .is_some_and(|(typed, _)| *typed == number);
+        (self.is_typed_wrong && is_for_it).then(|| format!("Enter {}.", number.setting()))
     }
 
-    /// What is wrong with what the user entered, if anything.
-    pub fn exposure_problem(&self) -> Option<String> {
-        let allowed = || format!("Enter {}.", Exposure::STOPS);
-        self.is_typed_wrong.then(allowed)
+    /// Finishes what was typed for another number than this.
+    fn leave_others(&mut self, number: Number) {
+        if self
+            .typed
+            .as_ref()
+            .is_some_and(|(typed, _)| *typed != number)
+        {
+            self.settle();
+        }
     }
 
-    /// Changes the exposure to this, as far as it is allowed. Gives whether it is.
-    fn set_exposure(&mut self, stops: f32) -> bool {
-        let Step::Edit(at) = self.selected else {
-            return false;
-        };
-        let edit = self.state.chain.edits.get_mut(at);
-        let Some(EditKind::Exposure(exposure)) = edit.map(|edit| &mut edit.kind) else {
-            return false;
-        };
-        let changed = Exposure::new(exposure.version(), stops);
-        changed.map(|changed| *exposure = changed).is_ok()
-    }
-
-    /// The slider moved to this number of steps from 0.
-    pub fn move_exposure(&mut self, steps: f32) {
+    /// The slider of this number moved to this place.
+    pub fn move_number(&mut self, number: Number, place: f32) {
+        self.leave_others(number);
         self.clear_typed();
-        self.is_moving |= self.set_exposure(steps / STEPS_PER_STOP);
+        let moved = number.move_to(&mut self.state, self.selected, self.as_shot, place);
+        self.is_moving |= moved.is_some();
     }
 
-    /// The field for the exposure now holds this.
-    pub fn type_exposure(&mut self, text: String) {
-        self.typed = Some(text);
+    /// The field of this number now holds this.
+    pub fn type_number(&mut self, number: Number, text: String) {
+        self.leave_others(number);
+        self.typed = Some((number, text));
         self.is_typed_wrong = false;
     }
 
@@ -179,16 +222,16 @@ impl Editing {
         self.typed.take().is_some()
     }
 
-    /// Takes what was typed as the exposure, if it is allowed, and finishes the adjustment.
+    /// Takes the number that was typed, if it is allowed, and finishes the adjustment.
     pub fn enter_typed(&mut self) {
-        if let Some(typed) = &self.typed {
-            // What the field showed already can be a rounded number, which must not replace the exact one.
-            let is_shown = self.exposure().map(stops_text).as_ref() == Some(typed);
-            let stops = parse_stops(typed);
-            if is_shown || stops.is_some_and(|stops| self.set_exposure(stops)) {
-                self.typed = None;
-            } else {
+        if let Some((number, text)) = self.typed.take() {
+            // What the field showed already can be a rounded number, which must not replace the exact one. Nor must it
+            // replace a white balance as shot.
+            let is_shown = text == self.shown_text(number);
+            let set = |value| number.set(&mut self.state, self.selected, self.as_shot, value);
+            if !is_shown && parse_number(&text).and_then(set).is_none() {
                 self.is_typed_wrong = true;
+                self.typed = Some((number, text));
             }
         }
         self.finish();
@@ -215,9 +258,14 @@ impl Editing {
     /// Changes the chain as one step that can be undone. `before` is the step to select once it is undone. `change`
     /// gives the one to select now.
     fn change_chain(&mut self, before: Step, change: impl FnOnce(&mut EditChain) -> Step) {
+        self.change(before, |state| change(&mut state.chain));
+    }
+
+    /// The same for anything in the state.
+    fn change(&mut self, before: Step, change: impl FnOnce(&mut State) -> Step) {
         self.settle();
-        let after = change(&mut self.state.chain);
-        self.selected = after;
+        let after = change(&mut self.state);
+        self.go_to(after);
         if self.state != self.finished {
             let from = Look::from(&self.finished);
             self.history.add(from, before, after);
@@ -259,6 +307,70 @@ impl Editing {
                 chain.edits[at].enabled = enabled;
                 Step::Edit(at)
             });
+        }
+    }
+
+    /// Fixes hot pixels, or leaves them.
+    pub fn fix_hot_pixels(&mut self, enabled: bool) {
+        let version = self.state.sensor_stage.hot_pixel_fix.version();
+        if let Ok(fix) = HotPixelFix::new(version, enabled) {
+            self.change(self.selected, |state| {
+                state.sensor_stage.hot_pixel_fix = fix;
+                Step::SensorStage
+            });
+        }
+    }
+
+    /// Whether the white balance is the one that the camera recorded.
+    pub fn is_as_shot(&self) -> bool {
+        self.state.sensor_stage.white_balance == WhiteBalanceSetting::AsShot
+    }
+
+    /// Goes back to the white balance that the camera recorded.
+    pub fn use_as_shot(&mut self) {
+        self.set_white_balance(WhiteBalanceSetting::AsShot);
+    }
+
+    fn set_white_balance(&mut self, white_balance: WhiteBalanceSetting) {
+        self.change(self.selected, |state| {
+            state.sensor_stage.white_balance = white_balance;
+            Step::SensorStage
+        });
+    }
+
+    /// The white balance picker, while it is in use. Selecting another step puts it away.
+    pub fn picker(&self) -> Option<Picker> {
+        self.picker
+    }
+
+    /// Takes up the white balance picker, or puts it away.
+    pub fn toggle_picker(&mut self) {
+        self.settle();
+        let is_new = self.picker.is_none() && self.selected == Step::SensorStage;
+        self.picker = is_new.then(Picker::default);
+    }
+
+    /// Puts the picker away. Gives whether it was in use.
+    pub fn cancel_picker(&mut self) -> bool {
+        self.picker.take().is_some()
+    }
+
+    /// The user clicked a place with the picker, which gives this light. Without one, the picker stays in use, so that
+    /// the user can try another place.
+    pub fn pick(&mut self, light: Result<ChosenLight, PickError>) {
+        if self.picker.is_none() {
+            return;
+        }
+        match light {
+            Ok(light) => {
+                self.picker = None;
+                self.set_white_balance(WhiteBalanceSetting::Light(light));
+            }
+            Err(problem) => {
+                self.picker = Some(Picker {
+                    problem: Some(problem),
+                });
+            }
         }
     }
 
@@ -310,14 +422,14 @@ impl Editing {
     /// Takes back what was typed and not entered, or else the last change. A control that still moves counts as
     /// finished first, so that redoing brings its movement back.
     pub fn undo(&mut self) {
-        let typed = self.typed.clone();
-        let shown = self.exposure().map(stops_text);
-        if self.clear_typed() && typed != shown {
+        let typed = self.typed.as_ref();
+        let is_new = typed.is_some_and(|(number, text)| *text != self.shown_text(*number));
+        if self.clear_typed() && is_new {
             return;
         }
         self.finish();
         if let Some(step) = self.history.undo(&mut self.state) {
-            self.selected = step;
+            self.go_to(step);
             self.finished_changed();
         }
     }
@@ -327,7 +439,7 @@ impl Editing {
         self.clear_typed();
         self.finish();
         if let Some(step) = self.history.redo(&mut self.state) {
-            self.selected = step;
+            self.go_to(step);
             self.finished_changed();
         }
     }
@@ -411,20 +523,8 @@ impl Editing {
     }
 }
 
-/// An exposure as the field shows it: a third of a stop with two decimals, and anything else exactly.
-fn stops_text(stops: f32) -> String {
-    let steps = stops * STEPS_PER_STOP;
-    let is_step = steps.round() / STEPS_PER_STOP == stops;
-    if is_step && steps.round() % STEPS_PER_STOP != 0.0 {
-        format!("{stops:.2}")
-    } else {
-        // Without the sign of a negative zero.
-        format!("{}", stops + 0.0)
-    }
-}
-
 /// The number that the user typed, with a decimal point or comma, and either kind of minus sign.
-fn parse_stops(text: &str) -> Option<f32> {
+fn parse_number(text: &str) -> Option<f32> {
     let text = text.trim().replace(',', ".").replace('\u{2212}', "-");
     text.parse().ok()
 }
@@ -434,7 +534,10 @@ pub(crate) mod tests {
     use std::error::Error;
     use std::path::Path;
 
-    use editor_core::edit::{Edit, EditChain};
+    use editor_core::edit::EditKind;
+    use editor_core::exposure::Exposure;
+    use editor_core::setting::NumberSetting;
+    use editor_core::sharpening::Sharpening;
 
     use super::*;
 
@@ -464,20 +567,22 @@ pub(crate) mod tests {
         Editing::new(
             Arc::new(NoProject("a.cahun")),
             State::starting(0.72),
+            None,
             Step::Edit(0),
         )
     }
 
     /// The exposure that this save would keep.
     fn exposure_of(save: Option<Save>) -> Option<f32> {
-        Editing::new(Arc::new(NoProject("")), save?.state, Step::Edit(0)).exposure()
+        Editing::new(Arc::new(NoProject("")), save?.state, None, Step::Edit(0))
+            .value(Number::Exposure)
     }
 
     #[test]
     fn test_finish_makes_one_adjustment_of_a_whole_movement() {
         let mut editing = editing();
         for steps in [1.0, 2.0, 4.0] {
-            editing.move_exposure(steps);
+            editing.move_number(Number::Exposure, steps);
             assert!(editing.next_save().is_none());
         }
         assert!(editing.is_moving() && !editing.is_unsaved());
@@ -486,8 +591,8 @@ pub(crate) mod tests {
         assert_eq!(exposure_of(editing.next_save()), Some(4.0 / 3.0));
         editing.saved(Ok(None));
         // Back where it was before it was let go, or let go twice.
-        editing.move_exposure(5.0);
-        editing.move_exposure(4.0);
+        editing.move_number(Number::Exposure, 5.0);
+        editing.move_number(Number::Exposure, 4.0);
         editing.finish();
         editing.finish();
         assert!(editing.next_save().is_none() && !editing.is_unsaved());
@@ -502,12 +607,12 @@ pub(crate) mod tests {
             ("+5", 5.0),
         ] {
             let mut editing = editing();
-            editing.type_exposure(text.to_owned());
-            assert_eq!(editing.exposure_text(), text);
+            editing.type_number(Number::Exposure, text.to_owned());
+            assert_eq!(editing.text(Number::Exposure), text);
             assert!(!editing.is_busy());
             editing.enter_typed();
             assert_eq!(exposure_of(editing.next_save()), Some(stops), "{text}");
-            assert!(editing.exposure_problem().is_none());
+            assert!(editing.problem_with(Number::Exposure).is_none());
         }
     }
 
@@ -515,49 +620,33 @@ pub(crate) mod tests {
     fn test_enter_typed_refuses_what_is_not_allowed() {
         for text in ["", "x", "5.01", "NaN", "inf", "1.2.3"] {
             let mut editing = editing();
-            editing.type_exposure(text.to_owned());
+            editing.type_number(Number::Exposure, text.to_owned());
             editing.enter_typed();
-            assert_eq!(editing.exposure(), Some(0.0), "{text}");
+            assert_eq!(editing.value(Number::Exposure), Some(0.0), "{text}");
             assert!(!editing.is_busy());
-            let problem = editing.exposure_problem();
+            let problem = editing.problem_with(Number::Exposure);
             assert_eq!(problem.as_deref(), Some("Enter a number from -5 to 5."));
-            assert_eq!(editing.exposure_text(), text);
+            assert_eq!(editing.text(Number::Exposure), text);
             // Typing on, or giving up, takes the complaint away.
-            editing.type_exposure("1".to_owned());
-            assert!(editing.exposure_problem().is_none());
+            editing.type_number(Number::Exposure, "1".to_owned());
+            assert!(editing.problem_with(Number::Exposure).is_none());
             assert!(editing.clear_typed());
-            assert_eq!(editing.exposure_text(), "0");
+            assert_eq!(editing.text(Number::Exposure), "0");
         }
     }
 
     #[test]
     fn test_enter_typed_keeps_the_exact_value_behind_a_rounded_one() {
         let mut editing = editing();
-        editing.move_exposure(1.0);
+        editing.move_number(Number::Exposure, 1.0);
         editing.finish();
         assert!(editing.next_save().is_some());
         editing.saved(Ok(None));
-        assert_eq!(editing.exposure_text(), "0.33");
-        editing.type_exposure("0.33".to_owned());
+        assert_eq!(editing.text(Number::Exposure), "0.33");
+        editing.type_number(Number::Exposure, "0.33".to_owned());
         editing.enter_typed();
-        assert_eq!(editing.exposure(), Some(1.0 / 3.0));
+        assert_eq!(editing.value(Number::Exposure), Some(1.0 / 3.0));
         assert!(editing.next_save().is_none());
-    }
-
-    #[test]
-    fn test_stops_text_rounds_only_steps() {
-        for (stops, text) in [
-            (0.0, "0"),
-            (-0.0, "0"),
-            (1.0, "1"),
-            (-2.0 / 3.0, "-0.67"),
-            (4.0 / 3.0, "1.33"),
-            (0.125, "0.125"),
-            (-0.37, "-0.37"),
-            (5.0, "5"),
-        ] {
-            assert_eq!(stops_text(stops), text);
-        }
     }
 
     #[test]
@@ -571,12 +660,12 @@ pub(crate) mod tests {
             chain: EditChain { edits },
             ..State::default()
         };
-        let mut editing = Editing::new(Arc::new(NoProject("")), state, Step::Edit(0));
-        assert_eq!(editing.exposure(), Some(1.0));
+        let mut editing = Editing::new(Arc::new(NoProject("")), state, None, Step::Edit(0));
+        assert_eq!(editing.value(Number::Exposure), Some(1.0));
         editing.select(Step::Edit(1));
-        assert_eq!(editing.exposure(), Some(2.0));
+        assert_eq!(editing.value(Number::Exposure), Some(2.0));
         assert_eq!(editing.selected(), Step::Edit(1));
-        editing.move_exposure(0.0);
+        editing.move_number(Number::Exposure, 0.0);
         editing.finish();
         let edits = vec![edit(1.0, false)?, edit(0.0, true)?, edit(3.0, true)?];
         assert_eq!(editing.state().chain.edits, edits);
@@ -585,25 +674,139 @@ pub(crate) mod tests {
 
     #[test]
     fn test_exposure_missing_from_the_chain_has_no_control_and_no_effect() {
-        let mut editing =
-            Editing::new(Arc::new(NoProject("")), State::default(), Step::SensorStage);
-        assert_eq!(editing.exposure(), None);
-        editing.move_exposure(3.0);
+        let mut editing = Editing::new(
+            Arc::new(NoProject("")),
+            State::default(),
+            None,
+            Step::SensorStage,
+        );
+        assert_eq!(editing.value(Number::Exposure), None);
+        editing.move_number(Number::Exposure, 3.0);
         editing.finish();
-        editing.type_exposure("1".to_owned());
+        editing.type_number(Number::Exposure, "1".to_owned());
         editing.enter_typed();
         assert_eq!(*editing.state(), State::default());
         assert!(editing.next_save().is_none() && !editing.is_unsaved());
     }
 
+    /// A project with the starting chain and sharpening, and a light that the camera found. With it come the steps
+    /// that have each of the numbers.
+    fn with_every_number() -> (Editing, [(Step, &'static [Number]); 3]) {
+        let mut state = State::starting(0.72);
+        let sharpening = EditKind::Sharpening(Sharpening::default());
+        state.chain.edits.push(Edit::new(sharpening));
+        let steps = [Step::SensorStage, Step::Edit(0), Step::Edit(2)];
+        let numbers = steps.map(|step| (step, Number::of_step(&state, step)));
+        let as_shot = Light {
+            temperature: 2843.2,
+            tint: -3.46,
+        };
+        let project = Arc::new(NoProject("a.cahun"));
+        let editing = Editing::new(project, state, Some(as_shot), Step::SensorStage);
+        (editing, numbers)
+    }
+
+    /// Checks that there is one change to save, and that undoing it gives this state again, which is saved as well.
+    fn check_saved_and_undo(editing: &mut Editing, before: &State) {
+        assert!(editing.next_save().is_some());
+        editing.saved(Ok(None));
+        assert!(editing.next_save().is_none());
+        editing.undo();
+        assert_eq!(editing.state(), before);
+        assert!(editing.next_save().is_some());
+        editing.saved(Ok(None));
+        assert!(!editing.can_undo());
+    }
+
+    #[test]
+    fn test_every_number_makes_one_change_when_moved_or_typed() {
+        let (mut editing, steps) = with_every_number();
+        let count: usize = steps.iter().map(|(_, numbers)| numbers.len()).sum();
+        assert_eq!(count, Number::ALL.len());
+        for (step, numbers) in steps {
+            editing.select(step);
+            assert_eq!(editing.numbers(), numbers);
+            for number in numbers {
+                let before = editing.state().clone();
+                let (start, end) = number.places().into_inner();
+                editing.move_number(*number, start);
+                editing.move_number(*number, end);
+                assert!(editing.is_moving() && editing.next_save().is_none());
+                editing.finish();
+                let NumberSetting { min, max, .. } = number.setting();
+                assert_eq!(editing.value(*number), Some(max));
+                check_saved_and_undo(&mut editing, &before);
+                let typed = min + 0.375 * (max - min);
+                editing.type_number(*number, typed.to_string());
+                assert!(editing.next_save().is_none());
+                editing.enter_typed();
+                assert_eq!(editing.value(*number), Some(typed));
+                check_saved_and_undo(&mut editing, &before);
+            }
+        }
+    }
+
+    #[test]
+    fn test_every_number_refuses_what_is_not_allowed() {
+        let (mut editing, steps) = with_every_number();
+        let before = editing.state().clone();
+        for (step, numbers) in steps {
+            editing.select(step);
+            for number in numbers {
+                let setting = number.setting();
+                let (low, high) = (setting.min - 0.1, setting.max + 0.1);
+                for text in [low.to_string(), high.to_string(), "x".to_owned()] {
+                    editing.type_number(*number, text.clone());
+                    editing.enter_typed();
+                    let problem = editing.problem_with(*number);
+                    assert_eq!(problem, Some(format!("Enter {setting}.")));
+                    assert_eq!(editing.text(*number), text);
+                    for other in numbers.iter().filter(|other| *other != number) {
+                        assert!(editing.problem_with(*other).is_none());
+                        assert_ne!(editing.text(*other), text);
+                    }
+                }
+                assert!(editing.clear_typed() && editing.next_save().is_none());
+                assert_eq!(*editing.state(), before);
+            }
+        }
+    }
+
+    #[test]
+    fn test_number_typed_counts_once_another_is_changed() {
+        let (mut editing, _) = with_every_number();
+        editing.type_number(Number::Tint, "12".to_owned());
+        editing.type_number(Number::NoiseReduction, "0.5".to_owned());
+        assert_eq!(editing.value(Number::Tint), Some(12.0));
+        editing.move_number(Number::Temperature, -200.0);
+        assert_eq!(editing.value(Number::NoiseReduction), Some(0.5));
+        // One that is not allowed is dropped.
+        editing.type_number(Number::Tint, "1000".to_owned());
+        editing.fix_hot_pixels(false);
+        assert_eq!(editing.text(Number::Tint), "12");
+        // Each was a change of its own.
+        for (temperature, tint, amount) in [
+            (5000.0, 12.0, 0.5),
+            (2843.0, 12.0, 0.5),
+            (2843.0, 12.0, 0.0),
+            (2843.0, -3.5, 0.0),
+        ] {
+            editing.undo();
+            let now = [Number::Temperature, Number::Tint, Number::NoiseReduction];
+            let now = now.map(|number| editing.value(number));
+            assert_eq!(now, [Some(temperature), Some(tint), Some(amount)]);
+        }
+        assert!(editing.is_as_shot() && !editing.can_undo());
+    }
+
     #[test]
     fn test_next_save_waits_for_the_one_before() {
         let mut editing = editing();
-        editing.move_exposure(1.0);
+        editing.move_number(Number::Exposure, 1.0);
         editing.finish();
         assert_eq!(exposure_of(editing.next_save()), Some(1.0 / 3.0));
         for steps in [2.0, 3.0] {
-            editing.move_exposure(steps);
+            editing.move_number(Number::Exposure, steps);
             editing.finish();
             assert!(editing.next_save().is_none());
         }
@@ -619,7 +822,7 @@ pub(crate) mod tests {
     #[test]
     fn test_saved_with_an_error_waits_for_the_next_change() {
         let mut editing = editing();
-        editing.move_exposure(1.0);
+        editing.move_number(Number::Exposure, 1.0);
         editing.finish();
         assert!(editing.next_save().is_some());
         editing.saved(Err(SaveError::Failed("no room".to_owned())));
@@ -630,7 +833,7 @@ pub(crate) mod tests {
         assert!(editing.next_save().is_some());
         assert!(editing.problem().is_some());
         editing.saved(Err(SaveError::Failed("no room".to_owned())));
-        editing.move_exposure(2.0);
+        editing.move_number(Number::Exposure, 2.0);
         editing.finish();
         assert_eq!(exposure_of(editing.next_save()), Some(2.0 / 3.0));
         editing.saved(Ok(None));
@@ -642,7 +845,7 @@ pub(crate) mod tests {
     #[test]
     fn test_save_at_goes_on_in_the_other_file() {
         let mut editing = editing();
-        editing.move_exposure(1.0);
+        editing.move_number(Number::Exposure, 1.0);
         editing.finish();
         assert!(editing.next_save().is_some_and(|save| save.place.is_none()));
         // Chosen while another save runs, it is not forgotten.
@@ -654,7 +857,7 @@ pub(crate) mod tests {
         editing.saved(Ok(Some(Arc::new(NoProject("b.cahun")))));
         assert_eq!(editing.project().path(), Path::new("b.cahun"));
         assert!(editing.problem().is_none() && !editing.is_unsaved());
-        editing.move_exposure(2.0);
+        editing.move_number(Number::Exposure, 2.0);
         editing.finish();
         let save = editing.next_save();
         assert!(save.is_some_and(
@@ -665,7 +868,7 @@ pub(crate) mod tests {
     #[test]
     fn test_save_anyway_counts_for_one_save() {
         let mut editing = editing();
-        editing.move_exposure(1.0);
+        editing.move_number(Number::Exposure, 1.0);
         editing.finish();
         assert!(editing.next_save().is_some_and(|save| !save.may_replace));
         editing.saved(Err(SaveError::Changed));
@@ -674,7 +877,7 @@ pub(crate) mod tests {
         assert!(!editing.is_asking());
         assert!(editing.next_save().is_some_and(|save| save.may_replace));
         editing.saved(Ok(None));
-        editing.move_exposure(2.0);
+        editing.move_number(Number::Exposure, 2.0);
         editing.finish();
         assert!(editing.next_save().is_some_and(|save| !save.may_replace));
     }

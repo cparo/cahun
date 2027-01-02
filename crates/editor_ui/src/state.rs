@@ -5,15 +5,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use editor_core::develop::Warning;
 use editor_core::image::{Image, LinearSrgb};
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State as PhotoState, Step};
+use editor_core::white_balance::Light;
 use editor_core::workers::AbandonSwitch;
 
 use crate::editing::{Editing, Save};
 use crate::files::{Opened, Project, RawPhoto, SaveError, Source, StartError};
 use crate::kinds::{self, NewEdit};
+use crate::numbers::Number;
 use crate::picture::Picture;
 use crate::previews::{Job, Previews, Size, Ticket, Wanted};
 use crate::rendering::{ExactWork, Finished, Look, QuickDone, QuickWork, StepPictures};
@@ -61,7 +64,8 @@ pub enum Event {
     QuitAsked,
     /// The user pressed the name of this menu.
     MenuToggled(Menu),
-    /// The user wants nothing of what goes on: an edit being dragged, an open menu, or else an error.
+    /// The user wants nothing of what goes on: an edit being dragged, an open menu, an error, the white balance picker,
+    /// or else a number that was typed.
     Escaped,
     /// A file was read, or says what is wrong with it.
     Read(PhotoId, Result<Opened, String>),
@@ -79,14 +83,22 @@ pub enum Event {
     Started(PhotoId, Result<Arc<dyn Project>, StartError>),
     /// The dialog for where to save a project was closed, with the place chosen in it, if any.
     PlaceChosen(PhotoId, Option<PathBuf>),
-    /// The slider for the exposure moved to this number of steps.
-    ExposureMoved(f32),
+    /// The slider of this number moved to this place.
+    NumberMoved(Number, f32),
     /// A slider was let go.
     AdjustmentFinished,
-    /// The field for the exposure now holds this.
-    ExposureTyped(String),
+    /// The field of this number now holds this.
+    NumberTyped(Number, String),
     /// The user entered what the field holds.
-    ExposureEntered,
+    NumberEntered,
+    /// The user turned the hot pixel fix on or off.
+    HotPixelsFixed(bool),
+    /// The user wants the white balance that the camera recorded.
+    AsShotChosen,
+    /// The user wants to pick a place in the photo for the white balance, or no longer.
+    PickerToggled,
+    /// The user clicked this column and row of the finished image with the picker.
+    PlacePicked((usize, usize)),
     /// The pointer was pressed in the strip, this far from the left end of its visible part, in logical pixels.
     StripPressed(f32),
     /// It is held there now, and has been for this many seconds since the last of these events.
@@ -339,6 +351,10 @@ pub struct ShownPhoto {
     pub zoom: Zoom,
     /// Whether some of it is out of view.
     pub can_move: bool,
+    /// How many physical pixels wide a logical one is.
+    pub scale: f32,
+    /// Whether a click picks a place for the white balance.
+    pub is_picking: bool,
 }
 
 impl State {
@@ -424,7 +440,10 @@ impl State {
                 if self.question().is_some() {
                     self.cancel_question();
                 } else if self.error.take().is_none() {
-                    self.editing_mut()?.clear_typed();
+                    let editing = self.editing_mut()?;
+                    if !editing.cancel_picker() {
+                        editing.clear_typed();
+                    }
                 }
             }
             Event::Read(id, result) => {
@@ -475,8 +494,8 @@ impl State {
                 };
                 developed.kept = Some(kept);
                 if developed.previews.quick_ended(ticket, picture, ended) {
-                    let warnings = stage.map(|stage| developed.take_stage(stage));
-                    self.warnings.extend(warnings.unwrap_or_default());
+                    let last = stage.map(|stage| std::mem::replace(&mut developed.stage, stage));
+                    self.update_warnings(last);
                 }
             }
             Event::ExactMade(id, ticket, result) => {
@@ -492,8 +511,8 @@ impl State {
                     Ok(finished) => {
                         developed.finished = finished.image;
                         developed.steps = finished.steps;
-                        let warnings = developed.take_stage(finished.stage);
-                        self.warnings.extend(warnings);
+                        let last = std::mem::replace(&mut developed.stage, finished.stage);
+                        self.update_warnings(Some(last));
                     }
                     // The edits are kept and saved all the same.
                     Err(problem) => {
@@ -512,6 +531,7 @@ impl State {
             Event::Started(id, result) => {
                 let is_leaving = self.is_leaving();
                 let photo = self.photo_mut(id)?;
+                let as_shot = light_as_shot(&photo.sensor);
                 let PhotoFile::Raw(raw) = &mut photo.file else {
                     return None;
                 };
@@ -519,7 +539,8 @@ impl State {
                 match result {
                     Ok(project) => {
                         photo.name = name(&project.path());
-                        let editing = Editing::new(project, raw.state.clone(), raw.selected);
+                        let (state, selected) = (raw.state.clone(), raw.selected);
+                        let editing = Editing::new(project, state, as_shot, selected);
                         photo.file = PhotoFile::Project(Box::new(editing));
                     }
                     // Nothing was edited yet, so nothing is lost without a project.
@@ -545,10 +566,20 @@ impl State {
                     PhotoFile::Project(editing) => editing.save_at(place),
                 }
             }
-            Event::ExposureMoved(steps) => self.editing_mut()?.move_exposure(steps),
+            Event::NumberMoved(number, place) => self.editing_mut()?.move_number(number, place),
             Event::AdjustmentFinished => self.editing_mut()?.finish(),
-            Event::ExposureTyped(text) => self.editing_mut()?.type_exposure(text),
-            Event::ExposureEntered => self.editing_mut()?.enter_typed(),
+            Event::NumberTyped(number, text) => self.editing_mut()?.type_number(number, text),
+            Event::NumberEntered => self.editing_mut()?.enter_typed(),
+            Event::HotPixelsFixed(enabled) => {
+                self.change(|editing| editing.fix_hot_pixels(enabled))?;
+            }
+            Event::AsShotChosen => self.change(Editing::use_as_shot)?,
+            Event::PickerToggled => self.editing_mut()?.toggle_picker(),
+            Event::PlacePicked(place) => {
+                let developed = self.photo.as_ref()?.developed.as_ref()?;
+                let light = developed.stage.neutral_light(place);
+                self.change(|editing| editing.pick(light))?;
+            }
             Event::StripPressed(visible) => self.press_strip(visible)?,
             Event::StripHeld(visible, seconds) => self.hold_strip(visible, seconds)?,
             Event::StripReleased(visible) => {
@@ -637,6 +668,57 @@ impl State {
             .chain(save)
             .chain(photo.next_previews(room, now))
             .collect()
+    }
+
+    /// The sensor stage was made again, and `last` is what was kept of it before. In the bar, the warnings about it are
+    /// brought up to date. Those about noise are not added there while the user works: the controls that they
+    /// concern have a note ([`noise_note`](Self::noise_note)), and a bar that comes and goes would move the photo.
+    fn update_warnings(&mut self, last: Option<Arc<KeptStage>>) {
+        let developed = self
+            .photo
+            .as_ref()
+            .and_then(|photo| photo.developed.as_ref());
+        let (Some(last), Some(developed)) = (last, developed) else {
+            return;
+        };
+        let (last, now) = (last.warnings(), developed.stage.warnings());
+        if last == now {
+            return;
+        }
+        let is_about_method = |warning: &Warning| matches!(warning, Warning::OtherLayout(_));
+        let is_shown = |warning: &Warning| self.warnings.contains(&warning.to_string());
+        let has_noise = last
+            .iter()
+            .any(|one| !is_about_method(one) && is_shown(one));
+        let add = now.iter().filter(|warning| {
+            if last.contains(warning) {
+                is_shown(warning)
+            } else {
+                is_about_method(warning) || has_noise
+            }
+        });
+        let add: Vec<String> = add.map(ToString::to_string).collect();
+        let old: Vec<String> = last.iter().map(ToString::to_string).collect();
+        self.warnings.retain(|warning| !old.contains(warning));
+        self.warnings.extend(add);
+    }
+
+    /// What to say beside the controls that depend on the photo's noise, if they have no effect.
+    pub fn noise_note(&self) -> Option<&'static str> {
+        let developed = self.photo.as_ref()?.developed.as_ref()?;
+        developed
+            .stage
+            .warnings()
+            .iter()
+            .find_map(|warning| match warning {
+                Warning::UnknownNoise(_) => {
+                    Some("The noise in this photo cannot be measured, so this has no effect.")
+                }
+                Warning::StepsForOtherLayout(_) => {
+                    Some("This photo's sensor is not an X-Trans one, so this has no effect.")
+                }
+                Warning::OtherLayout(_) => None,
+            })
     }
 
     /// The open photo, if it is the one with this number.
@@ -819,7 +901,8 @@ impl State {
                 (PhotoFile::Raw(Box::new(raw)), state)
             }
             Source::Project { project, state } => {
-                let editing = Editing::new(project, state.clone(), selected(&state));
+                let as_shot = light_as_shot(&opened.sensor);
+                let editing = Editing::new(project, state.clone(), as_shot, selected(&state));
                 (PhotoFile::Project(Box::new(editing)), state)
             }
         };
@@ -880,11 +963,16 @@ impl State {
             let pictures: Vec<_> = developed.previews.pictures().cloned().collect();
             let (full, zoom) = (developed.full(), photo.zoom);
             let can_move = zoom.can_move(full, physical_room(self.room, self.scale));
+            let is_picking = self
+                .editing()
+                .is_some_and(|editing| editing.picker().is_some());
             (!pictures.is_empty()).then_some(ShownPhoto {
                 pictures,
                 full,
                 zoom,
                 can_move,
+                scale: self.scale,
+                is_picking,
             })
         });
         shown.map_or_else(
@@ -1109,15 +1197,6 @@ impl Developed {
         (self.finished.width() as u32, self.finished.height() as u32)
     }
 
-    /// Keeps this of the sensor stage from now on, and gives what there is to tell the user that the last did not.
-    fn take_stage(&mut self, stage: Arc<KeptStage>) -> Vec<String> {
-        let last = std::mem::replace(&mut self.stage, stage);
-        let known = warnings_of(&last);
-        let mut warnings = warnings_of(&self.stage);
-        warnings.retain(|warning| !known.contains(warning));
-        warnings
-    }
-
     /// How much memory is left for reduced images, in bytes, if everything kept for the photo may take `most`.
     fn room_for_reduced(&self, sensor: &SensorValues, most: usize) -> usize {
         let pictures = self
@@ -1128,6 +1207,12 @@ impl Developed {
         let others = sensor.bytes() + images + self.steps.bytes();
         most.saturating_sub(others + pictures.sum::<usize>())
     }
+}
+
+/// The light that the camera found, if its levels suit any.
+fn light_as_shot(sensor: &SensorValues) -> Option<Light> {
+    let calibration = sensor.calibration();
+    Light::from_levels(&calibration.white_balance, &calibration.colors)
 }
 
 /// What developing a photo gave to tell the user.
@@ -1311,6 +1396,16 @@ pub(crate) mod tests {
         state.handle(Event::Developed(id, finished(work, 600, 400)));
         assert!(reduce(&mut state)?.is_empty());
         Ok((state, id))
+    }
+
+    /// The exposure of the selected edit, in stops.
+    fn exposure(state: &State) -> Option<f32> {
+        state.editing()?.value(Number::Exposure)
+    }
+
+    /// What the field for it shows.
+    fn exposure_text(state: &State) -> Option<String> {
+        Some(state.editing()?.text(Number::Exposure))
     }
 
     /// The size of the picture shown, and the size it is drawn at.
@@ -1579,6 +1674,7 @@ pub(crate) mod tests {
 
     mod previews;
     mod projects;
+    mod sensor_stage;
     mod strip;
     mod zoom;
 }

@@ -12,12 +12,14 @@ use std::sync::Arc;
 use crate::color::{fit_to_srgb, srgb_from_oklab, to_oklab};
 use crate::develop::{SensorStage, Warning, camera_colors, finish, retint};
 use crate::edit::{EditChain, EditKind};
-use crate::error::Abandoned;
+use crate::error::{Abandoned, PickError};
 use crate::image::{Image, LinearCamera, LinearSrgb, Oklab};
+use crate::neutral;
 use crate::part::Part;
 use crate::reduce::{average_as, fitted_size, reduce_as};
 use crate::sensor::{Calibration, SensorValues, Turn};
 use crate::state::Step;
+use crate::white_balance::ChosenLight;
 use crate::workers::Workers;
 
 /// What the sensor stage gives at full size, kept so that a change to an edit does not need that stage again.
@@ -78,6 +80,33 @@ impl KeptStage {
             ..*settings
         };
         same_light == self.settings
+    }
+
+    /// The light that makes the photo neutral around this column and row of the finished image: on average over a square of
+    /// 25 x 25 pixels, as far as the photo has them, and without those that are blown out.
+    ///
+    /// It looks at the camera colors without any white balance, so the one that is set makes no real difference. No
+    /// edit does either.
+    ///
+    /// # Errors
+    ///
+    /// When most of the square is blown out, it is too dark, or no light that can be chosen makes it neutral.
+    pub fn neutral_light(&self, (column, row): (usize, usize)) -> Result<ChosenLight, PickError> {
+        let size = (self.image.width(), self.image.height());
+        let picked = Part {
+            left: column.min(size.0 - 1),
+            top: row.min(size.1 - 1),
+            width: 1,
+            height: 1,
+        };
+        let square = picked.widened(neutral::REACH, size);
+        let (_, square) = before_turn(self.calibration.turn, size, &square);
+        let amplified = (self.settings.white_balance).amplification(&self.calibration);
+        let rows = self.camera.pixels().chunks_exact(self.camera.width());
+        let rows = rows.skip(square.top).take(square.height);
+        let pixels = rows.flat_map(|row| &row[square.left..square.right()]);
+        let recorded = pixels.map(|pixel| std::array::from_fn(|at| pixel[at] / amplified[at]));
+        neutral::neutral_light(recorded, &self.calibration.colors)
     }
 
     /// The finished image with these edits, at full size and in the colors that an export has.
@@ -562,7 +591,6 @@ mod tests {
     use crate::sensor::tests::{calibration, x_trans};
     use crate::sharpening::{Sharpening, SharpeningSettings};
     use crate::tone_curve::ToneCurve;
-    use crate::white_balance::ChosenLight;
     use crate::workers::AbandonSwitch;
 
     const SIZE: (usize, usize) = (30, 20);
@@ -664,6 +692,92 @@ mod tests {
             assert_eq!(finished, fit_to_srgb(edited, &workers)?);
             assert_eq!(stage.bytes(), 2 * 90 * 60 * 12);
         }
+        Ok(())
+    }
+
+    /// Where the photo of [`with_gray`] is gray, as columns and rows.
+    const GRAY: [std::ops::Range<usize>; 2] = [50..90, 0..40];
+
+    /// A photo of 90 x 60 pixels in strong colors, but for a gray square in its top right corner. The left part of the
+    /// gray is blown out up to this column.
+    fn with_gray(turn: Turn, blown: usize) -> Result<SensorValues, crate::SensorError> {
+        let plain = sensor(turn)?;
+        let (width, height) = (plain.width(), plain.crop().height);
+        let calibration = *plain.calibration();
+        let values = (0..width * height).map(|at| {
+            let (row, column) = (at / width, at % width);
+            let color = calibration.layout.color(row, column) as usize;
+            // Where that is once the photo is upright.
+            let (x, y) = match turn {
+                Turn::None => (column, row),
+                Turn::Half => (width - 1 - column, height - 1 - row),
+                Turn::Clockwise => (height - 1 - row, column),
+                Turn::Counterclockwise => (row, width - 1 - column),
+            };
+            if !GRAY[0].contains(&x) || !GRAY[1].contains(&y) {
+                [5000, 1500, 1800][color]
+            } else if x < blown {
+                9000
+            } else {
+                // Gray in a warmer light than daylight, which is not the one that the camera found.
+                [4000, 3400, 2650][color]
+            }
+        });
+        SensorValues::new(values.collect(), width, plain.crop(), calibration)
+    }
+
+    #[test]
+    fn test_neutral_light_makes_the_picked_place_neutral_however_the_photo_is_turned()
+    -> Result<(), Box<dyn Error>> {
+        let workers = Workers::all();
+        for turn in [
+            Turn::None,
+            Turn::Half,
+            Turn::Clockwise,
+            Turn::Counterclockwise,
+        ] {
+            let sensor = with_gray(turn, 0)?;
+            let as_shot = KeptStage::develop(&sensor, &settings()?, &workers)?;
+            // The middle, the photo's corner, and as far out as a whole square of 25 pixels still fits in the gray.
+            for at in [(70, 20), (89, 0), (64, 25)] {
+                let light = as_shot.neutral_light(at)?;
+                let picked = SensorStage {
+                    white_balance: WhiteBalanceSetting::Light(light),
+                    ..settings()?
+                };
+                let stage = KeptStage::develop(&sensor, &picked, &workers)?;
+                // In Oklab, a gray has no chroma.
+                let [_, a, b] = stage.image.pixels()[20 * 90 + 70];
+                assert!(a.hypot(b) < 2e-3, "{turn:?}, {at:?}, {light:?}: {a}, {b}");
+                // Another white balance does not change what the same place gives.
+                let again = stage.neutral_light(at)?.light();
+                assert!((again.temperature - light.light().temperature).abs() <= 2.0);
+                assert!((again.tint - light.light().tint).abs() <= 0.11);
+            }
+            // Three columns or rows of the strong color beside it change the average.
+            let middle = as_shot.neutral_light((70, 20))?.light();
+            for at in [(59, 20), (70, 30)] {
+                let found = as_shot.neutral_light(at).map(ChosenLight::light);
+                let is_other =
+                    found.is_ok_and(|light| (light.temperature - middle.temperature).abs() > 50.0);
+                assert!(is_other, "{turn:?}, {at:?}: {found:?}, {middle:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_neutral_light_leaves_out_what_is_blown() -> Result<(), Box<dyn Error>> {
+        let pick = |blown, at| -> Result<_, Box<dyn Error>> {
+            let sensor = with_gray(Turn::None, blown)?;
+            let stage = KeptStage::develop(&sensor, &settings()?, &Workers::all())?;
+            Ok(stage.neutral_light(at))
+        };
+        let light = pick(0, (76, 13))??.light();
+        // Some columns of the square are blown. Right beside them, demosaicing mixes in a little of it.
+        let beside = pick(68, (76, 13))??.light();
+        assert!((beside.temperature / light.temperature - 1.0).abs() < 0.03);
+        assert_eq!(pick(80, (76, 13))?, Err(PickError::BlownOut));
         Ok(())
     }
 

@@ -24,13 +24,13 @@ The strip under the photo shows how it is made, from left to right. First comes 
 then every edit, in the order in which they are applied. The order matters: sharpening before a tone curve does not look the same as after it.
 Each step has a picture of the photo as it is after that step. The pictures are updated when you finish a change.
 
-Click a step to select it. Its controls then appear beside the photo. The sensor stage has none yet. Without a project, you can look at
+Click a step to select it. Its controls then appear beside the photo. Without a project, you can look at
 the steps, but not change them.
 
 - **Add edit…**, after the last step – adds an edit at the end:
   - **Exposure**: starts at 0, and so changes nothing yet.
   - **Tone curve**: starts as a straight line, which changes nothing. Its curve cannot be changed in the window yet.
-  - **Sharpening**: sharpens with the [default settings](presets.md#sharpening), which cannot be changed in the window yet.
+  - **Sharpening**: sharpens with the [default settings](#sharpening), which you can then change.
 - **Moving an edit** – drag it to another place. A line shows where it will land. In a long strip, hold it at the left or right end to
   scroll. Press Escape before you let go to leave it where it was. The sensor stage always stays first.
 - **Enabled** (default on), beside the photo – turn it off to see the photo without the selected edit. The edit stays in the strip, marked
@@ -40,12 +40,24 @@ the steps, but not change them.
 ## Undo
 
 **Undo** (Cmd+Z) takes back your last change, and **Redo** (Shift+Cmd+Z) makes it again. Both are also in the **Edit** menu. Each
-change counts as one: a slider moved and let go, a number entered, or an edit added, moved, removed, or turned on or off. Cahun
+change counts as one: a slider moved and let go, a number entered, a gray place picked, or an edit added, moved, removed, or turned on or off. Cahun
 selects the step that changes.
 
 - You can go back to how the photo was when you opened it. Once you close it, its earlier changes can no longer be undone.
 - If you make another change after undoing, what you undid cannot be redone.
 - If you have typed a number and not pressed Return, **Undo** drops the number first.
+
+## Changing numbers
+
+Every setting that is a number has two controls, which appear beside the photo when its step is selected in [the strip](#the-strip):
+
+- **The slider** – moves in the steps that the tables below give. The photo changes as you move it.
+- **The field** – takes any number in the setting's range, also one between the slider's steps, such as 0.25. Press Return to apply it,
+  or Escape to drop it. If a number is not allowed, Cahun says what is, and the setting stays as it was.
+
+While you move a slider, Cahun shows a quick version of the photo, which can be a little coarser. When you let go, it is replaced within
+about a second by one that looks as the exported photo will. Fine detail and small bright spots may change slightly then. To see fine detail
+as it will be while you move a slider, [zoom](README.md#zoom-menu) to 100%.
 
 ## Exposure
 
@@ -54,15 +66,68 @@ Highlights that show as plain white may still have detail in the raw file, and l
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| **Exposure**, slider | -5 – 5 stops | 0 stops | Moves in steps of 1/3 stop. The photo changes as you move it. |
-| **Exposure**, field | -5 – 5 stops | 0 stops | Takes an exact number, such as 0.25. Press Return to apply it, or Escape to drop it. |
+| **Exposure** | -5 – 5 stops | 0 stops | How much brighter the photo becomes. The slider moves in steps of 1/3 stop. |
 
-While you move a control, Cahun shows a quick version of the photo, which can be a little coarser. When you let go, it is replaced within
-about a second by one that looks as the exported photo will. Fine detail and small bright spots may change slightly then. To see fine detail
-as it will be while you move a control, [zoom](README.md#zoom-menu) to 100%.
+## Sensor stage
 
-The control is for the exposure edit that is selected in [the strip](#the-strip). To change the exposure of a project that has no such edit, add
-one.
+How the raw file is turned into a picture, before any edit. Select **Sensor stage** in [the strip](#the-strip) to change it.
+
+### White balance
+
+Sets which light counts as white, and so how warm or cool the photo looks. A photo starts with the
+[white balance](glossary.md#white-balance) the camera chose, unless a preset set another. The heading then says **White balance: as shot**, and the numbers
+show what the camera chose.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Temperature** | 2000 – 15000 K | as shot | The [color temperature](glossary.md#color-temperature) of the light in the scene. Higher numbers make the photo warmer, and lower ones cooler. The slider moves by 10 K at the low end and by more toward the high end, so that each step looks about the same. |
+| **Tint** | -100 – 100 | as shot | Positive numbers shift the photo toward magenta, and negative ones toward green. The slider moves in steps of 1. |
+
+- **Pick a gray place** – finds the numbers for you. Press it, and then click something in the photo that should be gray or white.
+  - Cahun averages a square of 25 x 25 of the photo's pixels around the place, so choose one of a single color. Zoom in to
+    hit something small.
+  - Avoid places that are blown out, nearly black or colored. If Cahun cannot use a place, it says why and changes nothing, and you can click
+    another.
+  - You can still drag the photo to move it. To stop without picking, press Escape or the button again.
+- **As shot** – goes back to exactly what the camera chose.
+
+The camera's numbers can be outside the ranges above. If you change one of the two then, the other goes to the nearest number that is
+allowed.
+
+### Hot pixels
+
+- **Fix hot pixels** (default on) – finds [hot pixels](glossary.md#hot-pixel), which show as bright dots, and gives each one a value from the
+  pixels of its color around it. Turn it off if it removes a real point of light, such as a faint star.
+
+### Noise reduction
+
+Makes the [noise](glossary.md#noise) of a photo weaker, which helps most at high ISO. Judge it at [100% zoom](README.md#zoom-menu).
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Noise reduction** | 0 – 1 | 0 | How much noise to remove. Higher numbers also soften fine detail. The slider moves in steps of 0.01. |
+
+The photo follows this slider more slowly than the others, about twice a second on a fast Mac. Until the newest amount shows, you see **Updating the photo…**.
+
+Fixing hot pixels and reducing noise work only on photos from X-Trans sensors whose noise can be measured. If they have no effect on a photo, a note
+under each control says why.
+
+## Sharpening
+
+[Sharpens](glossary.md#sharpening) a photo by making its detail stand out more, from the finest lines to larger shapes. It changes
+how bright detail is, and keeps its hue.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Amount** | 0 – 8 | 1.75 | How much detail is strengthened. At 0 the photo is left as it was. |
+| **Detail size** | 0 – 3 | 0.5 | The size of detail that is strengthened most. 0 is the finest, and each step of 1 doubles the size. |
+| **Noise threshold** | 0 – 8 | 2 | How faint detail must be to be left alone. Higher numbers keep noise from being sharpened, but also leave out faint texture. |
+| **Detail limit** | 0.5 – 20 | 8 | How much the strongest detail can gain. Lower numbers keep edges from getting bright or dark outlines. |
+
+- The sliders move in steps of 0.05, and that of **Detail limit** in steps of 0.1.
+- Judge sharpening at [100% zoom](README.md#zoom-menu). At other sizes, the finest detail does not show.
+- The threshold is the same for every photo. At high ISO, raise it or add [noise reduction](#noise-reduction).
+- Put sharpening after a [tone curve](presets.md#tone-curve), which changes how strong detail is.
 
 ## Saving
 

@@ -4,7 +4,11 @@ use super::*;
 
 /// Lets the exposure go at this number of steps, and gives the work that follows.
 fn adjust(state: &mut State, steps: f32) -> Vec<Action> {
-    assert!(state.handle(Event::ExposureMoved(steps)).is_none());
+    assert!(
+        state
+            .handle(Event::NumberMoved(Number::Exposure, steps))
+            .is_none()
+    );
     assert!(state.handle(Event::AdjustmentFinished).is_none());
     due(state)
 }
@@ -22,8 +26,8 @@ fn save_in(actions: Vec<Action>) -> Option<Save> {
 
 /// The exposure in this state, in steps.
 fn steps(state: &PhotoState) -> Option<f32> {
-    let editing = Editing::new(Arc::new(NoProject("")), state.clone(), Step::Edit(0));
-    editing.exposure().map(|stops| stops * 3.0)
+    let editing = Editing::new(Arc::new(NoProject("")), state.clone(), None, Step::Edit(0));
+    editing.value(Number::Exposure).map(|stops| stops * 3.0)
 }
 
 /// A window with the project `a.cahun` open and developed.
@@ -129,8 +133,8 @@ fn test_opening_a_project_writes_nothing() -> Result<(), Box<dyn StdError>> {
     for event in [
         Event::Save,
         Event::AdjustmentFinished,
-        Event::ExposureEntered,
-        Event::ExposureMoved(0.0),
+        Event::NumberEntered,
+        Event::NumberMoved(Number::Exposure, 0.0),
         Event::AdjustmentFinished,
     ] {
         state.handle(event);
@@ -210,7 +214,7 @@ fn test_quitting_waits_for_the_last_save() -> Result<(), Box<dyn StdError>> {
     ] {
         let (mut state, id) = with_project()?;
         // Neither let go nor saved yet.
-        state.handle(Event::ExposureMoved(4.0));
+        state.handle(Event::NumberMoved(Number::Exposure, 4.0));
         let mut save = None;
         for ask in asks {
             assert!(state.handle(ask).is_none());
@@ -235,14 +239,14 @@ fn test_quitting_waits_for_the_last_save() -> Result<(), Box<dyn StdError>> {
 #[test]
 fn test_quitting_keeps_a_value_that_was_typed() -> Result<(), Box<dyn StdError>> {
     let (mut state, _) = with_project()?;
-    state.handle(Event::ExposureTyped("1".to_owned()));
+    state.handle(Event::NumberTyped(Number::Exposure, "1".to_owned()));
     assert!(due(&mut state).is_empty());
     assert!(state.handle(Event::QuitAsked).is_none());
     let save = save_in(due(&mut state)).ok_or("no save")?;
     assert_eq!(steps(&save.state), Some(3.0));
     // One that is not allowed holds nothing up.
     let (mut state, _) = with_project()?;
-    state.handle(Event::ExposureTyped("9".to_owned()));
+    state.handle(Event::NumberTyped(Number::Exposure, "9".to_owned()));
     let answer = state.handle(Event::QuitAsked);
     assert!(matches!(answer, Some(Action::AnswerQuit(true))));
     Ok(())
@@ -377,7 +381,7 @@ fn test_somebody_else_s_change_is_not_replaced_without_asking() -> Result<(), Bo
 #[test]
 fn test_opening_another_photo_waits_for_the_last_save() -> Result<(), Box<dyn StdError>> {
     let (mut state, first) = with_project()?;
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let second = open(&mut state, "b.raf")?;
     assert!(
         state
@@ -455,7 +459,7 @@ fn test_chain_without_exposure_has_no_control_and_no_error() -> Result<(), Box<d
     let id = open(&mut state, "a.cahun")?;
     let photo = project_photo("a.cahun", PhotoState::default())?;
     state.handle(Event::Read(id, Ok(photo)));
-    assert_eq!(state.editing().and_then(Editing::exposure), None);
+    assert_eq!(exposure(&state), None);
     assert!(adjust(&mut state, 1.0).is_empty());
     assert!(state.error().is_none() && state.warnings().is_empty());
     Ok(())

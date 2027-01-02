@@ -4,7 +4,7 @@
 - **Decided by:** Chris Paro
 - **Date:** 2026-12-27
 - **Issue:** —
-- **Architecture:** [Sensor stage](../architecture/editing.md#sensor-stage)
+- **Architecture:** [Sensor stage](../architecture/sensor-stage.md#sensor-stage)
 
 ## Context
 

@@ -51,12 +51,12 @@ fn steps(look: &Look) -> Option<f32> {
 #[test]
 fn test_moving_control_shows_quick_previews() -> Result<(), Box<dyn StdError>> {
     let (mut state, _) = with_project()?;
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let first = quick_in(due(&mut state)).ok_or("no quick preview")?;
     assert_eq!(first.2.selected, Step::Edit(0));
     assert_eq!(first.2.view.size, (6, 4));
     for steps in [2.0, 3.0] {
-        state.handle(Event::ExposureMoved(steps));
+        state.handle(Event::NumberMoved(Number::Exposure, steps));
         assert!(due(&mut state).is_empty());
     }
     let next = make_quick(&mut state, first, Duration::from_millis(500))?;
@@ -82,12 +82,12 @@ fn test_moving_control_shows_quick_previews() -> Result<(), Box<dyn StdError>> {
 #[test]
 fn test_late_previews_never_replace_a_newer_one() -> Result<(), Box<dyn StdError>> {
     let (mut state, id) = with_project()?;
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     state.handle(Event::AdjustmentFinished);
     let Some(Action::MakeExact(_, late, work, _)) = due(&mut state).pop() else {
         return Err("no exact preview".into());
     };
-    state.handle(Event::ExposureMoved(2.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 2.0));
     let quick = quick_in(due(&mut state)).ok_or("no quick preview")?;
     make_quick(&mut state, quick, Duration::ZERO)?;
     let before = shown(&state);
@@ -107,7 +107,7 @@ fn test_late_previews_never_replace_a_newer_one() -> Result<(), Box<dyn StdError
 #[test]
 fn test_quick_preview_of_a_closed_photo_is_dropped() -> Result<(), Box<dyn StdError>> {
     let (mut state, first) = with_project()?;
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let late = quick_in(due(&mut state)).ok_or("no quick preview")?;
     let second = open(&mut state, "b.raf")?;
     state.handle(Event::Read(second, Ok(raw_photo()?)));
@@ -144,7 +144,7 @@ fn test_starting_a_project_and_saving_elsewhere_keep_the_preview() -> Result<(),
     assert!(before.is_some() && shown(&state).is_some());
     assert!(reduce_with(&mut state, late)?.is_empty());
 
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let quick = quick_in(due(&mut state)).ok_or("no quick preview")?;
     state.handle(Event::PlaceChosen(id, Some("b.cahun".into())));
     assert!(matches!(due(&mut state).as_slice(), [Action::Save(..)]));
@@ -164,13 +164,13 @@ fn test_starting_a_project_and_saving_elsewhere_keep_the_preview() -> Result<(),
 #[test]
 fn test_failed_quick_preview_changes_nothing() -> Result<(), Box<dyn StdError>> {
     let (mut state, _) = with_project()?;
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let (id, ticket, _) = quick_in(due(&mut state)).ok_or("no quick preview")?;
     let before = shown(&state);
     state.handle(Event::QuickMade(id, ticket, None, Instant::now()));
     assert!(due(&mut state).is_empty());
     assert_eq!(shown(&state), before);
-    state.handle(Event::ExposureMoved(2.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 2.0));
     assert!(quick_in(due(&mut state)).is_some());
     Ok(())
 }
@@ -178,7 +178,7 @@ fn test_failed_quick_preview_changes_nothing() -> Result<(), Box<dyn StdError>> 
 #[test]
 fn test_everything_kept_for_a_long_chain_stays_within_the_limit() -> Result<(), Box<dyn StdError>> {
     let (mut state, _) = with_project()?;
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let (_, _, mut work) = quick_in(due(&mut state)).ok_or("no quick preview")?;
     let mut edits = work.look.chain.edits.clone();
     while edits.len() < 40 {

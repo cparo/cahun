@@ -20,14 +20,14 @@ The algorithms approved for in-house use under this policy, each with its eviden
   person with open questions on two patents ([ADR-0030](../adrs/0030-x-trans-files-are-demosaiced-with-markesteijn-s.md),
   [evidence](../research/x-trans-demosaicing-patents.md)).
 - Noise reduction by a weighted average of nearby sensor values of the same color, with the noise level set by
-  each pixel's own value, under the rules in [Noise reduction](editing.md#noise-reduction): approved by a person with open
+  each pixel's own value, under the rules in [Noise reduction](sensor-stage.md#noise-reduction): approved by a person with open
   questions on four patents ([ADR-0042](../adrs/0042-cahun-may-include-same-color-noise-reduction-with.md),
   [ADR-0101](../adrs/0101-noise-reduction-stays-approved-with-noise-measured.md),
   evidence on [the design](../research/noise-reduction-design-patents.md) and
   [three later patents](../research/hot-pixel-patents.md)). Patch averaging, block matching, wavelets and an
   extra pass for color blotches are not included.
 - Finding hot pixels in the photo itself and replacing them with a same-color median, under the rules in
-  [Hot pixels](editing.md#hot-pixels): approved by a person with open questions on five patents
+  [Hot pixels](sensor-stage.md#hot-pixels): approved by a person with open questions on five patents
   ([ADR-0102](../adrs/0102-cahun-may-include-the-hot-pixel-fix-with-the.md),
   [evidence](../research/hot-pixel-patents.md)). The pending US application related to EP 4,241,438 must be read
   again before the first release that includes it (#95).

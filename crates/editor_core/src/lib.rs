@@ -13,6 +13,7 @@
 //! - [`noise_reduction`]: the noise reduction step of the sensor stage.
 //! - `noise`: how strong a photo's noise is.
 //! - [`white_balance`]: the light that the sensor stage makes neutral.
+//! - `neutral`: the picker, which finds the light that makes a place neutral.
 //! - [`exposure`]: the exposure edit.
 //! - [`tone_curve`]: the tone curve edit.
 //! - [`sharpening`]: the sharpening edit.
@@ -32,7 +33,7 @@
 //! - [`image`]: color images, whose type states their color space.
 //! - [`part`]: a rectangle of an image's pixels.
 //! - [`color`]: color spaces and the conversions between them.
-//! - `error`: why sensor values or edit settings can be unusable, and that work was abandoned.
+//! - `error`: why sensor values, edit settings or a picked place can be unusable, and that work was abandoned.
 
 #![forbid(unsafe_code)]
 
@@ -50,6 +51,7 @@ pub mod image;
 mod markesteijn;
 pub mod metadata;
 mod near_black;
+mod neutral;
 mod noise;
 pub mod noise_reduction;
 pub mod part;
@@ -65,4 +67,4 @@ pub mod white_balance;
 pub mod workers;
 mod x_trans;
 
-pub use error::{Abandoned, CurveError, EditError, SensorError};
+pub use error::{Abandoned, CurveError, EditError, PickError, SensorError};

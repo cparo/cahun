@@ -100,6 +100,20 @@ impl CurveError {
     }
 }
 
+/// Why a place that the user picked gives no white balance. Its text is for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum PickError {
+    /// Most of it is blown out.
+    #[error("that place is blown out, so its color is not known")]
+    BlownOut,
+    /// It is nearly black.
+    #[error("that place is too dark to tell its color")]
+    Dark,
+    /// No temperature and tint that can be set make it neutral.
+    #[error("no temperature and tint make that place neutral")]
+    NoLight,
+}
+
 /// Why sensor values, or the description of them, cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SensorError {

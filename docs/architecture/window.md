@@ -13,6 +13,24 @@ beside the photo. A step is the sensor stage or one edit.
 
 ([ADR-0059](../adrs/0059-the-window-shows-the-edit-chain-as-a-strip-of.md))
 
+## Controls of numbers
+
+Every setting that is a number must have a slider and a field. `editor_ui::numbers` must say for each what it is called, how its slider
+is divided, and where it is in the photo's state. Moving, typing, refusing, undoing and saving must be the same code for all.
+
+- Ranges and defaults must come from `editor_core`.
+- A field must take every number that is allowed, also one between the slider's steps. Any other text must be refused with the allowed
+  range under the slider, and leave the setting as it was.
+- The temperature slider must be even in mired (a million divided by the temperature), in steps of 2.5 mired rounded to 10 K.
+- Showing a value must never change it. A white balance "as shot" must stay so until the user changes one of its numbers, picks a
+  place, or undoes to another. "As shot" must be a button that goes back to it.
+- When the user changes the temperature or the tint of a white balance as shot, the other must become the number shown, or the closest
+  that is allowed.
+- A note beside a control must say so if the control has no effect on this photo. While the user works, the bar above the photo must not
+  gain a warning that such a note gives. A warning already there must be kept up to date.
+
+([ADR-0140](../adrs/0140-every-number-has-one-kind-of-control-and-the.md))
+
 ## Opening a photo
 
 The window must hold one photo at a time, from a raw file or a project. Opening another must close the first. A photo can be
@@ -119,11 +137,12 @@ selected step, and right of it the finished image.
 
 ## Undo
 
-Each finished adjustment must be one undo step: a control dragged and released, a value typed, or an edit added, moved, removed,
+Each finished adjustment must be one undo step: a control dragged and released, a value typed, a switch
+turned, a neutral place picked, "As shot" chosen, or an edit added, moved, removed,
 skipped or enabled again.
 
 - Undo and redo must cover the sensor stage as well as the chain, and select the step they change.
-- Selecting a step, zooming and moving the wipe must not be undo steps.
+- Selecting a step, zooming, moving the wipe, and taking up or leaving the picker must not be undo steps.
 - The history must last until the photo is closed. Saving and exporting must not clear it, and a project must not hold it.
 - [Restoring a snapshot](projects.md#snapshots) must be one undo step, and so must
   [applying a preset](presets.md#applying-a-preset-to-an-open-project).

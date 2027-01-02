@@ -4,7 +4,7 @@
 - **Decided by:** Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #44
-- **Architecture:** [White balance](../architecture/editing.md#white-balance)
+- **Architecture:** [White balance](../architecture/sensor-stage.md#white-balance)
 
 ## Context
 

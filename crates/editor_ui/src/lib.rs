@@ -6,6 +6,7 @@
 //! - `editing`: the open project's edits, what can be undone, and when to save them.
 //! - `history`: what the user can undo and redo.
 //! - `kinds`: what each kind of edit is called, and which can be added.
+//! - `numbers`: the settings that are numbers, and how their sliders and fields show them.
 //! - `strip`: where the steps are in the strip under the photo, and what the pointer does to them.
 //! - `previews`: which preview to calculate next, and which to show.
 //! - `zoom`: how large the photo is shown, and where it is in its area.
@@ -34,6 +35,7 @@ mod error;
 mod files;
 mod history;
 mod kinds;
+mod numbers;
 mod photo_texture;
 mod photo_view;
 mod picture;

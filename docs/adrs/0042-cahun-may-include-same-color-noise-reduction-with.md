@@ -4,7 +4,7 @@
 - **Decided by:** Chris Paro
 - **Date:** 2026-12-28
 - **Issue:** #57
-- **Architecture:** [Noise reduction](../architecture/editing.md#noise-reduction)
+- **Architecture:** [Noise reduction](../architecture/sensor-stage.md#noise-reduction)
 
 ## Context
 

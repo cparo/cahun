@@ -199,6 +199,20 @@ pub struct Place {
 }
 
 impl Place {
+    /// The column and row of the photo, whose full size is `full`, at the middle of this pixel of the area. `None` beside
+    /// the photo.
+    pub fn photo_pixel(&self, (x, y): (i64, i64), full: Size) -> Option<(usize, usize)> {
+        let line = |at: i64, side: u32, full: u32| {
+            let (side, full) = (i64::from(side), i64::from(full));
+            let is_inside = (0..side).contains(&at);
+            is_inside.then(|| ((2 * at + 1) * full / (2 * side)) as usize)
+        };
+        Some((
+            line(x - self.corner.0, self.size.0, full.0)?,
+            line(y - self.corner.1, self.size.1, full.1)?,
+        ))
+    }
+
     /// The part that is visible of a picture of the whole photo that has this size, if it is drawn here in an area of
     /// the size `room`, or up to `beyond` pixels outside it. `None` if nothing is.
     pub fn visible(&self, picture: Size, room: Size, beyond: i64) -> Option<Part> {
@@ -270,6 +284,38 @@ mod tests {
         ] {
             assert_eq!(at(level).place((99, 50), ROOM), Place { corner, size });
         }
+    }
+
+    #[test]
+    fn test_photo_pixel_finds_the_place_at_every_level() {
+        for (level, at, expected) in [
+            // Four of the photo's pixels for each of the area's.
+            (Level::Fit, (1, 0), Some((2, 2))),
+            (Level::Fit, (1500, 999), Some((5998, 3998))),
+            (Level::Fit, (0, 500), None),
+            (Level::Fit, (1501, 500), None),
+            (Level::Half, (0, 0), Some((1499, 1001))),
+            (Level::Full, (0, 0), Some((2249, 1500))),
+            (Level::Full, (1500, 999), Some((3749, 2499))),
+            (Level::Double, (0, 0), Some((2624, 1750))),
+            (Level::Double, (1, 1), Some((2625, 1750))),
+            (Level::Quadruple, (0, 3), Some((2812, 1875))),
+            (Level::Quadruple, (3, 4), Some((2813, 1876))),
+        ] {
+            let place = at_level_place(level);
+            assert_eq!(place.photo_pixel(at, FULL), expected, "{level:?}, {at:?}");
+        }
+        // Reduced to half, an odd side is rounded up, and its last pixel is still inside.
+        let mut zoom = Zoom::default();
+        zoom.zoom_to(Level::Half, (99, 51), ROOM);
+        let place = zoom.place((99, 51), ROOM);
+        let last = (place.corner.0 + 49, place.corner.1 + 25);
+        assert_eq!(place.photo_pixel(last, (99, 51)), Some((98, 50)));
+    }
+
+    /// Where the photo is at this level, seen from its middle.
+    fn at_level_place(level: Level) -> Place {
+        at(level).place(FULL, ROOM)
     }
 
     #[test]
