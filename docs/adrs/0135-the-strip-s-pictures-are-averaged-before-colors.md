@@ -1,7 +1,7 @@
 # ADR-0135 — The strip's pictures are averaged before colors are limited and drawn with Cahun's own GPU code
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #117
 - **Architecture:** [Step pictures, histogram and wipe](../architecture/preview.md#step-pictures-histogram-and-wipe)

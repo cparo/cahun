@@ -1,7 +1,7 @@
 # ADR-0137 — A zoomed quick preview calculates only the visible part with the margin that each edit states
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #116
 - **Architecture:** [Zoom](../architecture/preview.md#zoom)
