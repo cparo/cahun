@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use iced::event::Status;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::{Element, Size, Subscription, Task, Theme, window};
@@ -11,7 +12,9 @@ use iced::{Element, Size, Subscription, Task, Theme, window};
 use crate::error::WindowError;
 use crate::files::Files;
 use crate::state::{Action, Event, State};
+use crate::strip_view;
 use crate::system::{Request, Requests, System};
+use crate::typing::{is_typing, meant};
 use crate::view::view;
 use crate::work;
 
@@ -22,6 +25,8 @@ pub enum Message {
     Appeared(window::Id),
     /// Something that changes the state.
     State(Event),
+    /// A shortcut that means something else, or nothing, while the user types in a field.
+    Shortcut(Event),
 }
 
 /// The running window.
@@ -90,6 +95,12 @@ impl App {
             Message::Appeared(id) => {
                 return window::scale_factor(id).map(|scale| Message::State(Event::Scale(scale)));
             }
+            Message::Shortcut(event) => {
+                return is_typing().then(move |is_typing| {
+                    let meant = meant(event.clone(), is_typing);
+                    meant.map_or_else(Task::none, |event| Task::done(Message::State(event)))
+                });
+            }
             Message::State(event) => event,
         };
         let next = self.state.handle(event);
@@ -114,6 +125,7 @@ impl App {
             }
             Action::Start(id, raw, state, place) => work::start(id, raw, state, place),
             Action::Save(id, save) => work::save(id, save),
+            Action::ScrollStrip(place) => return strip_view::scroll_to(place),
             Action::Quit => return iced::exit(),
             Action::AnswerQuit(may_quit) => {
                 self.system.answer_quit(may_quit);
@@ -134,7 +146,7 @@ fn asked(request: Request) -> Message {
 
 /// The system's events that the window acts on.
 fn events() -> Subscription<Message> {
-    iced::event::listen_with(|event, _, id| {
+    iced::event::listen_with(|event, status, id| {
         let event = match event {
             iced::Event::Window(event) => match event {
                 window::Event::Opened { .. } => return Some(Message::Appeared(id)),
@@ -144,7 +156,14 @@ fn events() -> Subscription<Message> {
                 window::Event::FileDropped(path) => Event::Dropped(path),
                 _ => return None,
             },
-            iced::Event::Keyboard(event) => shortcut(&event)?,
+            iced::Event::Keyboard(event) => match edit_shortcut(&event) {
+                // A field that takes the key for itself keeps it.
+                Some(event) => {
+                    let is_free = status == Status::Ignored || !matches!(event, Event::EditRemoved);
+                    return is_free.then_some(Message::Shortcut(event));
+                }
+                None => shortcut(&event)?,
+            },
             _ => return None,
         };
         Some(Message::State(event))
@@ -181,6 +200,33 @@ fn shortcut(event: &keyboard::Event) -> Option<Event> {
         'o' => Some(Event::ChooseFile),
         's' => Some(Event::Save),
         'w' => Some(Event::Close),
+        _ => None,
+    }
+}
+
+/// What a key does to the chain, if anything, when it is pressed. In a field it does something else or nothing. A key
+/// that is held down acts once.
+fn edit_shortcut(event: &keyboard::Event) -> Option<Event> {
+    let keyboard::Event::KeyPressed {
+        key,
+        physical_key,
+        modifiers,
+        repeat: false,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    // The key that Macs call Delete is the one that others call Backspace.
+    if let Key::Named(Named::Backspace | Named::Delete) = key {
+        return modifiers.is_empty().then_some(Event::EditRemoved);
+    }
+    if key.to_latin(*physical_key)? != 'z' {
+        return None;
+    }
+    match *modifiers {
+        Modifiers::COMMAND => Some(Event::Undo),
+        modifiers if modifiers == Modifiers::COMMAND | Modifiers::SHIFT => Some(Event::Redo),
         _ => None,
     }
 }
@@ -260,6 +306,33 @@ mod tests {
             ));
         }
         assert!(release(Named::ArrowLeft, Code::ArrowLeft).is_none());
+    }
+
+    #[test]
+    fn test_edit_shortcut_finds_undo_redo_and_delete() {
+        let (command, shift) = (Modifiers::COMMAND, Modifiers::SHIFT);
+        let z = |modifiers, repeat| {
+            let key = Key::Character("z".into());
+            edit_shortcut(&press(key, Code::KeyZ, modifiers, repeat))
+        };
+        assert!(matches!(z(command, false), Some(Event::Undo)));
+        assert!(matches!(z(command | shift, false), Some(Event::Redo)));
+        assert!(z(command, true).is_none());
+        assert!(z(Modifiers::empty(), false).is_none());
+        assert!(z(command | Modifiers::ALT, false).is_none());
+        for (key, code) in [
+            (Named::Backspace, Code::Backspace),
+            (Named::Delete, Code::Delete),
+        ] {
+            let delete =
+                |modifiers, repeat| edit_shortcut(&press(Key::Named(key), code, modifiers, repeat));
+            assert!(matches!(
+                delete(Modifiers::empty(), false),
+                Some(Event::EditRemoved)
+            ));
+            assert!(delete(command, false).is_none());
+            assert!(delete(Modifiers::empty(), true).is_none());
+        }
     }
 
     #[test]

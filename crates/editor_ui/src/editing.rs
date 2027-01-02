@@ -1,13 +1,16 @@
-//! The open project: its edits as they change, and when to save them. Like `state`, it does nothing itself.
+//! The open project: its edits as they change, what can be undone, and when to save. Like `state`, it does nothing itself.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use editor_core::edit::EditKind;
+use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::exposure::Exposure;
 use editor_core::state::{State, Step};
 
 use crate::files::{Project, SaveError};
+use crate::history::History;
+use crate::rendering::Look;
+use crate::strip::Drag;
 
 /// How many steps of the exposure slider make up a stop.
 pub const STEPS_PER_STOP: f32 = 3.0;
@@ -18,6 +21,12 @@ pub struct Editing {
     project: Arc<dyn Project>,
     /// What the controls show, which changes while one moves.
     state: State,
+    /// The step whose controls are shown.
+    selected: Step,
+    /// The edit that the pointer holds in the strip, if any.
+    drag: Option<Drag>,
+    /// The finished changes.
+    history: History,
     /// Whether a control has moved and was not let go yet.
     is_moving: bool,
     /// The state after the last adjustment that was finished, which is what is saved.
@@ -55,9 +64,12 @@ pub struct Save {
 }
 
 impl Editing {
-    /// This project, which was just read or saved with this state.
-    pub fn new(project: Arc<dyn Project>, state: State) -> Self {
+    /// This project, which was just read or saved with this state. The controls of this step are shown.
+    pub fn new(project: Arc<dyn Project>, state: State, selected: Step) -> Self {
         Self {
+            selected,
+            drag: None,
+            history: History::default(),
             project,
             finished: state.clone(),
             state,
@@ -89,21 +101,39 @@ impl Editing {
         self.is_moving
     }
 
-    /// The step whose controls are shown: so far that of the exposure.
+    /// The step whose controls are shown.
     pub fn selected(&self) -> Step {
-        let mut edits = self.state.chain.edits.iter();
-        let at = edits.position(|edit| edit.enabled && matches!(edit.kind, EditKind::Exposure(_)));
-        at.map_or(Step::SensorStage, Step::Edit)
+        self.selected
     }
 
-    /// The exposure that the control is for: that of the first exposure edit that is not skipped. `None` if the
-    /// chain has none, and so there is no control.
+    /// The edit whose controls are shown. `None` for the sensor stage.
+    pub fn selected_edit(&self) -> Option<&Edit> {
+        match self.selected {
+            Step::SensorStage => None,
+            Step::Edit(at) => self.state.chain.edits.get(at),
+        }
+    }
+
+    /// Shows the controls of this step. That finishes what was done to the last one.
+    pub fn select(&mut self, step: Step) {
+        if step != self.selected {
+            self.settle();
+            self.selected = step;
+        }
+    }
+
+    /// Finishes an adjustment, and takes what was typed if it is allowed.
+    fn settle(&mut self) {
+        self.enter_typed();
+        self.clear_typed();
+    }
+
+    /// The exposure of the selected edit. `None` if that is of another kind.
     pub fn exposure(&self) -> Option<f32> {
-        let mut edits = self.state.chain.edits.iter().filter(|edit| edit.enabled);
-        edits.find_map(|edit| match &edit.kind {
+        match &self.selected_edit()?.kind {
             EditKind::Exposure(exposure) => Some(exposure.stops()),
             _ => None,
-        })
+        }
     }
 
     /// What the field for the exposure shows.
@@ -120,14 +150,15 @@ impl Editing {
 
     /// Changes the exposure to this, as far as it is allowed. Gives whether it is.
     fn set_exposure(&mut self, stops: f32) -> bool {
-        let edits = self.state.chain.edits.iter_mut();
-        for edit in edits.filter(|edit| edit.enabled) {
-            if let EditKind::Exposure(exposure) = &mut edit.kind {
-                let changed = Exposure::new(exposure.version(), stops);
-                return changed.map(|changed| *exposure = changed).is_ok();
-            }
-        }
-        false
+        let Step::Edit(at) = self.selected else {
+            return false;
+        };
+        let edit = self.state.chain.edits.get_mut(at);
+        let Some(EditKind::Exposure(exposure)) = edit.map(|edit| &mut edit.kind) else {
+            return false;
+        };
+        let changed = Exposure::new(exposure.version(), stops);
+        changed.map(|changed| *exposure = changed).is_ok()
     }
 
     /// The slider moved to this number of steps from 0.
@@ -163,13 +194,141 @@ impl Editing {
         self.finish();
     }
 
-    /// The control was let go. If that changed anything, it is to be saved.
+    /// The control was let go. If that changed anything, it can be undone and is to be saved.
     pub fn finish(&mut self) {
         self.is_moving = false;
         if self.state != self.finished {
-            self.finished = self.state.clone();
-            self.is_unsaved = true;
-            self.is_due = true;
+            let from = Look::from(&self.finished);
+            self.history.add(from, self.selected, self.selected);
+            self.finished_changed();
+        }
+    }
+
+    /// The state is now what is to be kept and saved. What the pointer held may have another place, so it lets go.
+    fn finished_changed(&mut self) {
+        self.finished = self.state.clone();
+        self.is_unsaved = true;
+        self.is_due = true;
+        self.drag = None;
+    }
+
+    /// Changes the chain as one step that can be undone. `before` is the step to select once it is undone. `change`
+    /// gives the one to select now.
+    fn change_chain(&mut self, before: Step, change: impl FnOnce(&mut EditChain) -> Step) {
+        self.settle();
+        let after = change(&mut self.state.chain);
+        self.selected = after;
+        if self.state != self.finished {
+            let from = Look::from(&self.finished);
+            self.history.add(from, before, after);
+            self.finished_changed();
+        }
+    }
+
+    /// Whether the chain has room for another edit.
+    pub fn has_room(&self) -> bool {
+        self.state.chain.edits.len() < EditChain::MAX_EDITS
+    }
+
+    /// Adds this edit at the end of the chain, if there is room, and selects it.
+    pub fn add_edit(&mut self, edit: Edit) {
+        if self.has_room() {
+            self.change_chain(self.selected, |chain| {
+                chain.edits.push(edit);
+                Step::Edit(chain.edits.len() - 1)
+            });
+        }
+    }
+
+    /// Removes the selected edit, and selects the one that takes its place, or else the last step. The sensor stage
+    /// stays.
+    pub fn remove_edit(&mut self) {
+        if let (Step::Edit(at), Some(_)) = (self.selected, self.selected_edit()) {
+            self.change_chain(self.selected, |chain| {
+                chain.edits.remove(at);
+                let last = chain.edits.len().checked_sub(1);
+                last.map_or(Step::SensorStage, |last| Step::Edit(at.min(last)))
+            });
+        }
+    }
+
+    /// Applies the selected edit, or skips it.
+    pub fn enable_edit(&mut self, enabled: bool) {
+        if let (Step::Edit(at), Some(_)) = (self.selected, self.selected_edit()) {
+            self.change_chain(self.selected, |chain| {
+                chain.edits[at].enabled = enabled;
+                Step::Edit(at)
+            });
+        }
+    }
+
+    /// The pointer takes hold of this edit in the strip, at this place.
+    pub fn hold_edit(&mut self, edit: usize, at: f32) {
+        self.drag = Some(Drag::new(edit, at));
+    }
+
+    /// The edit that the pointer holds, if any.
+    pub fn drag(&self) -> Option<&Drag> {
+        self.drag.as_ref()
+    }
+
+    /// The pointer moved to this place in the strip.
+    pub fn drag_edit(&mut self, at: f32) {
+        if let Some(drag) = &mut self.drag {
+            drag.hold(at);
+        }
+    }
+
+    /// The pointer lets go of the edit, which stays where it lands.
+    pub fn drop_edit(&mut self) {
+        let drag = self.drag.take();
+        let target = drag.and_then(|drag| drag.target(self.state.chain.edits.len()));
+        if let Some((from, to)) = target {
+            self.change_chain(Step::Edit(from), |chain| {
+                let edit = chain.edits.remove(from);
+                chain.edits.insert(to, edit);
+                Step::Edit(to)
+            });
+        }
+    }
+
+    /// The edit that the pointer holds stays where it was. Gives whether there was one.
+    pub fn cancel_drag(&mut self) -> bool {
+        self.drag.take().is_some()
+    }
+
+    /// Whether there is anything to undo.
+    pub fn can_undo(&self) -> bool {
+        self.typed.is_some() || self.state != self.finished || self.history.can_undo()
+    }
+
+    /// Whether there is anything to redo.
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// Takes back what was typed and not entered, or else the last change. A control that still moves counts as
+    /// finished first, so that redoing brings its movement back.
+    pub fn undo(&mut self) {
+        let typed = self.typed.clone();
+        let shown = self.exposure().map(stops_text);
+        if self.clear_typed() && typed != shown {
+            return;
+        }
+        self.finish();
+        if let Some(step) = self.history.undo(&mut self.state) {
+            self.selected = step;
+            self.finished_changed();
+        }
+    }
+
+    /// Makes the change again that was undone last, if nothing was changed since.
+    pub fn redo(&mut self) {
+        self.clear_typed();
+        self.finish();
+        if let Some(step) = self.history.redo(&mut self.state) {
+            self.selected = step;
+            self.finished_changed();
         }
     }
 
@@ -302,12 +461,16 @@ pub(crate) mod tests {
     }
 
     fn editing() -> Editing {
-        Editing::new(Arc::new(NoProject("a.cahun")), State::starting(0.72))
+        Editing::new(
+            Arc::new(NoProject("a.cahun")),
+            State::starting(0.72),
+            Step::Edit(0),
+        )
     }
 
     /// The exposure that this save would keep.
     fn exposure_of(save: Option<Save>) -> Option<f32> {
-        Editing::new(Arc::new(NoProject("")), save?.state).exposure()
+        Editing::new(Arc::new(NoProject("")), save?.state, Step::Edit(0)).exposure()
     }
 
     #[test]
@@ -398,7 +561,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_exposure_is_that_of_the_first_edit_in_use() -> Result<(), Box<dyn Error>> {
+    fn test_exposure_is_that_of_the_selected_edit() -> Result<(), Box<dyn Error>> {
         let edit = |stops, enabled| -> Result<Edit, Box<dyn Error>> {
             let kind = EditKind::Exposure(Exposure::new(1, stops)?);
             Ok(Edit { kind, enabled })
@@ -408,7 +571,9 @@ pub(crate) mod tests {
             chain: EditChain { edits },
             ..State::default()
         };
-        let mut editing = Editing::new(Arc::new(NoProject("")), state);
+        let mut editing = Editing::new(Arc::new(NoProject("")), state, Step::Edit(0));
+        assert_eq!(editing.exposure(), Some(1.0));
+        editing.select(Step::Edit(1));
         assert_eq!(editing.exposure(), Some(2.0));
         assert_eq!(editing.selected(), Step::Edit(1));
         editing.move_exposure(0.0);
@@ -420,7 +585,8 @@ pub(crate) mod tests {
 
     #[test]
     fn test_exposure_missing_from_the_chain_has_no_control_and_no_effect() {
-        let mut editing = Editing::new(Arc::new(NoProject("")), State::default());
+        let mut editing =
+            Editing::new(Arc::new(NoProject("")), State::default(), Step::SensorStage);
         assert_eq!(editing.exposure(), None);
         editing.move_exposure(3.0);
         editing.finish();

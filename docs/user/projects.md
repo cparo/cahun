@@ -18,6 +18,35 @@ With a raw file open, the area beside the photo shows:
 
 If the folder cannot hold the project, because it is read-only for example, Cahun says why and asks where to save it.
 
+## The strip
+
+The strip under the photo shows how it is made, from left to right. First comes the **Sensor stage**, which turns the raw file into a picture, and
+then every edit, in the order in which they are applied. The order matters: sharpening before a tone curve does not look the same as after it.
+Each step has a picture of the photo as it is after that step. The pictures are updated when you finish a change.
+
+Click a step to select it. Its controls then appear beside the photo. The sensor stage has none yet. Without a project, you can look at
+the steps, but not change them.
+
+- **Add edit…**, after the last step – adds an edit at the end:
+  - **Exposure**: starts at 0, and so changes nothing yet.
+  - **Tone curve**: starts as a straight line, which changes nothing. Its curve cannot be changed in the window yet.
+  - **Sharpening**: sharpens with the [default settings](presets.md#sharpening), which cannot be changed in the window yet.
+- **Moving an edit** – drag it to another place. A line shows where it will land. In a long strip, hold it at the left or right end to
+  scroll. Press Escape before you let go to leave it where it was. The sensor stage always stays first.
+- **Enabled** (default on), beside the photo – turn it off to see the photo without the selected edit. The edit stays in the strip, marked
+  **Skipped**, and keeps its settings.
+- **Remove**, beside the photo – removes the selected edit. So does the Delete key, except while you type in a field.
+
+## Undo
+
+**Undo** (Cmd+Z) takes back your last change, and **Redo** (Shift+Cmd+Z) makes it again. Both are also in the **Edit** menu. Each
+change counts as one: a slider moved and let go, a number entered, or an edit added, moved, removed, or turned on or off. Cahun
+selects the step that changes.
+
+- You can go back to how the photo was when you opened it. Once you close it, its earlier changes can no longer be undone.
+- If you make another change after undoing, what you undid cannot be redone.
+- If you have typed a number and not pressed Return, **Undo** drops the number first.
+
 ## Exposure
 
 Makes the whole photo brighter or darker. Each [stop](glossary.md#stop) up doubles the light, and each stop down halves it.
@@ -31,12 +60,12 @@ Highlights that show as plain white may still have detail in the raw file, and l
 While you move a control, Cahun shows a quick version of the photo, which can be a little coarser. When you let go, it is replaced within
 about a second by one that looks as the exported photo will. Fine detail and small bright spots may change slightly then.
 
-The control is for the first exposure edit in the project. A project whose edits include no exposure, such as one that somebody else
-made, does not show it.
+The control is for the exposure edit that is selected in [the strip](#the-strip). To change the exposure of a project that has no such edit, add
+one.
 
 ## Saving
 
-Cahun saves the project by itself after each change, and you can go on working meanwhile. Closing the photo, opening another and quitting
+Cahun saves the project by itself after each change, undoing included, and you can go on working meanwhile. Closing the photo, opening another and quitting
 all wait until the last change is saved, which also covers a slider you have not let go of and a number you have typed but not
 entered.
 

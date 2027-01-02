@@ -34,18 +34,41 @@ pub fn reduce<S: Linear>(
     reduce_as(image, |pixel| pixel, (width, height), workers)
 }
 
+/// The image reduced to this width and height, each at least 1 and at most the image's own, by averaging: each pixel
+/// gets the mean of the light in its place. Pixels that lie in the place of several count for each by their share.
+/// `to_linear` first brings the image into a color space whose light can be mixed.
+pub(crate) fn average_as<S: ColorSpace, T: Linear>(
+    image: &Image<S>,
+    to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+    size: (usize, usize),
+    workers: &Workers,
+) -> Result<Image<T>, Abandoned> {
+    mix(image, to_linear, size, Mix::average, workers)
+}
+
 /// [`reduce`] for an image that `to_linear` first brings into a color space whose light can be mixed, a row at
 /// a time.
 pub(crate) fn reduce_as<S: ColorSpace, T: Linear>(
     image: &Image<S>,
     to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+    size: (usize, usize),
+    workers: &Workers,
+) -> Result<Image<T>, Abandoned> {
+    mix(image, to_linear, size, Mix::new, workers)
+}
+
+/// The image reduced with the mixes that `mix_for` gives, as [`Mix::new`] does.
+fn mix<S: ColorSpace, T: Linear>(
+    image: &Image<S>,
+    to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
     (width, height): (usize, usize),
+    mix_for: fn(usize, usize, usize) -> Mix,
     workers: &Workers,
 ) -> Result<Image<T>, Abandoned> {
     let width = width.clamp(1, image.width());
     let height = height.clamp(1, image.height());
     let columns: Vec<Mix> = (0..width)
-        .map(|at| Mix::new(at, width, image.width()))
+        .map(|at| mix_for(at, width, image.width()))
         .collect();
     let mut narrowed = vec![[0.0; 3]; width * image.height()];
     workers.share_rows(&mut narrowed, width, |first, rows| {
@@ -65,7 +88,7 @@ pub(crate) fn reduce_as<S: ColorSpace, T: Linear>(
     let mut pixels = vec![[0.0; 3]; width * height];
     workers.share_rows(&mut pixels, width, |first, rows| {
         for (at, sums) in (first..).zip(rows.chunks_exact_mut(width)) {
-            let mix = Mix::new(at, height, image.height());
+            let mix = mix_for(at, height, image.height());
             let rows = narrowed[mix.first * width..].chunks_exact(width);
             for (row, weight) in rows.zip(&mix.weights) {
                 for (sum, pixel) in sums.iter_mut().zip(row) {
@@ -100,9 +123,24 @@ impl Mix {
         let middle = (at as f64 + 0.5) * scale - 0.5;
         let first = (middle - 2.0 * scale).ceil().max(0.0) as usize;
         let last = ((middle + 2.0 * scale).floor() as usize).min(from - 1);
-        let weights: Vec<f64> = (first..=last)
+        let weights = (first..=last)
             .map(|pixel| catmull_rom((pixel as f64 - middle) / scale))
             .collect();
+        Self::weighted(first, weights)
+    }
+
+    /// The same by averaging.
+    fn average(at: usize, to: usize, from: usize) -> Self {
+        // In units of 1/to of a pixel, every edge is a whole number.
+        let (start, end) = (at * from, (at + 1) * from);
+        let first = start / to;
+        let last = (end - 1) / to;
+        let covered = |pixel: usize| ((pixel + 1) * to).min(end) - (pixel * to).max(start);
+        Self::weighted(first, (first..=last).map(|at| covered(at) as f64).collect())
+    }
+
+    /// Pixels from `first` on that count in these proportions.
+    fn weighted(first: usize, weights: Vec<f64>) -> Self {
         let sum: f64 = weights.iter().sum();
         Self {
             first,
@@ -167,6 +205,25 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_average_as_gives_the_mean_of_each_place() -> Result<(), Box<dyn Error>> {
+        let line = |values: &[f32]| values.iter().map(|value| [*value; 3]).collect();
+        let whole = Image::<LinearSrgb>::new(5, line(&[1.0, 2.0, 3.0, 4.0, 9.0])).ok_or("none")?;
+        let average = |width| -> Result<Image<LinearSrgb>, Abandoned> {
+            average_as(&whole, |pixel| pixel, (width, 1), &Workers::all())
+        };
+        assert_eq!(average(5)?, whole);
+        // The third pixel lies half in each place.
+        let expected = [(1.0 + 2.0 + 1.5) / 2.5, (1.5 + 4.0 + 9.0) / 2.5];
+        for (pixel, expected) in average(2)?.pixels().iter().zip(expected) {
+            assert!((pixel[0] - expected).abs() < 1e-5, "{pixel:?}");
+        }
+        let turned = Image::<LinearSrgb>::new(1, whole.pixels().to_vec()).ok_or("none")?;
+        let one: Image<LinearSrgb> = average_as(&turned, |pixel| pixel, (1, 1), &Workers::all())?;
+        assert!((one.pixels()[0][0] - 19.0 / 5.0).abs() < 1e-5);
         Ok(())
     }
 

@@ -3,13 +3,21 @@
 //!
 //! - `app`: connects the window's state to iced.
 //! - `state`: what the window shows, and how it changes.
-//! - `editing`: the open project's edits, and when to save them.
+//! - `editing`: the open project's edits, what can be undone, and when to save them.
+//! - `history`: what the user can undo and redo.
+//! - `kinds`: what each kind of edit is called, and which can be added.
+//! - `strip`: where the steps are in the strip under the photo, and what the pointer does to them.
 //! - `previews`: which preview to calculate next, and which to show.
 //! - `view`: what it looks like.
+//! - `controls`: the controls of the selected step, beside the photo.
+//! - `strip_view`: what the strip looks like.
+//! - `unseen`: a drawing of nothing, for widgets that only listen.
+//! - `typing`: keeps shortcuts out of the fields that the user types in.
 //! - `work`: what takes too long for the window's thread.
 //! - `rendering`: calculating the previews.
 //! - `preview_times`: measuring how soon the previews follow each control.
 //! - `photo_view`: draws the photo with the graphics processor.
+//! - `step_picture`: draws the strip's pictures with it.
 //! - `picture`: the photo as the graphics processor gets it.
 //! - `files`: what the window needs to reach files.
 //! - `system`: what the operating system asks of the window.
@@ -18,16 +26,24 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod controls;
 mod editing;
 mod error;
 mod files;
+mod history;
+mod kinds;
 mod photo_view;
 mod picture;
 mod preview_times;
 mod previews;
 mod rendering;
 mod state;
+mod step_picture;
+mod strip;
+mod strip_view;
 mod system;
+mod typing;
+mod unseen;
 mod view;
 mod work;
 

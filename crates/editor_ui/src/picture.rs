@@ -29,8 +29,16 @@ impl Picture {
         workers: &Workers,
     ) -> Result<Self, Abandoned> {
         let reduced = reduce(image, width as usize, height as usize, workers)?;
-        let size = (reduced.width(), reduced.height());
-        Self::from_pixels(size, reduced.pixels(), workers)
+        Self::whole(&reduced, workers)
+    }
+
+    /// This image at its own size.
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned.
+    pub fn whole(image: &Image<LinearSrgb>, workers: &Workers) -> Result<Self, Abandoned> {
+        Self::from_pixels((image.width(), image.height()), image.pixels(), workers)
     }
 
     /// A quick preview.

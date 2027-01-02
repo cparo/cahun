@@ -14,9 +14,11 @@ use editor_core::workers::AbandonSwitch;
 
 use crate::editing::{Editing, Save};
 use crate::files::{Opened, Project, RawPhoto, SaveError, Source, StartError};
+use crate::kinds::{self, NewEdit};
 use crate::picture::Picture;
 use crate::previews::{Job, Previews, Size, Ticket, Wanted};
-use crate::rendering::{ExactWork, Finished, Look, QuickDone, QuickWork};
+use crate::rendering::{ExactWork, Finished, Look, QuickDone, QuickWork, StepPictures};
+use crate::strip::{Scroll, Strip, StripStep, step_at};
 
 /// The widest and highest picture that every graphics processor iced accepts can hold.
 const MAX_PICTURE_SIDE: u32 = 8192;
@@ -27,6 +29,15 @@ const MAX_KEPT: usize = 2_000_000_000;
 /// Tells one opened file from the next, so that a late result for an earlier one is ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PhotoId(u64);
+
+/// A menu in the bar at the top of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    /// What to do with the file.
+    File,
+    /// What to do with the edits.
+    Edit,
+}
 
 /// Something that happened.
 #[derive(Debug, Clone)]
@@ -49,9 +60,9 @@ pub enum Event {
     CloseWindow,
     /// The system wants to end the program, and waits for an answer.
     QuitAsked,
-    /// The user pressed the name of the menu.
-    MenuToggled,
-    /// The user wants nothing of what lies over the photo: an open menu, or else an error.
+    /// The user pressed the name of this menu.
+    MenuToggled(Menu),
+    /// The user wants nothing of what goes on: an edit being dragged, an open menu, or else an error.
     Escaped,
     /// A file was read, or says what is wrong with it.
     Read(PhotoId, Result<Opened, String>),
@@ -77,6 +88,28 @@ pub enum Event {
     ExposureTyped(String),
     /// The user entered what the field holds.
     ExposureEntered,
+    /// The pointer was pressed in the strip, this far from the left end of its visible part, in logical pixels.
+    StripPressed(f32),
+    /// It is held there now, and has been for this many seconds since the last of these events.
+    StripHeld(f32, f32),
+    /// It was let go there, or else outside the window, where it has no place.
+    StripReleased(Option<f32>),
+    /// The visible part of the strip is this wide now, in logical pixels.
+    StripRoom(f32),
+    /// The strip was scrolled to this place.
+    StripScrolled(f32),
+    /// The user wants to add this edit.
+    EditAdded(NewEdit),
+    /// The user wants to remove the selected edit.
+    EditRemoved,
+    /// The user turned the selected edit on or off.
+    EditEnabled(bool),
+    /// The user wants to take the last change back.
+    Undo,
+    /// The same while they type in a field, where it must not change the chain.
+    UndoTyping,
+    /// The user wants to make the change again that was undone last.
+    Redo,
     /// The user wants to save the project now.
     Save,
     /// The project was saved, or says why not. If it went to another file, this has the project there.
@@ -120,6 +153,8 @@ pub enum Action {
     Start(PhotoId, Arc<dyn RawPhoto>, PhotoState, Option<PathBuf>),
     /// Save the project: [`Event::Saved`].
     Save(PhotoId, Save),
+    /// Scroll the strip to this place, in logical pixels: [`Event::StripScrolled`].
+    ScrollStrip(f32),
     /// Close the window, which ends the program.
     Quit,
     /// Tell the system whether it may end the program, as it asked to.
@@ -142,7 +177,11 @@ pub struct State {
     is_same_drop: bool,
     /// Whether the system's dialog is shown.
     is_choosing: bool,
-    is_menu_open: bool,
+    menu: Option<Menu>,
+    /// Which part of the strip is visible.
+    scroll: Scroll,
+    /// Whether the strip scrolls because an edit is dragged to one of its ends.
+    is_pulled: bool,
     /// Whether the photo is to close, once nothing is pending.
     is_closing: bool,
     /// Who ends the program once nothing is pending, if the program is to end.
@@ -194,6 +233,8 @@ struct Developed {
     stage: Arc<KeptStage>,
     /// The finished image, with the edits of the last exact preview.
     finished: Arc<Image<LinearSrgb>>,
+    /// The strip's pictures, made with it.
+    steps: StepPictures,
     /// The reduced images that quick previews start from. Empty while one is being made, which has them.
     kept: Option<KeptImages>,
     previews: Previews<Look, Arc<Picture>>,
@@ -215,6 +256,8 @@ struct RawFile {
     project: Option<PathBuf>,
     /// The state that the photo is shown with, and a project starts with.
     state: PhotoState,
+    /// The step that the user has selected.
+    selected: Step,
     /// Whether a project is being started.
     is_starting: bool,
     /// Why the last attempt failed.
@@ -288,7 +331,9 @@ impl State {
             left_out: Vec::new(),
             is_same_drop: false,
             is_choosing: false,
-            is_menu_open: false,
+            menu: None,
+            scroll: Scroll::default(),
+            is_pulled: false,
             is_closing: false,
             quitting: None,
             saves: 0,
@@ -301,7 +346,7 @@ impl State {
     pub fn handle(&mut self, event: Event) -> Option<Action> {
         match event {
             Event::ChooseFile => {
-                self.is_menu_open = false;
+                self.menu = None;
                 // A second dialog would only cover the first.
                 let is_first = !std::mem::replace(&mut self.is_choosing, true);
                 return is_first.then_some(Action::ChooseFile);
@@ -325,7 +370,7 @@ impl State {
                 self.left_out.push(name(&path));
             }
             Event::Close => {
-                self.is_menu_open = false;
+                self.menu = None;
                 if !self.has_photo() {
                     return self.handle(Event::CloseWindow);
                 }
@@ -345,11 +390,16 @@ impl State {
                 self.finish_adjustments();
                 return self.leave();
             }
-            Event::MenuToggled => self.is_menu_open = !self.is_menu_open,
+            Event::MenuToggled(menu) => {
+                self.menu = (self.menu != Some(menu)).then_some(menu);
+            }
             Event::Escaped => {
-                if self.is_menu_open {
-                    self.is_menu_open = false;
-                } else if self.question().is_some() {
+                if self.editing_mut().is_some_and(Editing::cancel_drag)
+                    || self.menu.take().is_some()
+                {
+                    return None;
+                }
+                if self.question().is_some() {
                     self.cancel_question();
                 } else if self.error.take().is_none() {
                     self.editing_mut()?.clear_typed();
@@ -377,6 +427,7 @@ impl State {
                         photo.developed = Some(Developed {
                             stage: finished.stage,
                             finished: finished.image,
+                            steps: finished.steps,
                             kept: Some(KeptImages::default()),
                             // Anything that has changed since it was opened is drawn next.
                             previews: Previews::new(finished.look),
@@ -418,6 +469,7 @@ impl State {
                 match result {
                     Ok(finished) => {
                         developed.finished = finished.image;
+                        developed.steps = finished.steps;
                         let warnings = developed.take_stage(finished.stage);
                         self.warnings.extend(warnings);
                     }
@@ -445,7 +497,7 @@ impl State {
                 match result {
                     Ok(project) => {
                         photo.name = name(&project.path());
-                        let editing = Editing::new(project, raw.state.clone());
+                        let editing = Editing::new(project, raw.state.clone(), raw.selected);
                         photo.file = PhotoFile::Project(Box::new(editing));
                     }
                     // Nothing was edited yet, so nothing is lost without a project.
@@ -475,8 +527,26 @@ impl State {
             Event::AdjustmentFinished => self.editing_mut()?.finish(),
             Event::ExposureTyped(text) => self.editing_mut()?.type_exposure(text),
             Event::ExposureEntered => self.editing_mut()?.enter_typed(),
+            Event::StripPressed(visible) => self.press_strip(visible)?,
+            Event::StripHeld(visible, seconds) => self.hold_strip(visible, seconds)?,
+            Event::StripReleased(visible) => {
+                if let Some(visible) = visible {
+                    self.hold_strip(visible, 0.0)?;
+                }
+                self.editing_mut()?.drop_edit();
+            }
+            Event::StripRoom(width) => self.scroll.resize(width),
+            Event::StripScrolled(offset) => self.scroll.moved_to(offset),
+            Event::EditAdded(new) => self.change(|editing| editing.add_edit(new.edit()))?,
+            Event::EditRemoved => self.change(Editing::remove_edit)?,
+            Event::EditEnabled(enabled) => self.change(|editing| editing.enable_edit(enabled))?,
+            Event::Undo => self.change(Editing::undo)?,
+            Event::UndoTyping => {
+                self.editing_mut()?.clear_typed();
+            }
+            Event::Redo => self.change(Editing::redo)?,
             Event::Save => {
-                self.is_menu_open = false;
+                self.menu = None;
                 let editing = self.editing_mut()?;
                 editing.enter_typed();
                 editing.save_now();
@@ -519,12 +589,15 @@ impl State {
     /// latest edits. To be called after each event, with the time.
     pub fn due(&mut self, now: Instant) -> Vec<Action> {
         let room = self.physical_room();
+        let scroll = self.scroll.take_wanted().map(Action::ScrollStrip);
         let Some(photo) = &mut self.photo else {
             return Vec::new();
         };
         let save = photo.editing_mut().and_then(Editing::next_save);
         let save = save.map(|save| Action::Save(photo.id, save));
-        save.into_iter()
+        scroll
+            .into_iter()
+            .chain(save)
             .chain(photo.next_previews(room, now))
             .collect()
     }
@@ -542,6 +615,55 @@ impl State {
     /// The open project, if there is one.
     fn editing_mut(&mut self) -> Option<&mut Editing> {
         self.photo.as_mut()?.editing_mut()
+    }
+
+    /// Changes the open project's edits as the user asked, unless they are first to answer a question, and shows the
+    /// step that is selected then. `None` without a project.
+    fn change(&mut self, change: impl FnOnce(&mut Editing)) -> Option<()> {
+        self.menu = None;
+        if self.question().is_some() {
+            return None;
+        }
+        let editing = self.editing_mut()?;
+        change(editing);
+        let (step, edits) = (editing.selected(), editing.state().chain.edits.len());
+        self.scroll.show(step, edits);
+        Some(())
+    }
+
+    /// The pointer was pressed this far into the visible part of the strip: selects the step there, and takes hold of
+    /// it if it can be moved.
+    fn press_strip(&mut self, visible: f32) -> Option<()> {
+        let file = &mut self.photo.as_mut()?.file;
+        let edits = file.state().chain.edits.len();
+        let at = self.scroll.place(visible, edits);
+        let step = step_at(at, edits)?;
+        match file {
+            PhotoFile::Raw(raw) => raw.selected = step,
+            PhotoFile::Project(editing) => {
+                editing.select(step);
+                if let Step::Edit(edit) = step {
+                    editing.hold_edit(edit, at);
+                }
+            }
+        }
+        Some(())
+    }
+
+    /// The pointer is held this far into the visible part of the strip, for so many seconds since the last time. An
+    /// edit that it drags follows, and at the ends the strip scrolls.
+    fn hold_strip(&mut self, visible: f32, seconds: f32) -> Option<()> {
+        self.is_pulled = false;
+        let PhotoFile::Project(editing) = &mut self.photo.as_mut()?.file else {
+            return None;
+        };
+        let edits = editing.state().chain.edits.len();
+        editing.drag_edit(self.scroll.place(visible, edits));
+        if editing.drag()?.has_moved() {
+            self.is_pulled = self.scroll.pull(visible, seconds, edits);
+            editing.drag_edit(self.scroll.place(visible, edits));
+        }
+        Some(())
     }
 
     /// Counts a control that still moves, and a value that was typed, as finished, since the photo may close.
@@ -632,6 +754,10 @@ impl State {
     /// Makes this the open photo.
     fn show(&mut self, id: PhotoId, path: PathBuf, opened: Opened) -> Action {
         let name = name(&path);
+        let selected = |state: &PhotoState| match state.chain.edits.as_slice() {
+            [] => Step::SensorStage,
+            _ => Step::Edit(0),
+        };
         let (file, state) = match opened.source {
             Source::Raw { raw, project } => {
                 let state = PhotoState::starting(opened.sensor.calibration().highlight_room);
@@ -639,6 +765,7 @@ impl State {
                     path,
                     raw,
                     project,
+                    selected: selected(&state),
                     state: state.clone(),
                     is_starting: false,
                     problem: None,
@@ -646,11 +773,12 @@ impl State {
                 (PhotoFile::Raw(Box::new(raw)), state)
             }
             Source::Project { project, state } => {
-                let editing = Editing::new(project, state.clone());
+                let editing = Editing::new(project, state.clone(), selected(&state));
                 (PhotoFile::Project(Box::new(editing)), state)
             }
         };
         self.warnings.clear();
+        self.scroll.show(Step::SensorStage, state.chain.edits.len());
         let work = ExactWork {
             sensor: Arc::clone(&opened.sensor),
             stage: None,
@@ -769,6 +897,37 @@ impl State {
         }
     }
 
+    /// What the strip shows. `None` without a photo.
+    pub fn strip(&self) -> Option<Strip> {
+        let photo = self.photo.as_ref()?;
+        let pictures = photo.developed.as_ref().map(|developed| &developed.steps);
+        let edits = &photo.file.state().chain.edits;
+        let mut applied = 0;
+        let sensor_stage = StripStep {
+            name: kinds::SENSOR_STAGE,
+            picture: pictures.map(|pictures| Arc::clone(pictures.after(0))),
+            is_skipped: false,
+        };
+        let steps = edits.iter().map(|edit| {
+            applied += usize::from(edit.enabled);
+            StripStep {
+                name: kinds::name(&edit.kind),
+                picture: pictures.map(|pictures| Arc::clone(pictures.after(applied))),
+                is_skipped: !edit.enabled,
+            }
+        });
+        let editing = self.editing();
+        let drag = editing.and_then(Editing::drag);
+        Some(Strip {
+            steps: [sensor_stage].into_iter().chain(steps).collect(),
+            selected: photo.file.selected(),
+            may_change: editing.is_some(),
+            has_room: editing.is_some_and(Editing::has_room),
+            dragged: drag.and_then(|drag| drag.landing(edits.len())),
+            is_pulled: self.is_pulled && drag.is_some(),
+        })
+    }
+
     /// The warning that the project is not saved, until it is.
     pub fn save_warning(&self) -> Option<String> {
         let problem = problem_text(self.editing()?.problem()?);
@@ -807,9 +966,27 @@ impl State {
         self.photo.is_some() || self.opening.is_some()
     }
 
-    /// Whether the menu is open.
-    pub fn is_menu_open(&self) -> bool {
-        self.is_menu_open
+    /// The menu that is open, if any.
+    pub fn menu(&self) -> Option<Menu> {
+        self.menu
+    }
+}
+
+impl PhotoFile {
+    /// The state that the photo is shown with.
+    fn state(&self) -> &PhotoState {
+        match self {
+            Self::Raw(raw) => &raw.state,
+            Self::Project(editing) => editing.state(),
+        }
+    }
+
+    /// The step that is selected.
+    fn selected(&self) -> Step {
+        match self {
+            Self::Raw(raw) => raw.selected,
+            Self::Project(editing) => editing.selected(),
+        }
     }
 }
 
@@ -837,12 +1014,11 @@ impl Photo {
         let Some(developed) = &mut self.developed else {
             return Vec::new();
         };
-        let (look, is_moving, selected) = match &self.file {
-            PhotoFile::Raw(raw) => (Look::from(&raw.state), false, Step::SensorStage),
-            PhotoFile::Project(editing) => {
-                let look = Look::from(editing.state());
-                (look, editing.is_moving(), editing.selected())
-            }
+        let look = Look::from(self.file.state());
+        let selected = self.file.selected();
+        let is_moving = match &self.file {
+            PhotoFile::Raw(_) => false,
+            PhotoFile::Project(editing) => editing.is_moving(),
         };
         let wanted = Wanted {
             edits: look.clone(),
@@ -903,7 +1079,8 @@ impl Developed {
             .previews
             .pictures()
             .map(|picture| picture.bytes().len());
-        let others = sensor.bytes() + self.stage.bytes() + self.finished.bytes();
+        let images = self.stage.bytes() + self.finished.bytes();
+        let others = sensor.bytes() + images + self.steps.bytes();
         most.saturating_sub(others + pictures.sum::<usize>())
     }
 }
@@ -1301,9 +1478,9 @@ pub(crate) mod tests {
         let mut state = State::new();
         let id = open(&mut state, "bad.raf")?;
         state.handle(Event::Read(id, Err("damaged".into())));
-        state.handle(Event::MenuToggled);
+        state.handle(Event::MenuToggled(Menu::File));
         state.handle(Event::Escaped);
-        assert!(!state.is_menu_open() && state.error().is_some());
+        assert!(state.menu().is_none() && state.error().is_some());
         state.handle(Event::Escaped);
         assert!(state.error().is_none());
         Ok(())
@@ -1353,4 +1530,5 @@ pub(crate) mod tests {
 
     mod previews;
     mod projects;
+    mod strip;
 }

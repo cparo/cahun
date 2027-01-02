@@ -206,6 +206,7 @@ fn test_everything_kept_for_a_long_chain_stays_within_the_limit() -> Result<(), 
         2 * 12 * 8 * 12,
         developed.finished.pixels().len() * 12,
         pictures,
+        developed.steps.bytes(),
         some.kept.bytes(),
     ];
     assert!(images.iter().sum::<usize>() <= limit, "{images:?}");

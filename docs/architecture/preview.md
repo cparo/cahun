@@ -77,15 +77,18 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
 - The strip's pictures and the tone curve's histogram must be updated by the exact preview only.
 - Each step's picture must be made by averaging its full-size image as soon as that is calculated. The full-size image may
   then be freed. The final bicubic reduction and the conversion to sRGB must be separate from the main work.
+- The pictures must be averaged in linear light, and then fitted to sRGB. They must fit in 240 x 160 pixels. A skipped edit must get the
+  picture of the step before it. Until an exact preview of a changed chain is ready, the strip may show the last pictures.
 - The wipe's left side must come from the image kept at the selected step, put into the finished angle and frame.
 
-([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md))
+([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
+[ADR-0135](../adrs/0135-the-strip-s-pictures-are-averaged-before-colors.md))
 
 ## Memory
 
 The images kept for an open photo must take at most 2 GB. When a long chain would pass that, the reduced images furthest from
 the selected step must be dropped first, and calculated again when needed. The limit must count the raw values, the sensor stage's
-images, the finished image and the pictures shown as well. What is kept must never change a result.
+images, the finished image, the pictures shown and the strip's pictures as well. What is kept must never change a result.
 
 ([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
 [ADR-0134](../adrs/0134-the-newest-edits-are-previewed-next-and-no-older.md))

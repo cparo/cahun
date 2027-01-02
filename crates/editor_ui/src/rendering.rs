@@ -35,6 +35,40 @@ impl From<&State> for Look {
     }
 }
 
+impl Look {
+    /// Gives this state this look, and leaves the rest of it as it is.
+    pub fn put_into(self, state: &mut State) {
+        state.sensor_stage = self.sensor_stage;
+        state.chain = self.chain;
+    }
+}
+
+/// The width and height in which the strip's pictures fit, in pixels.
+pub const STEP_PICTURE: Size = (240, 160);
+
+/// Small pictures of the image after each step, for the strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepPictures {
+    sensor_stage: Arc<Picture>,
+    /// Those after each edit that is not skipped.
+    edits: Vec<Arc<Picture>>,
+}
+
+impl StepPictures {
+    /// The picture after this many edits that are not skipped. If the chain has become longer since the pictures
+    /// were made, the last of them.
+    pub fn after(&self, edits: usize) -> &Arc<Picture> {
+        let last = edits.min(self.edits.len()).checked_sub(1);
+        last.map_or(&self.sensor_stage, |last| &self.edits[last])
+    }
+
+    /// How much memory the pictures take, in bytes.
+    pub fn bytes(&self) -> usize {
+        let pictures = self.edits.iter().chain([&self.sensor_stage]);
+        pictures.map(|picture| picture.bytes().len()).sum()
+    }
+}
+
 /// A quick preview to make.
 #[derive(Debug, Clone)]
 pub struct QuickWork {
@@ -123,6 +157,8 @@ pub struct Finished {
     pub image: Arc<Image<LinearSrgb>>,
     /// The exact preview, if there is room for one.
     pub picture: Option<Arc<Picture>>,
+    /// The strip's pictures.
+    pub steps: StepPictures,
 }
 
 impl ExactWork {
@@ -143,11 +179,18 @@ impl ExactWork {
             Some(stage) => stage,
             None => Arc::new(KeptStage::develop(&sensor, &look.sensor_stage, workers)?),
         };
-        let image = stage.finish(&look.chain, workers)?;
+        let room = (STEP_PICTURE.0 as usize, STEP_PICTURE.1 as usize);
+        let (image, steps) = stage.finish_with_steps(&look.chain, room, workers)?;
+        let small = |image| Picture::whole(image, workers).map(Arc::new);
+        let steps = StepPictures {
+            sensor_stage: small(&steps.sensor_stage)?,
+            edits: steps.edits.iter().map(small).collect::<Result<_, _>>()?,
+        };
         let picture = size.map(|size| Picture::new(&image, size, workers).map(Arc::new));
         Ok(Finished {
             look,
             stage,
+            steps,
             picture: picture.transpose()?,
             image: Arc::new(image),
         })

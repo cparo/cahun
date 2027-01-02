@@ -97,8 +97,13 @@ The strip must show the sensor stage first, then every edit in the order it is a
 - A [skipped edit](editing.md#skipped-edits) must stay in its place, dimmed and marked "Skipped".
 - The user must be able to move an edit by dragging it. The sensor stage cannot be moved or removed.
 - Adding is offered at the end of the strip, where the new edit goes. Removing an edit needs no confirmation.
+- While an edit is dragged, a line must show where it would land, and the strip must scroll when the pointer is held at one of its ends. Escape
+  must leave the edit in its place.
+- `editor_ui::strip` must decide what a place in the strip means, without drawing.
+- The strip's pictures must be drawn with Cahun's own GPU code.
 
-([ADR-0059](../adrs/0059-the-window-shows-the-edit-chain-as-a-strip-of.md))
+([ADR-0059](../adrs/0059-the-window-shows-the-edit-chain-as-a-strip-of.md),
+[ADR-0135](../adrs/0135-the-strip-s-pictures-are-averaged-before-colors.md))
 
 ## Wipe
 
@@ -122,8 +127,14 @@ skipped or enabled again.
 - The history must last until the photo is closed. Saving and exporting must not clear it, and a project must not hold it.
 - [Restoring a snapshot](projects.md#snapshots) must be one undo step, and so must
   [applying a preset](presets.md#applying-a-preset-to-an-open-project).
+- Every undo and redo must be saved like an adjustment. The history must not cover the export settings.
+- Undo must first drop a number that was typed and not entered, and then do nothing else. During a movement, it must finish that and take it
+  back.
+- While the user types in a field, undo may only drop what was typed, and no shortcut may change the chain or reach the field as a letter.
+- Selecting another step or changing the chain must take a typed number as entered, or drop it if it is not allowed.
 
-([ADR-0061](../adrs/0061-undo-covers-each-finished-adjustment-until-the.md))
+([ADR-0061](../adrs/0061-undo-covers-each-finished-adjustment-until-the.md),
+[ADR-0136](../adrs/0136-undo-first-finishes-a-movement-or-drops-typing-and.md))
 
 ## Drawing and color
 

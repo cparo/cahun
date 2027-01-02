@@ -67,6 +67,9 @@ pub struct EditChain {
 }
 
 impl EditChain {
+    /// The most edits that a chain may have.
+    pub const MAX_EDITS: usize = 1000;
+
     /// The chain a photo opens with when no preset is applied, given how many stops above white its file
     /// can record.
     pub fn starting(highlight_room: f32) -> Self {
