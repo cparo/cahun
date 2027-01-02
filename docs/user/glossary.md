@@ -33,6 +33,11 @@ Working out the full color of every pixel from a sensor whose pixels each record
 Software for developing and finishing photographs, as a [darkroom](https://en.wikipedia.org/wiki/Darkroom)
 is for film.
 
+### Histogram
+
+A chart of how many pixels of a photo have each brightness, from dark at the left to bright at the right.
+[Read more](https://en.wikipedia.org/wiki/Image_histogram).
+
 ### Hot pixel
 
 A pixel of the camera's sensor that reads far too bright whatever the light, and so shows as a bright dot.

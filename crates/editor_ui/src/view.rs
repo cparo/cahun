@@ -51,7 +51,7 @@ const DELETE: &str = if cfg!(target_os = "macos") {
 /// Everything in the window.
 pub fn view(state: &State) -> Element<'_, Message> {
     let beside = state.opening_panel().map(opening_panel);
-    let controls = |editing| controls(editing, state.noise_note());
+    let controls = |editing| controls(editing, state.noise_note(), state.histogram());
     let beside = beside.or_else(|| state.editing().map(controls));
     let window = column![
         menu_bar(state),
@@ -186,6 +186,7 @@ fn file_commands(state: &State) -> Element<'_, Message> {
 
 fn edit_commands(state: &State) -> Element<'_, Message> {
     let editing = state.editing();
+    let is_point = editing.is_some_and(|editing| editing.point().is_some());
     let if_any = |is_any: fn(&Editing) -> bool, event| editing.filter(|e| is_any(e)).map(|_| event);
     column![
         command(
@@ -199,12 +200,13 @@ fn edit_commands(state: &State) -> Element<'_, Message> {
             if_any(Editing::can_redo, Event::Redo)
         ),
         command(
-            "Remove Edit",
+            if is_point {
+                "Remove Point"
+            } else {
+                "Remove Edit"
+            },
             DELETE.to_owned(),
-            if_any(
-                |editing| editing.selected_edit().is_some(),
-                Event::EditRemoved
-            )
+            if_any(Editing::can_delete, Event::Deleted)
         ),
     ]
     .into()

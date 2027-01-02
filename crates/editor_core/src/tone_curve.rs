@@ -1,7 +1,7 @@
 //! The tone curve edit.
 //!
 //! A curve comes from the user, a preset or the starting curves. It must never be derived from a
-//! display or from viewing conditions. That is a condition of its patent approval
+//! display or from viewing conditions, nor from a photo or its histogram. That is a condition of its patent approval
 //! (`docs/architecture/editing.md` "Tone curve").
 
 use crate::bezier::{Sample, Sampled, Segment};
@@ -61,8 +61,8 @@ impl CurvePoint {
     }
 
     /// Whether the two handles point in opposite directions, or nearly so. A handle at the point itself has
-    /// no direction, so it suits any other.
-    fn is_in_line(&self) -> bool {
+    /// no direction, so it suits any other. Only a point with split handles may have others.
+    pub fn is_in_line(&self) -> bool {
         let (Some(left), Some(right)) = (self.left, self.right) else {
             return true;
         };
@@ -77,6 +77,44 @@ impl CurvePoint {
         let dot = run * next_run + rise * next_rise;
         // Gives 0 when either has no length.
         cross.atan2(dot).abs() <= OUT_OF_LINE.to_radians()
+    }
+
+    /// Whether a curve may go from this point to `next`: both have the handles for it, all of it is on the grid, and
+    /// the output is a function of the input that falls only if it may. Whether each point's own handles are in line is
+    /// another question.
+    pub fn can_reach(&self, next: &Self, allow_falling: bool) -> bool {
+        let positions = [Some(self.at), self.right, next.left, Some(next.at)];
+        let on_grid = |position: Position| {
+            let values = [position.input, position.output];
+            values.iter().all(|v| ToneCurve::GRID.check(*v).is_ok())
+        };
+        positions.iter().all(|at| at.is_some_and(on_grid))
+            && ToneCurve::segment_problem(self, next, 1, allow_falling).is_none()
+    }
+
+    /// Divides the curve from this point to `next` in two without changing its shape, `share` of the way along it, from
+    /// 0 to 1. Gives this point, the one between and the next, whose handles then suit the two parts. `None` if one of
+    /// the two points lacks the handle toward the other.
+    pub fn divided(&self, next: &Self, share: f64) -> Option<[Self; 3]> {
+        let (before, after) = segment(self, next)?.divided(share);
+        let position = |part: &Segment, at: usize| {
+            Position::new(part.input[at] as f32, part.output[at] as f32)
+        };
+        let between = Self {
+            at: position(&after, 0),
+            left: Some(position(&before, 2)),
+            right: Some(position(&after, 1)),
+            split: false,
+        };
+        let this = Self {
+            right: Some(position(&before, 1)),
+            ..*self
+        };
+        let next = Self {
+            left: Some(position(&after, 2)),
+            ..*next
+        };
+        Some([this, between, next])
     }
 }
 
@@ -363,7 +401,7 @@ impl Mapping {
 }
 
 /// An Oklab lightness above 0 in stops relative to white. Lightness grows with the cube root of light.
-fn stops(lightness: f32) -> f32 {
+pub(crate) fn stops(lightness: f32) -> f32 {
     3.0 * lightness.log2()
 }
 
@@ -682,6 +720,53 @@ mod tests {
             bright(BRIGHT, 4.0),
         ];
         assert_eq!(problems(&points), []);
+    }
+
+    #[test]
+    fn test_can_reach_agrees_with_what_makes_a_curve() {
+        // The handles of a curve with two points, all over the grid and a little beyond it.
+        let values = [-13.0, -12.0, -11.0, -4.0, 1.5, 4.0, 4.1, f32::NAN];
+        let places = values.map(|x| values.map(|y| [x, y]));
+        let mut reached = 0;
+        for right in places.as_flattened() {
+            for left in places.as_flattened() {
+                let points = [dark(-11.0, *right), bright(*left, 3.0)];
+                for allow_falling in [false, true] {
+                    let can_reach = points[0].can_reach(&points[1], allow_falling);
+                    let curve = ToneCurve::new(1, points.to_vec(), allow_falling, 1.0);
+                    assert_eq!(can_reach, curve.is_ok(), "{points:?}");
+                    reached += usize::from(can_reach);
+                }
+            }
+        }
+        assert!(reached > 100, "{reached}");
+        assert!(!dark(0.0, DARK).can_reach(&dark(0.0, DARK), true));
+    }
+
+    #[test]
+    fn test_divided_keeps_the_shape() -> Result<(), Box<dyn Error>> {
+        for (curve, at) in [
+            (ToneCurve::starting(0.72), 1),
+            (ToneCurve::starting(1.72), 0),
+        ] {
+            for share in [0.1, 0.5, 0.93] {
+                let mut points = curve.points().to_vec();
+                let divided = points[at].divided(&points[at + 1], share);
+                let divided = divided.ok_or("no handles")?;
+                assert!(divided.iter().all(CurvePoint::is_in_line));
+                points.splice(at..at + 2, divided);
+                let divided = ToneCurve::new(1, points, false, 1.0)?;
+                for step in 0..160_u8 {
+                    let input = -12.0 + f32::from(step) / 10.0;
+                    assert_close(output(&divided, input)?, output(&curve, input)?, 1e-3);
+                }
+            }
+        }
+        let [first, _, last] = ToneCurve::default().points[0]
+            .divided(&ToneCurve::default().points[1], 0.5)
+            .ok_or("no handles")?;
+        assert!(last.divided(&first, 0.5).is_none());
+        Ok(())
     }
 
     #[test]

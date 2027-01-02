@@ -17,6 +17,7 @@
 //! - [`exposure`]: the exposure edit.
 //! - [`tone_curve`]: the tone curve edit.
 //! - [`sharpening`]: the sharpening edit.
+//! - [`histogram`]: how much of an image has each lightness, to show behind a tone curve.
 //! - `near_black`: how much of a change in lightness colors follow close to black.
 //! - `starting_curve`: the tone curves that photos open with.
 //! - `bezier`: the segments that a tone curve is made of.
@@ -45,6 +46,7 @@ pub mod edit;
 mod error;
 pub mod export;
 pub mod exposure;
+pub mod histogram;
 mod homogeneity;
 pub mod hot_pixels;
 pub mod image;

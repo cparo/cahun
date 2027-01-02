@@ -160,7 +160,7 @@ fn events() -> Subscription<Message> {
             iced::Event::Keyboard(event) => match edit_shortcut(&event) {
                 // A field that takes the key for itself keeps it.
                 Some(event) => {
-                    let is_free = status == Status::Ignored || !matches!(event, Event::EditRemoved);
+                    let is_free = status == Status::Ignored || !matches!(event, Event::Deleted);
                     return is_free.then_some(Message::Shortcut(event));
                 }
                 None => shortcut(&event)?,
@@ -228,7 +228,7 @@ fn edit_shortcut(event: &keyboard::Event) -> Option<Event> {
     };
     // The key that Macs call Delete is the one that others call Backspace.
     if let Key::Named(Named::Backspace | Named::Delete) = key {
-        return modifiers.is_empty().then_some(Event::EditRemoved);
+        return modifiers.is_empty().then_some(Event::Deleted);
     }
     if key.to_latin(*physical_key)? != 'z' {
         return None;
@@ -335,7 +335,7 @@ mod tests {
                 |modifiers, repeat| edit_shortcut(&press(Key::Named(key), code, modifiers, repeat));
             assert!(matches!(
                 delete(Modifiers::empty(), false),
-                Some(Event::EditRemoved)
+                Some(Event::Deleted)
             ));
             assert!(delete(command, false).is_none());
             assert!(delete(Modifiers::empty(), true).is_none());

@@ -11,11 +11,15 @@ beside the photo. A step is the sensor stage or one edit.
   curve's own scale in stops.
 - Warnings, such as [a preset's fallbacks](presets.md#fallbacks), must appear in a bar above the photo until dismissed.
 
-([ADR-0059](../adrs/0059-the-window-shows-the-edit-chain-as-a-strip-of.md))
+- The controls must have the same width for every step, so that the photo keeps its size.
+
+([ADR-0059](../adrs/0059-the-window-shows-the-edit-chain-as-a-strip-of.md),
+[ADR-0141](../adrs/0141-a-drag-on-a-tone-curve-slides-along-its-limits-and.md))
 
 ## Controls of numbers
 
-Every setting that is a number must have a slider and a field. `editor_ui::numbers` must say for each what it is called, how its slider
+Every setting that is a number must have a slider and a field, except that a [point of a tone curve](#tone-curve-editor) has the curve's
+grid in place of sliders. `editor_ui::numbers` must say for each what it is called, how its slider
 is divided, and where it is in the photo's state. Moving, typing, refusing, undoing and saving must be the same code for all.
 
 - Ranges and defaults must come from `editor_core`.
@@ -30,6 +34,28 @@ is divided, and where it is in the photo's state. Moving, typing, refusing, undo
   gain a warning that such a note gives. A warning already there must be kept up to date.
 
 ([ADR-0140](../adrs/0140-every-number-has-one-kind-of-control-and-the.md))
+
+## Tone curve editor
+
+The grid must show input and output from -12 to +4 stops, with lines at white. `editor_ui::curve_pointer` must decide what the pointer is
+on, and `editor_ui::curve_changes` what the curve becomes, both without drawing. Whether a curve is allowed must come from `editor_core`
+alone.
+
+- Clicking the curve must add a point without changing the curve's shape, and take hold of it. Dragging must move a point with its
+  handles, or one handle. The ends move only up and down.
+- A drag must be worked out from the curve as it was when the pointer was pressed, so that going back gives that curve exactly. Selecting,
+  showing and undoing must not change any number of the curve.
+- Against a limit, what is dragged must slide along it. No other point may change. The moved point's own handles may become shorter, and
+  keep their direction.
+- The handles of a point must turn together until the user splits them, and be in line again after the user joins them. Splitting alone must
+  move nothing.
+- The handles of the selected point only are shown. Points and handles must be taken within 10 logical pixels, the closest first, and the
+  curve within 7. A handle closer than 18 to its point must be drawn and taken at that distance.
+- Delete must remove the selected point and never the edit then. An end must stay, and then nothing happens. With no point selected, Delete
+  must remove the edit. Removing a point must undo what adding one does to its neighbors' handles.
+- Escape must give back the curve from before a drag, and otherwise select no point.
+
+([ADR-0141](../adrs/0141-a-drag-on-a-tone-curve-slides-along-its-limits-and.md))
 
 ## Opening a photo
 
@@ -138,8 +164,8 @@ selected step, and right of it the finished image.
 ## Undo
 
 Each finished adjustment must be one undo step: a control dragged and released, a value typed, a switch
-turned, a neutral place picked, "As shot" chosen, or an edit added, moved, removed,
-skipped or enabled again.
+turned, a point of a tone curve or a handle dragged (with adding the point, if the same press did), a neutral place picked, "As shot"
+chosen, or an edit added, moved, removed, skipped or enabled again.
 
 - Undo and redo must cover the sensor stage as well as the chain, and select the step they change.
 - Selecting a step, zooming, moving the wipe, and taking up or leaving the picker must not be undo steps.

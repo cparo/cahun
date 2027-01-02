@@ -124,7 +124,7 @@ impl shader::Pipeline for Pipeline {
                 ),
             ],
         });
-        let render = render_pipeline(device, &module, &layout, format);
+        let render = render_pipeline(device, &module, &layout, format, None);
         // On a screen with half as many pixels, this gives each of them the average of four.
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("step picture"),

@@ -10,7 +10,10 @@ use editor_core::noise_reduction::NoiseReduction;
 use editor_core::setting::NumberSetting;
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::state::{State, Step};
+use editor_core::tone_curve::ToneCurve;
 use editor_core::white_balance::{ChosenLight, Light};
+
+use crate::curve_changes::{self, Axis, allowed, is_between, set_point};
 
 /// A temperature is a million divided by its place on the slider, which is below 0 so that warmer pictures are to the
 /// right. Equal distances then look about equally large.
@@ -18,6 +21,15 @@ const MIRED: f32 = -1e6;
 
 /// The slider for the temperature gives multiples of this many kelvin.
 const KELVIN_STEP: f32 = 10.0;
+
+/// What the numbers shown depend on besides the photo's state.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Shown {
+    /// The light that the camera found, if its levels suit any.
+    pub as_shot: Option<Light>,
+    /// The selected point of the tone curve that is shown, if any.
+    pub point: Option<usize>,
+}
 
 /// A setting that is a number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,11 +50,17 @@ pub enum Number {
     NoiseThreshold,
     /// Its detail limit.
     DetailLimit,
+    /// The chroma setting of a tone curve.
+    Chroma,
+    /// The input of the curve's selected point.
+    PointInput,
+    /// Its output.
+    PointOutput,
 }
 
 impl Number {
     /// Every one.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -51,6 +69,9 @@ impl Number {
         Self::DetailSize,
         Self::NoiseThreshold,
         Self::DetailLimit,
+        Self::Chroma,
+        Self::PointInput,
+        Self::PointOutput,
     ];
 
     /// What the user calls it.
@@ -64,13 +85,16 @@ impl Number {
             Self::DetailSize => "Detail size",
             Self::NoiseThreshold => "Noise threshold",
             Self::DetailLimit => "Detail limit",
+            Self::Chroma => "Chroma",
+            Self::PointInput => "Input",
+            Self::PointOutput => "Output",
         }
     }
 
     /// What it is counted in, if that has a name.
     pub fn unit(self) -> Option<&'static str> {
         match self {
-            Self::Exposure => Some("stops"),
+            Self::Exposure | Self::PointInput | Self::PointOutput => Some("stops"),
             Self::Temperature => Some("K"),
             _ => None,
         }
@@ -87,10 +111,13 @@ impl Number {
             Self::DetailSize => "detail size",
             Self::NoiseThreshold => "noise threshold",
             Self::DetailLimit => "detail limit",
+            Self::Chroma => "chroma",
+            Self::PointInput => "point input",
+            Self::PointOutput => "point output",
         }
     }
 
-    /// What it may be.
+    /// What it may be. For a point of a curve, that depends on the others too ([`allowed`](Self::allowed)).
     pub fn setting(self) -> NumberSetting {
         match self {
             Self::Exposure => Exposure::STOPS,
@@ -101,7 +128,29 @@ impl Number {
             Self::DetailSize => Sharpening::DETAIL_SIZE,
             Self::NoiseThreshold => Sharpening::NOISE_THRESHOLD,
             Self::DetailLimit => Sharpening::DETAIL_LIMIT,
+            Self::Chroma => ToneCurve::CHROMA,
+            Self::PointInput | Self::PointOutput => ToneCurve::GRID,
         }
+    }
+
+    /// Which number of a curve's point it is. `None` for any other setting.
+    fn axis(self) -> Option<Axis> {
+        match self {
+            Self::PointInput => Some(Axis::Input),
+            Self::PointOutput => Some(Axis::Output),
+            _ => None,
+        }
+    }
+
+    /// Whether it has a slider. A point is moved on the curve's grid instead.
+    pub fn has_slider(self) -> bool {
+        self.axis().is_none()
+    }
+
+    /// What it may be in this step, as the rest of the state is now.
+    pub fn allowed(self, state: &State, step: Step, shown: Shown) -> NumberSetting {
+        let range = || allowed(curve(state, step)?, shown.point?, self.axis()?);
+        range().unwrap_or(self.setting())
     }
 
     /// How many places on its slider make up 1. The temperature has none, since its slider is not even.
@@ -110,7 +159,9 @@ impl Number {
             Self::Exposure => Some(3.0),
             Self::Temperature => None,
             Self::Tint => Some(1.0),
-            Self::NoiseReduction => Some(100.0),
+            Self::NoiseReduction | Self::Chroma | Self::PointInput | Self::PointOutput => {
+                Some(100.0)
+            }
             Self::SharpeningAmount | Self::DetailSize | Self::NoiseThreshold => Some(20.0),
             Self::DetailLimit => Some(10.0),
         }
@@ -148,8 +199,12 @@ impl Number {
         }
     }
 
-    /// The value as its field shows it: thirds of a stop with two decimals, and anything else exactly.
+    /// The value as its field shows it: thirds of a stop with two decimals, the numbers of a curve's point with up to
+    /// two, and anything else exactly.
     pub fn text(self, value: f32) -> String {
+        if self.axis().is_some() {
+            return format!("{}", (value * 100.0).round() / 100.0 + 0.0);
+        }
         let thirds = value * 3.0;
         let is_third = thirds.round() / 3.0 == value && thirds.round() % 3.0 != 0.0;
         if self == Self::Exposure && is_third {
@@ -160,8 +215,9 @@ impl Number {
         }
     }
 
-    /// Those of this step, in the order in which they are shown.
-    pub fn of_step(state: &State, step: Step) -> &'static [Self] {
+    /// Those of this step, in the order in which they are shown. `point` is the selected one of a tone curve, if any.
+    /// The input of an end is not among them, since it cannot change.
+    pub fn of_step(state: &State, step: Step, point: Option<usize>) -> &'static [Self] {
         let edit = match step {
             Step::SensorStage => {
                 return &[Self::Temperature, Self::Tint, Self::NoiseReduction];
@@ -176,27 +232,36 @@ impl Number {
                 Self::NoiseThreshold,
                 Self::DetailLimit,
             ],
-            Some(EditKind::ToneCurve(_)) | None => &[],
+            Some(EditKind::ToneCurve(curve)) => match point {
+                Some(point) if is_between(curve, point) => {
+                    &[Self::PointInput, Self::PointOutput, Self::Chroma]
+                }
+                Some(point) if point < curve.points().len() => &[Self::PointOutput, Self::Chroma],
+                _ => &[Self::Chroma],
+            },
+            None => &[],
         }
     }
 
-    /// Its value in this step. `as_shot` is the light that the camera found. `None` if the step has no such setting, or
-    /// if the camera's levels suit no light.
-    pub fn get(self, state: &State, step: Step, as_shot: Option<Light>) -> Option<f32> {
-        if !Self::of_step(state, step).contains(&self) {
+    /// Its value in this step. `None` if the step has no such setting, or if the camera's levels suit no light.
+    pub fn get(self, state: &State, step: Step, shown: Shown) -> Option<f32> {
+        if !Self::of_step(state, step, shown.point).contains(&self) {
             return None;
         }
         let stage = &state.sensor_stage;
         match self {
-            Self::Temperature => shown_light(stage, as_shot).map(|light| light.temperature),
-            Self::Tint => shown_light(stage, as_shot).map(|light| light.tint),
+            Self::Temperature => shown_light(stage, shown.as_shot).map(|light| light.temperature),
+            Self::Tint => shown_light(stage, shown.as_shot).map(|light| light.tint),
             Self::NoiseReduction => Some(stage.noise_reduction.amount()),
             _ => match &edit_at(step).and_then(|at| state.chain.edits.get(at))?.kind {
                 EditKind::Exposure(exposure) => Some(exposure.stops()),
                 EditKind::Sharpening(sharpening) => {
                     self.among(&mut sharpening.settings()).map(|value| *value)
                 }
-                EditKind::ToneCurve(_) => None,
+                EditKind::ToneCurve(curve) => match self.axis() {
+                    Some(axis) => Some(axis.of(curve.points().get(shown.point?)?.at)),
+                    None => Some(curve.chroma()),
+                },
             },
         }
     }
@@ -216,20 +281,14 @@ impl Number {
     /// changes then.
     ///
     /// With a white balance as shot, the other of its two numbers becomes what was shown, or the closest allowed.
-    pub fn set(
-        self,
-        state: &mut State,
-        step: Step,
-        as_shot: Option<Light>,
-        value: f32,
-    ) -> Option<()> {
-        if !Self::of_step(state, step).contains(&self) {
+    pub fn set(self, state: &mut State, step: Step, shown: Shown, value: f32) -> Option<()> {
+        if !Self::of_step(state, step, shown.point).contains(&self) {
             return None;
         }
         let stage = &mut state.sensor_stage;
         match self {
             Self::Temperature | Self::Tint => {
-                let light = shown_light(stage, as_shot);
+                let light = shown_light(stage, shown.as_shot);
                 let light = light.unwrap_or(ChosenLight::default().light());
                 let chosen = if self == Self::Temperature {
                     ChosenLight::new(value, closest(ChosenLight::TINT, light.tint))
@@ -254,21 +313,20 @@ impl Number {
                     *self.among(&mut settings)? = value;
                     *sharpening = Sharpening::new(sharpening.version(), settings).ok()?;
                 }
-                EditKind::ToneCurve(_) => return None,
+                EditKind::ToneCurve(curve) => {
+                    *curve = match self.axis() {
+                        Some(axis) => set_point(curve, shown.point?, axis, value)?,
+                        None => curve_changes::with_chroma(curve, value)?,
+                    };
+                }
             },
         }
         Some(())
     }
 
     /// The same for this place of its slider.
-    pub fn move_to(
-        self,
-        state: &mut State,
-        step: Step,
-        as_shot: Option<Light>,
-        place: f32,
-    ) -> Option<()> {
-        self.set(state, step, as_shot, self.value_at(place))
+    pub fn move_to(self, state: &mut State, step: Step, shown: Shown, place: f32) -> Option<()> {
+        self.set(state, step, shown, self.value_at(place))
     }
 }
 
@@ -281,6 +339,23 @@ fn shown_light(stage: &SensorStage, as_shot: Option<Light>) -> Option<Light> {
             tint: (10.0 * light.tint).round() / 10.0,
         }),
     }
+}
+
+/// The tone curve that this step is. `None` if it is another.
+pub fn curve(state: &State, step: Step) -> Option<&ToneCurve> {
+    match &state.chain.edits.get(edit_at(step)?)?.kind {
+        EditKind::ToneCurve(curve) => Some(curve),
+        _ => None,
+    }
+}
+
+/// Puts another tone curve in the place of this step, if that is one.
+pub fn set_curve(state: &mut State, step: Step, curve: ToneCurve) -> Option<()> {
+    match &mut state.chain.edits.get_mut(edit_at(step)?)?.kind {
+        EditKind::ToneCurve(shown) => *shown = curve,
+        _ => return None,
+    }
+    Some(())
 }
 
 /// The allowed value that is closest to this one.
@@ -304,11 +379,14 @@ mod tests {
 
     use super::*;
 
-    /// A light as a camera could find it, whose numbers are not round.
-    const AS_SHOT: Option<Light> = Some(Light {
-        temperature: 2843.217,
-        tint: -3.456,
-    });
+    /// A light as a camera could find it, whose numbers are not round. The second point of the curve is selected.
+    const AS_SHOT: Shown = Shown {
+        as_shot: Some(Light {
+            temperature: 2843.217,
+            tint: -3.456,
+        }),
+        point: Some(1),
+    };
 
     /// The starting chain and sharpening.
     fn state() -> State {
@@ -328,7 +406,7 @@ mod tests {
         ];
         let mut steps = steps
             .into_iter()
-            .filter(|step| Number::of_step(&state(), *step).contains(&number));
+            .filter(|step| Number::of_step(&state(), *step, AS_SHOT.point).contains(&number));
         match (steps.next(), steps.next()) {
             (Some(step), None) => Ok(step),
             other => Err(format!("{number:?}: {other:?}")),
@@ -342,6 +420,9 @@ mod tests {
             let expected = match number {
                 Number::Temperature => 2843.0,
                 Number::Tint => -3.5,
+                // Of the starting curve.
+                Number::PointInput => -4.5,
+                Number::PointOutput => -5.45,
                 _ => number.setting().default,
             };
             assert_eq!(number.get(&state(), step, AS_SHOT), Some(expected));
@@ -358,8 +439,8 @@ mod tests {
     fn test_set_changes_one_number_within_its_range() -> Result<(), Box<dyn Error>> {
         for number in Number::ALL {
             let step = step_of(number)?;
-            let NumberSetting { min, max, .. } = number.setting();
             let mut state = state();
+            let NumberSetting { min, max, .. } = number.allowed(&state, step, AS_SHOT);
             for value in [min, max, (min + max) / 2.0] {
                 number
                     .set(&mut state, step, AS_SHOT, value)
@@ -383,7 +464,7 @@ mod tests {
     #[test]
     fn test_slider_reaches_both_ends_and_every_stop_has_a_short_text() -> Result<(), Box<dyn Error>>
     {
-        for number in Number::ALL {
+        for number in Number::ALL.into_iter().filter(|number| number.has_slider()) {
             let (step, mut state) = (step_of(number)?, state());
             let NumberSetting { min, max, .. } = number.setting();
             let (start, end) = number.places().into_inner();
@@ -409,7 +490,9 @@ mod tests {
     fn test_first_number_set_keeps_the_other_as_it_was_shown() -> Result<(), Box<dyn Error>> {
         let set = |number: Number, as_shot, value| -> Result<Light, String> {
             let mut state = state();
-            let set = number.set(&mut state, Step::SensorStage, as_shot, value);
+            let point = None;
+            let shown = Shown { as_shot, point };
+            let set = number.set(&mut state, Step::SensorStage, shown, value);
             set.ok_or("not set")?;
             match state.sensor_stage.white_balance {
                 WhiteBalanceSetting::Light(chosen) => Ok(chosen.light()),
@@ -417,9 +500,9 @@ mod tests {
             }
         };
         let light = |temperature, tint| Light { temperature, tint };
-        let tint = set(Number::Tint, AS_SHOT, 4.0)?;
+        let tint = set(Number::Tint, AS_SHOT.as_shot, 4.0)?;
         assert_eq!(tint, light(2843.0, 4.0));
-        let temperature = set(Number::Temperature, AS_SHOT, 3000.0)?;
+        let temperature = set(Number::Temperature, AS_SHOT.as_shot, 3000.0)?;
         assert_eq!(temperature, light(3000.0, -3.5));
         // Shown, but outside what can be set.
         let odd = Some(light(1800.0, 130.0));
@@ -428,6 +511,17 @@ mod tests {
         // Levels of no light.
         assert_eq!(set(Number::Tint, None, 4.0)?, light(5500.0, 4.0));
         Ok(())
+    }
+
+    #[test]
+    fn test_numbers_of_a_curve_follow_its_selected_point() {
+        let of = |point| Number::of_step(&state(), Step::Edit(1), point);
+        assert_eq!(of(None), [Number::Chroma]);
+        for end in [0, 3] {
+            assert_eq!(of(Some(end)), [Number::PointOutput, Number::Chroma]);
+        }
+        assert_eq!(of(Some(2)).len(), 3);
+        assert_eq!(of(Some(4)), [Number::Chroma]);
     }
 
     #[test]
@@ -451,6 +545,9 @@ mod tests {
             (5.0, "5"),
         ] {
             assert_eq!(Number::Exposure.text(stops), text);
+        }
+        for (stops, text) in [(-4.5, "-4.5"), (-0.001, "0"), (0.719_999, "0.72")] {
+            assert_eq!(Number::PointInput.text(stops), text);
         }
         assert_eq!(Number::DetailSize.text(1.0 / 3.0), "0.33333334");
         assert_eq!(Number::Temperature.text(5243.5), "5243.5");

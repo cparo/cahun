@@ -16,12 +16,13 @@ use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
 use editor_core::sharpening::Sharpening;
 use editor_core::state::{State, Step};
-use editor_core::tone_curve::{CurvePoint, Position, ToneCurve};
 use editor_core::white_balance::Light;
 use editor_core::workers::Workers;
 
+use crate::curve_changes::Side;
+use crate::curve_pointer::{Hold, STOP, handle_place, place};
 use crate::error::MeasureError;
-use crate::numbers::Number;
+use crate::numbers::{self, Number, Shown};
 use crate::picture::Picture;
 use crate::previews::{Job, Previews, Size, View, Wanted};
 use crate::rendering::{ExactWork, Look, QuickWork};
@@ -50,12 +51,19 @@ struct Setting {
     control: Control,
 }
 
+/// What the pointer holds of a tone curve.
+#[derive(Clone, Copy)]
+enum Part {
+    Point,
+    Handle,
+}
+
 /// What changes a setting.
 enum Control {
     /// The slider of a number, as it is in the window.
     Slider(Number),
-    /// What a control without one does at a place from 0 to 1.
-    Other(fn(&mut State, f32) -> Result<(), EditError>),
+    /// The pointer, which drags this part of the tone curve's second point up by up to a stop.
+    Curve(Part),
     /// A switch, which does not move.
     Switch(fn(&mut State, bool) -> Result<(), EditError>),
 }
@@ -74,18 +82,19 @@ const fn slider(name: &'static str, step: Step, number: Number) -> Setting {
 }
 
 /// Every setting that changes how a photo looks.
-const SETTINGS: [Setting; 11] = [
+const SETTINGS: [Setting; 12] = [
     slider("Exposure", EXPOSURE, Number::Exposure),
     Setting {
         name: "Tone curve: a point",
         step: CURVE,
-        control: Control::Other(|state, at| set_curve(state, at, 1.0)),
+        control: Control::Curve(Part::Point),
     },
     Setting {
-        name: "Tone curve: chroma",
+        name: "Tone curve: a handle",
         step: CURVE,
-        control: Control::Other(|state, at| set_curve(state, 0.5, at)),
+        control: Control::Curve(Part::Handle),
     },
+    slider("Tone curve: chroma", CURVE, Number::Chroma),
     slider("Sharpening: amount", SHARPENING, Number::SharpeningAmount),
     slider("Sharpening: detail size", SHARPENING, Number::DetailSize),
     slider(
@@ -131,10 +140,16 @@ impl Setting {
                 let (start, end) = number.places().into_inner();
                 let stops = (share * (end - start) / number.step()).round();
                 let place = (start + stops * number.step()).min(end);
-                let moved = number.move_to(state, self.step, as_shot, place);
+                let shown = Shown {
+                    as_shot,
+                    point: None,
+                };
+                let moved = number.move_to(state, self.step, shown, place);
                 moved.ok_or(MeasureError::NoPreview)
             }
-            Control::Other(set) => Ok(set(state, share)?),
+            Control::Curve(part) => {
+                drag_curve(state, self.step, part, share).ok_or(MeasureError::NoPreview)
+            }
             Control::Switch(set) => Ok(set(state, step % 2 == 1)?),
         }
     }
@@ -144,29 +159,20 @@ impl Setting {
     }
 }
 
-/// A curve with this chroma setting and a point in the middle that moves up and down.
-fn set_curve(state: &mut State, at: f32, chroma: f32) -> Result<(), EditError> {
-    let point = |left, at: [f32; 2], right| {
-        let position = |[input, output]: [f32; 2]| Position::new(input, output);
-        CurvePoint {
-            at: position(at),
-            left: Option::map(left, position),
-            right: Option::map(right, position),
-            split: false,
-        }
+/// Drags a part of the second point of this curve up by this share of a stop, as the pointer does it in the window.
+fn drag_curve(state: &mut State, step: Step, part: Part, share: f32) -> Option<()> {
+    const SECOND: usize = 1;
+    let curve = numbers::curve(state, step)?;
+    let point = curve.points().get(SECOND)?;
+    let from = match part {
+        Part::Point => place(point.at),
+        Part::Handle => handle_place(point, Side::Right)?,
     };
-    let middle = (100.0 * (at - 0.5)).round() / 100.0 - 4.0;
-    let points = vec![
-        point(None, [-12.0, -12.0], Some([-10.0, -11.0])),
-        point(
-            Some([-5.0, middle - 1.0]),
-            [-4.0, middle],
-            Some([-3.0, middle + 1.0]),
-        ),
-        point(Some([2.0, 2.0]), [4.0, 3.0], None),
-    ];
-    state.chain.edits[1].kind = EditKind::ToneCurve(ToneCurve::new(1, points, false, chroma)?);
-    Ok(())
+    let mut hold = Hold::new(curve, Some(SECOND), from)?;
+    // The first movement is more than that of an unsteady hand.
+    hold.moved_to((from.0, from.1 - STOP))?;
+    let curve = hold.moved_to((from.0, from.1 - share * STOP))?;
+    numbers::set_curve(state, step, curve)
 }
 
 /// Measures the previews of a photo that has the starting chain and sharpening, for a photo area of this width and

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use editor_core::develop::Warning;
+use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
@@ -13,6 +14,7 @@ use editor_core::state::{State as PhotoState, Step};
 use editor_core::white_balance::Light;
 use editor_core::workers::AbandonSwitch;
 
+use crate::curve_pointer::Place;
 use crate::editing::{Editing, Save};
 use crate::files::{Opened, Project, RawPhoto, SaveError, Source, StartError};
 use crate::kinds::{self, NewEdit};
@@ -64,8 +66,8 @@ pub enum Event {
     QuitAsked,
     /// The user pressed the name of this menu.
     MenuToggled(Menu),
-    /// The user wants nothing of what goes on: an edit being dragged, an open menu, an error, the white balance picker,
-    /// or else a number that was typed.
+    /// The user wants nothing of what goes on: an edit or a part of a curve being dragged, an open menu, an error, the
+    /// white balance picker, a number that was typed, or else the selected point of a curve.
     Escaped,
     /// A file was read, or says what is wrong with it.
     Read(PhotoId, Result<Opened, String>),
@@ -113,6 +115,20 @@ pub enum Event {
     EditAdded(NewEdit),
     /// The user wants to remove the selected edit.
     EditRemoved,
+    /// The user wants to remove the selected point of a curve, or else the selected edit.
+    Deleted,
+    /// The pointer was pressed at this place of the curve's grid.
+    CurvePressed(Place),
+    /// It was moved there, and may have left the grid.
+    CurveDragged(Place),
+    /// It was let go there, or else outside the window, where it has no place.
+    CurveReleased(Option<Place>),
+    /// The user wants to remove the selected point of the curve.
+    PointRemoved,
+    /// The user split the handles of the selected point, or joined them.
+    HandlesSplit(bool),
+    /// The user let the selected curve fall, or no longer.
+    FallingAllowed(bool),
     /// The user turned the selected edit on or off.
     EditEnabled(bool),
     /// The user wants to take the last change back.
@@ -433,6 +449,7 @@ impl State {
             }
             Event::Escaped => {
                 if self.editing_mut().is_some_and(Editing::cancel_drag)
+                    || self.editing_mut().is_some_and(Editing::cancel_curve)
                     || self.menu.take().is_some()
                 {
                     return None;
@@ -441,8 +458,8 @@ impl State {
                     self.cancel_question();
                 } else if self.error.take().is_none() {
                     let editing = self.editing_mut()?;
-                    if !editing.cancel_picker() {
-                        editing.clear_typed();
+                    if !editing.cancel_picker() && !editing.clear_typed() {
+                        editing.deselect_point();
                     }
                 }
             }
@@ -567,7 +584,13 @@ impl State {
                 }
             }
             Event::NumberMoved(number, place) => self.editing_mut()?.move_number(number, place),
-            Event::AdjustmentFinished => self.editing_mut()?.finish(),
+            Event::AdjustmentFinished => {
+                let editing = self.editing_mut()?;
+                // A key that ends the movement of a slider does not let go of a curve.
+                if !editing.is_holding_curve() {
+                    editing.finish();
+                }
+            }
             Event::NumberTyped(number, text) => self.editing_mut()?.type_number(number, text),
             Event::NumberEntered => self.editing_mut()?.enter_typed(),
             Event::HotPixelsFixed(enabled) => {
@@ -592,6 +615,21 @@ impl State {
             Event::StripScrolled(offset) => self.scroll.moved_to(offset),
             Event::EditAdded(new) => self.change(|editing| editing.add_edit(new.edit()))?,
             Event::EditRemoved => self.change(Editing::remove_edit)?,
+            Event::Deleted => self.change(Editing::delete)?,
+            Event::CurvePressed(at) => self.editing_mut()?.press_curve(at),
+            Event::CurveDragged(at) => self.editing_mut()?.drag_curve(at),
+            Event::CurveReleased(at) => {
+                let editing = self.editing_mut()?;
+                if let Some(at) = at {
+                    editing.drag_curve(at);
+                }
+                editing.drop_curve();
+            }
+            Event::PointRemoved => self.change(Editing::remove_point)?,
+            Event::HandlesSplit(split) => self.change(|editing| editing.split_handles(split))?,
+            Event::FallingAllowed(allowed) => {
+                self.change(|editing| editing.allow_falling(allowed))?;
+            }
             Event::EditEnabled(enabled) => self.change(|editing| editing.enable_edit(enabled))?,
             Event::Undo => self.change(Editing::undo)?,
             Event::UndoTyping => {
@@ -719,6 +757,22 @@ impl State {
                 }
                 Warning::OtherLayout(_) => None,
             })
+    }
+
+    /// The lightness that reaches the selected tone curve, as of the last exact preview. `None` if another step is
+    /// selected, or if there was no such curve yet.
+    ///
+    /// Patent condition (ADR-0092, ADR-0142): it may only be drawn, and never be used to make or change a curve.
+    pub fn histogram(&self) -> Option<&Histogram> {
+        let editing = self.editing()?;
+        editing.curve()?;
+        let Step::Edit(at) = editing.selected() else {
+            return None;
+        };
+        let before = editing.state().chain.edits.iter().take(at);
+        let applied = before.filter(|edit| edit.enabled).count();
+        let developed = self.photo.as_ref()?.developed.as_ref()?;
+        developed.steps.reaching(applied)
     }
 
     /// The open photo, if it is the one with this number.
@@ -1676,5 +1730,6 @@ pub(crate) mod tests {
     mod projects;
     mod sensor_stage;
     mod strip;
+    mod tone_curve;
     mod zoom;
 }

@@ -5,8 +5,7 @@ Cahun is a [digital darkroom](glossary.md#digital-darkroom): an editor for photo
 controls and commands. It assumes you know the basics of photography; the [glossary](glossary.md) has a
 short description of each photographic term used here, with a link to read more.
 
-**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), and change every setting except the
-[tone curve](presets.md#tone-curve).** That one is set with [presets](presets.md) from the command line. Each feature is described here once it works.
+**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), and change every setting of theirs.** Each feature is described here once it works.
 
 ## Installing
 
@@ -71,7 +70,8 @@ Developing the photo takes about a second on a fast Mac, and longer on others. A
 ### Edit menu
 
 - **Undo** (Cmd+Z) and **Redo** (Shift+Cmd+Z) – [take back changes](projects.md#undo), and make them again.
-- **Remove Edit** (Delete) – remove the edit that is selected in [the strip](projects.md#the-strip).
+- **Remove Edit** (Delete) – remove the edit that is selected in [the strip](projects.md#the-strip). While a point of a
+  [tone curve](projects.md#tone-curve) is selected, this is **Remove Point**, and removes only the point.
 
 ### File menu
 
