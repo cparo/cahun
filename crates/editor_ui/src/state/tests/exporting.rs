@@ -17,8 +17,8 @@ fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
 }
 
 /// The place `name`, where nothing is yet.
-fn place(name: &str) -> ExportPlace {
-    ExportPlace {
+fn place(name: &str) -> ChosenPlace {
+    ChosenPlace {
         path: name.into(),
         replaces: None,
     }

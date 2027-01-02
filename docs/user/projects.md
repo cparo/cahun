@@ -166,7 +166,7 @@ Behind the curve is a [histogram](glossary.md#histogram) of the photo as it reac
 that are too dark for the grid, black ones included, are a bar to the left of it, and those that are too bright are a bar to the right. The
 histogram is updated when you finish a change. Cahun never changes a curve because of it.
 
-To write a curve as text, use a [preset](presets.md#tone-curve).
+To write a curve as text, use a [preset](presets.md#tone-curve). To use it on other photos, [save a preset](presets.md#saving-a-preset).
 
 ## Saving
 

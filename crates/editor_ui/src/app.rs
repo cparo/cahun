@@ -124,6 +124,11 @@ impl App {
                 Task::perform(self.files.choose_preset(is_in_folder), chosen)
             }
             Action::ReadPreset(id, path) => work::preset(id, path, &self.files),
+            Action::ChoosePresetPlace(id, project) => {
+                let chosen = move |place| Event::PresetPlaceChosen(id, place);
+                Task::perform(self.files.choose_preset_place(&project), chosen)
+            }
+            Action::SavePreset(project, preset) => work::save_preset(project, preset),
             Action::ListPresets => work::presets(&self.files),
             Action::RememberPreset(preset) => work::remember(preset, &self.files),
             Action::ShowPresetsFolder => work::show_presets_folder(&self.files),

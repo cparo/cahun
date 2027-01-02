@@ -72,8 +72,9 @@ mod zoom;
 pub use app::run;
 pub use error::{MeasureError, WindowError};
 pub use files::{
-    CheckedPreset, Choice, Export, ExportChoice, ExportPlace, Files, OpenPhoto, Opened, PresetFile,
-    PresetList, PresetProblem, Project, RawPhoto, SaveError, SeenFile, Source, StartError,
+    CheckedPreset, Choice, ChosenPlace, Export, Files, NewPreset, OpenPhoto, Opened, PlaceChoice,
+    PresetFile, PresetList, PresetProblem, PresetSaveError, Project, RawPhoto, SaveError, SeenFile,
+    Source, StartError,
 };
 pub use preview_times::{PreviewTimes, time_previews};
 pub use system::{Request, Requests, System};

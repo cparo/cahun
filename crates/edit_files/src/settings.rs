@@ -75,12 +75,7 @@ pub fn write_settings(path: &Path, settings: &Settings) -> Result<(), SettingsEr
 fn replace(disk: &dyn Disk, path: &Path, content: &[u8]) -> std::io::Result<()> {
     let folder = path.parent().unwrap_or(Path::new(""));
     std::fs::create_dir_all(folder)?;
-    let new = Temporary::new(folder)?;
-    let mut file = disk.create(new.path())?;
-    disk.write(&mut file, content)?;
-    disk.flush(&file)?;
-    drop(file);
-    new.rename(disk, path)
+    Temporary::with_content(disk, folder, content)?.rename(disk, path)
 }
 
 /// Reads settings with these contents.

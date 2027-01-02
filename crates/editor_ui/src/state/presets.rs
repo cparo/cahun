@@ -67,6 +67,7 @@ impl State {
             && matches!(photo.preset_step, PresetStep::Idle)
             && photo.export_panel.is_none()
             && self.question().is_none()
+            && self.comments_question().is_none()
             && !self.is_choosing
             && !self.is_leaving()
     }

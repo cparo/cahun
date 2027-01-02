@@ -26,6 +26,26 @@ pub enum PresetError {
     Mistakes(Vec<Mistake>),
 }
 
+/// Why a preset was not saved. What was there is as it was.
+#[derive(Debug, Error)]
+pub enum PresetSaveError {
+    /// The preset would be over the size limit, and could not be read again.
+    #[error("with all these edits, it would be larger than 1 MiB, the most a preset may be")]
+    TooLarge,
+    /// The preset would have more edits than allowed.
+    #[error("it would have more than 1,000 edits, the most a preset may have")]
+    TooManyEdits,
+    /// The name is taken, and nothing there may be replaced.
+    #[error("there is already a file with that name")]
+    AlreadyExists,
+    /// The file there is not the one that may be replaced.
+    #[error("the file with that name has changed since it was chosen")]
+    Changed,
+    /// The system could not write the file.
+    #[error("the file could not be written")]
+    Write(#[source] std::io::Error),
+}
+
 /// Why Cahun's settings cannot be read or written.
 #[derive(Debug, Error)]
 pub enum SettingsError {

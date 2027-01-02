@@ -173,3 +173,4 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0147](0147-the-last-preset-used-is-written-once-a-project-or.md) | The last preset used is written once a project or export exists | Accepted | [Settings file](../architecture/window.md#settings-file) |
 | [ADR-0148](0148-skipping-a-preset-s-mistakes-drops-faulty-edits.md) | Skipping a preset's mistakes drops faulty edits whole and resets faulty settings | Accepted | [Mistakes in presets](../architecture/presets.md#mistakes-in-presets) |
 | [ADR-0149](0149-the-list-of-presets-has-limits-and-the-finder.md) | The list of presets has limits and the Finder shows their folder | Accepted | [Presets folder](../architecture/presets.md#presets-folder) |
+| [ADR-0150](0150-cahun-asks-before-a-saved-preset-replaces-a-file.md) | Cahun asks before a saved preset replaces a file that may have comments | Accepted | [Saving a preset](../architecture/presets.md#saving-a-preset) |

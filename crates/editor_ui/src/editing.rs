@@ -601,7 +601,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::curve_pointer::place;
-    use crate::files::{Export, OpenPhoto};
+    use crate::files::{Export, NewPreset, OpenPhoto, PresetSaveError};
 
     /// A project that is never really saved.
     #[derive(Debug)]
@@ -628,6 +628,10 @@ pub(crate) mod tests {
             _state: &State,
         ) -> Result<Arc<dyn Project>, String> {
             Err("not here".to_owned())
+        }
+
+        fn save_preset(&self, _preset: &NewPreset) -> Result<(), PresetSaveError> {
+            Err(PresetSaveError::Failed("not here".to_owned()))
         }
     }
 

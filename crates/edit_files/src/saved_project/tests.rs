@@ -15,7 +15,7 @@ type Outcome = Result<(), Box<dyn Error>>;
 
 /// A stage of saving that can fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
+pub enum Stage {
     Create,
     Copy,
     Open,
@@ -29,7 +29,7 @@ type Interference = Box<dyn Fn() + Send + Sync>;
 
 /// The real disk, with faults.
 #[derive(Default)]
-struct FaultyDisk {
+pub struct FaultyDisk {
     /// Which stage fails, after doing half of what it should.
     fault: Option<Stage>,
     /// What another program does during this stage.
@@ -45,14 +45,16 @@ impl fmt::Debug for FaultyDisk {
 }
 
 impl FaultyDisk {
-    fn failing_at(stage: Stage) -> Arc<Self> {
+    /// A disk on which this stage fails.
+    pub fn failing_at(stage: Stage) -> Arc<Self> {
         Arc::new(Self {
             fault: Some(stage),
             ..Self::default()
         })
     }
 
-    fn with(stage: Stage, interference: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
+    /// A disk on which another program does this during this stage.
+    pub fn with(stage: Stage, interference: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             interference: Some((stage, Box::new(interference))),
             ..Self::default()

@@ -282,4 +282,4 @@ fn fill(
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

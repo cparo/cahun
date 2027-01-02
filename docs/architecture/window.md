@@ -119,13 +119,16 @@ read or write.
 
 - "Close Photo" (Cmd+W) must return to the window with no photo open. With none open, it must close the window.
 - Closing the window, by any means, must quit Cahun. So must Cmd+Q.
-- Closing a photo, opening another and quitting must first wait for the last [save](projects.md#saving) and any running export.
+- Closing a photo, opening another and quitting must first wait for the last [save](projects.md#saving), any running export and a
+  [preset being saved](presets.md#saving-a-preset).
   Quitting must also wait until the last preset used is written, but must go on if that fails. While an export runs, "Finishing the export…" must be shown, with a button to cancel it.
-- After a failed export, none of them may go on by itself: the photo must stay open, and the error must be shown. If macOS asked, it must be
+- After a failed export or a preset that could not be saved, none of them may go on by itself: the photo must stay open, and the error must be shown. If macOS asked, it must be
   told "no" at once.
 - macOS must ask the window before Cmd+Q, Quit in the Dock's menu or logging out ends the program, and wait for its answer. The
   window must agree at once if nothing is pending, and otherwise when the work is done. `macos_platform` must leave winit's
   application delegate in place to do so.
+- While the question about a preset's comments is open, macOS must be told "no" at once, and the window must end the program after the user's
+  answer. "Cancel" must stop closing and quitting.
 - After each upgrade of `iced`, a person must try every way of quitting with work pending.
 - After a failed save, each of them must first ask as
   [Protecting the saved project](projects.md#protecting-the-saved-project) requires. If macOS asked, it must be told "no" at once, and
@@ -134,7 +137,8 @@ read or write.
 ([ADR-0097](../adrs/0097-closing-and-quitting-wait-for-saves-and-exports.md),
 [ADR-0128](../adrs/0128-quitting-waits-by-extending-the-application.md),
 [ADR-0132](../adrs/0132-after-a-failed-save-the-system-is-told-not-to-quit.md),
-[ADR-0146](../adrs/0146-a-failed-export-stops-closing-and-quitting.md))
+[ADR-0146](../adrs/0146-a-failed-export-stops-closing-and-quitting.md),
+[ADR-0150](../adrs/0150-cahun-asks-before-a-saved-preset-replaces-a-file.md))
 
 ## Files opened from the Finder
 

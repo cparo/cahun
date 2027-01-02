@@ -59,7 +59,7 @@ guide = "golden ratio"
 - A curve point whose handles the user split has `split = true`. Without it, handles up to 1° out of line must be accepted
   and used as written, and beyond that are a mistake.
 - Presets must be saved as `.toml`, and read whatever the file is called. The file name is the preset's name.
-- The window must ask before replacing a preset, and say so if the file's comments will be lost.
+- The window must ask before replacing a preset, and say so if the file's comments will be lost ([Saving a preset](#saving-a-preset)).
 
 ([ADR-0054](../adrs/0054-a-preset-lists-the-sensor-stage-settings-and-then.md))
 
@@ -142,6 +142,24 @@ Folder" must open it in the Finder, and create it first if there is none. A pres
 - When the preset has no compose edit, the project's own compose edit must be kept, at the end of the preset's chain.
 
 ([ADR-0096](../adrs/0096-applying-a-preset-to-an-open-project-is-one-undo.md))
+
+## Saving a preset
+
+"Save Preset…" in the File menu must save a preset made from the open project.
+
+- It must hold the sensor stage settings, chain and export settings as they are when the save dialog closes. A control that still moves must be
+  finished first. Where no demosaicing method was chosen, the default for the photo's sensor must be written.
+- It must not be an undo step, leave the project unsaved, or change the last preset used.
+- The dialog must suggest the name `New preset.toml` in the [presets folder](#presets-folder), which must be created if there is none. If there
+  can be none, it must suggest the project's folder.
+- If the chosen name does not end in `.toml`, it must get that ending, and must then be free.
+- What may be replaced, and how, must follow the rules [for exports](export.md#existing-files): only the file that was there when the dialog closed,
+  a link itself, and never the open project or raw file.
+- After the system's dialog, the window must ask once more only if the file that is replaced has comments or may have some. It may have some if it
+  cannot be read, is over 1 MiB, or has a `#` and is not valid TOML. A `#` in quotes must not count.
+- A preset over the limits for reading one must not be saved. A failed save must leave the old file as it was, and no incomplete file.
+
+([ADR-0150](../adrs/0150-cahun-asks-before-a-saved-preset-replaces-a-file.md))
 
 ## Presets on the command line
 

@@ -1,4 +1,4 @@
-//! Writing the state that a project keeps, in the tables that a preset has too.
+//! Writing the settings and edits that a project or a preset keeps, in the tables that both have.
 
 use editor_core::develop::{Demosaicing, SensorStage, WhiteBalanceSetting};
 use editor_core::edit::{Edit, EditKind};
@@ -7,11 +7,23 @@ use editor_core::sensor::FilterLayout;
 use editor_core::state::State;
 use editor_core::tone_curve::{CurvePoint, Position};
 
+use crate::preset::{FORMAT_VERSION, Layout};
 use crate::text::{list, number, string};
 
-/// The state as TOML, with every setting. Where no demosaicing method was chosen, the default for this layout
-/// is written, so that the photo looks the same in a later version with another default.
+/// The state in a project as TOML, with every setting. Where no demosaicing method was chosen, the default for this
+/// layout is written, so that the photo looks the same in a later version with another default.
 pub fn write_state(state: &State, layout: &FilterLayout) -> String {
+    write(state, layout, Layout::Project)
+}
+
+/// A preset that gives other photos this state, as TOML like that of [`write_state`]. Skipped edits are left out.
+pub fn write_preset_text(state: &State, layout: &FilterLayout) -> String {
+    let tables = write(state, layout, Layout::Preset);
+    format!("format_version = {FORMAT_VERSION}\n\n{tables}")
+}
+
+/// The tables with the state, for this kind of file. The photo has the filters `layout`.
+fn write(state: &State, layout: &FilterLayout, file: Layout) -> String {
     let SensorStage {
         hot_pixel_fix,
         noise_reduction,
@@ -58,13 +70,17 @@ pub fn write_state(state: &State, layout: &FilterLayout) -> String {
         string(state.export.jpeg.chroma_subsampling.name()),
     ));
     for edit in &state.chain.edits {
-        out.push_str(&write_edit(edit));
+        match file {
+            Layout::Project => out.push_str(&write_edit(edit, file)),
+            Layout::Preset if edit.enabled => out.push_str(&write_edit(edit, file)),
+            Layout::Preset => {}
+        }
     }
     out
 }
 
-/// One edit as an `[[edit]]` block.
-fn write_edit(edit: &Edit) -> String {
+/// One edit as an `[[edit]]` block, for this kind of file.
+fn write_edit(edit: &Edit, file: Layout) -> String {
     let (name, version, settings) = match &edit.kind {
         EditKind::Exposure(exposure) => {
             let stops = format!("stops = {}\n", number(exposure.stops()));
@@ -91,11 +107,13 @@ fn write_edit(edit: &Edit) -> String {
             ("sharpening", sharpening.version(), settings)
         }
     };
-    format!(
-        "\n[[edit]]\ntype = {}\nversion = {version}\nenabled = {}\n{settings}",
-        string(name),
-        edit.enabled
-    )
+    // A preset has only edits that are enabled, and no such switch.
+    let switch = match file {
+        Layout::Preset => String::new(),
+        Layout::Project => format!("enabled = {}\n", edit.enabled),
+    };
+    let name = string(name);
+    format!("\n[[edit]]\ntype = {name}\nversion = {version}\n{switch}{settings}")
 }
 
 /// One point of a tone curve, on a line of its own.
@@ -201,7 +219,8 @@ pub mod tests {
         Ok(FilterLayout::new(tile)?)
     }
 
-    fn x_trans() -> Result<FilterLayout, Box<dyn Error>> {
+    /// The layout of an X-Trans sensor.
+    pub fn x_trans() -> Result<FilterLayout, Box<dyn Error>> {
         layout(["RBGBRG", "GGRGGB", "GGBGGR", "BRGRBG", "GGBGGR", "GGRGGB"])
     }
 
@@ -263,6 +282,53 @@ pub mod tests {
         assert!(read(&versioned).is_err());
         let preset = parse_state(versioned.as_bytes(), Layout::Preset);
         assert!(matches!(preset, Err(PresetError::Mistakes(found)) if found.len() == 1));
+        Ok(())
+    }
+
+    #[test]
+    fn test_write_preset_text_writes_every_setting_and_no_skipped_edit()
+    -> Result<(), Box<dyn Error>> {
+        let text = write_preset_text(&changed()?, &x_trans()?);
+        let expected = "format_version = 1
+
+[sensor_stage]
+white_balance = { temperature = 5601.3, tint = -7.7 }
+fix_hot_pixels = { version = 1, enabled = false }
+noise_reduction = { version = 1, amount = 0.45 }
+demosaicing = { method = \"markesteijn\", version = 1 }
+
+[export]
+format = \"tiff\"
+
+[jpeg_export]
+quality = 81
+chroma_subsampling = \"4:2:2\"
+
+[tiff_export]
+
+[[edit]]
+type = \"tone curve\"
+version = 1
+chroma = 0.7
+allow_falling = true
+points = [
+  { at = [-12.0, -11.9], right = [-7.9, -11.0] },
+  { at = [0.1, -0.2], left = [-1.3, -0.7], right = [1.0, 1.0], split = true },
+  { at = [4.0, 0.9], left = [3.0, 1.1] },
+]
+
+[[edit]]
+type = \"sharpening\"
+version = 1
+amount = 1.1
+detail_size = 1.7
+noise_threshold = 0.3
+detail_limit = 12.3
+";
+        assert_eq!(text, expected);
+        // The user's own white balance is the only one that is written as numbers.
+        let text = write_preset_text(&State::default(), &x_trans()?);
+        assert!(text.contains("\nwhite_balance = \"as shot\"\n"));
         Ok(())
     }
 }

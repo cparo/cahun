@@ -1,56 +1,13 @@
-//! Exporting from the window: which file may be replaced, and which never. The image itself comes from `develop`.
+//! Exporting from the window. The image itself comes from `develop`.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 
 use editor_core::export::ExportFormat;
-use editor_ui::{Export, ExportPlace, SeenFile};
+use editor_ui::{ChosenPlace, Export};
 use image_export::{Existing, ExportError};
 
 use crate::develop::create;
-use crate::platform::file_id;
-
-/// A file that the open photo is in or came from.
-#[derive(Debug)]
-struct OpenFile {
-    path: PathBuf,
-    /// Tells it from every other file, if it was asked for when the file was opened. So the file is known even if it was
-    /// moved since.
-    id: Option<(u64, u64)>,
-}
-
-/// The files that an export must not replace.
-#[derive(Debug, Clone, Default)]
-pub struct OpenFiles(Vec<Arc<OpenFile>>);
-
-impl OpenFiles {
-    /// These files and the raw file at `path`, which Cahun never changes.
-    pub fn and_raw(&self, path: &Path) -> Self {
-        self.and(path, file_id(path).ok())
-    }
-
-    /// These files and the project at `path`. Each save puts another file there, so that only its path tells.
-    pub fn and_project(&self, path: &Path) -> Self {
-        self.and(path, None)
-    }
-
-    fn and(&self, path: &Path, id: Option<(u64, u64)>) -> Self {
-        let path = path.to_owned();
-        let new = Arc::new(OpenFile { path, id });
-        Self(self.0.iter().cloned().chain([new]).collect())
-    }
-
-    /// Whether `path` leads to one of them, through a link or under another name too.
-    fn contain(&self, path: &Path) -> bool {
-        let Ok(found) = file_id(path) else {
-            return false;
-        };
-        let is_it = |open: &Arc<OpenFile>| {
-            open.id == Some(found) || file_id(&open.path).is_ok_and(|id| id == found)
-        };
-        self.0.iter().any(is_it)
-    }
-}
+use crate::replacing::{self, OpenFiles, seen};
 
 /// The name that the save dialog offers first for an export of the photo in the file `photo`.
 pub fn suggested_name(photo: &Path, format: ExportFormat) -> String {
@@ -59,42 +16,12 @@ pub fn suggested_name(photo: &Path, format: ExportFormat) -> String {
     format!("{name}-export.{}", ending.first().unwrap_or(&""))
 }
 
-/// The place that the user chose, with the file that is there now. To be called as soon as the dialog closes: what is
-/// there then is what the dialog asked about.
-pub fn chosen(path: PathBuf) -> ExportPlace {
-    let replaces = seen(&path);
-    ExportPlace { path, replaces }
-}
-
-/// What the file at `path` looks like now. `None` if there is none, or something that is no file. The dialog does not
-/// ask about a link that leads nowhere either.
-fn seen(path: &Path) -> Option<SeenFile> {
-    let found = std::fs::metadata(path).ok()?;
-    found.is_file().then_some(())?;
-    Some(SeenFile {
-        id: file_id(path).ok()?,
-        length: found.len(),
-        modified: found.modified().ok(),
-    })
-}
-
-/// The place as it is for this format. If the name does not end as the format's files do, it gets the usual ending. The
-/// user has not agreed to replace a file with that name.
-fn with_ending(place: &ExportPlace, format: ExportFormat) -> ExportPlace {
-    if image_export::format_from_name(&place.path) == Some(format) {
-        return place.clone();
-    }
-    let mut path = place.path.as_os_str().to_owned();
-    for part in image_export::endings(format)
-        .first()
-        .iter()
-        .flat_map(|ending| [".", ending])
-    {
-        path.push(part);
-    }
-    ExportPlace {
-        path: path.into(),
-        replaces: None,
+/// The place as it is for this format. If the name does not end as the format's files do, it gets the usual ending.
+fn with_ending(place: &ChosenPlace, format: ExportFormat) -> ChosenPlace {
+    let is_right = image_export::format_from_name(&place.path) == Some(format);
+    match image_export::endings(format).first() {
+        Some(ending) if !is_right => replacing::with_ending(place, ending),
+        _ => place.clone(),
     }
 }
 
@@ -111,7 +38,7 @@ pub fn export(open: &OpenFiles, export: &Export) -> Result<(), String> {
         place,
         workers,
     } = export;
-    let ExportPlace { path, replaces } = with_ending(place, state.export.format);
+    let ChosenPlace { path, replaces } = with_ending(place, state.export.format);
     if open.contain(&path) {
         return Err(
             "it is a file of the photo that is open, which an export never replaces".to_owned(),
@@ -139,7 +66,9 @@ pub fn export(open: &OpenFiles, export: &Export) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
+    use std::path::PathBuf;
     use std::process::Command;
+    use std::sync::Arc;
 
     use editor_core::export::{ChromaSubsampling, ExportSettings, JpegQuality, JpegSettings};
     use editor_core::state::State;
@@ -150,6 +79,8 @@ mod tests {
     use super::*;
     use crate::arguments::ExportOptions;
     use crate::develop::develop;
+    use crate::platform::file_id;
+    use crate::replacing::chosen;
     use crate::window::SystemFiles;
 
     /// A photo that is open in the window.
@@ -179,7 +110,7 @@ mod tests {
         }
 
         /// What an export to this place needs.
-        fn to(&self, place: ExportPlace) -> Export {
+        fn to(&self, place: ChosenPlace) -> Export {
             Export {
                 sensor: Arc::clone(&self.opened.sensor),
                 state: self.state.clone(),
@@ -439,7 +370,7 @@ mod tests {
             {
                 assert_eq!(open.export(other), Err(OPEN.to_owned()), "{other:?}");
                 // Nor if the user is not known to have been asked.
-                let place = ExportPlace {
+                let place = ChosenPlace {
                     path: other.clone(),
                     replaces: None,
                 };

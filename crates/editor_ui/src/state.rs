@@ -19,8 +19,8 @@ use crate::curve_pointer::Place;
 use crate::editing::{Editing, Save};
 use crate::exporting::{ExportPanel, Exporting};
 use crate::files::{
-    CheckedPreset, Export, ExportPlace, OpenPhoto, Opened, PresetFile, PresetList, PresetProblem,
-    Project, RawPhoto, SaveError, Source, StartError,
+    CheckedPreset, ChosenPlace, Export, NewPreset, OpenPhoto, Opened, PresetFile, PresetList,
+    PresetProblem, PresetSaveError, Project, RawPhoto, SaveError, Source, StartError,
 };
 use crate::kinds::{self, NewEdit};
 use crate::numbers::Number;
@@ -35,7 +35,11 @@ use crate::strip::{Scroll, Strip, StripStep, step_at};
 use crate::wipe::{Labels, Wipe};
 use crate::zoom::{Level, Zoom, physical_room};
 
+mod preset_saving;
 mod presets;
+
+pub use preset_saving::CommentsQuestion;
+use preset_saving::PresetSaving;
 
 /// The most memory that everything kept for an open photo may take, in bytes: 2 GB.
 const MAX_KEPT: usize = 2_000_000_000;
@@ -99,6 +103,14 @@ pub enum Event {
     PresetRead(PhotoId, PathBuf, Result<CheckedPreset, PresetProblem>),
     /// The user wants to use the faulty preset without its faulty parts, or else not at all.
     FaultsSkipped(bool),
+    /// The user wants to save a preset made from the open project.
+    PresetSaveAsked,
+    /// The dialog for that was closed, with the place chosen in it, if any.
+    PresetPlaceChosen(PhotoId, Option<ChosenPlace>),
+    /// The preset was saved, or says why not.
+    PresetSaved(Result<(), PresetSaveError>),
+    /// The user wants to replace the preset and lose its comments, or else not to save the new one.
+    CommentsAnswered(bool),
     /// The last preset used was kept, or says why not.
     PresetRemembered(Result<(), String>),
     /// The user wants to see the presets folder.
@@ -194,7 +206,7 @@ pub enum Event {
     /// The user is done with the export panel, and wants to say where the export goes.
     ExportPlaceAsked,
     /// The dialog for that was closed, with the place chosen in it, if any.
-    ExportPlaceChosen(PhotoId, Option<ExportPlace>),
+    ExportPlaceChosen(PhotoId, Option<ChosenPlace>),
     /// The user wants nothing more of the export panel.
     ExportPanelClosed,
     /// The user does not want the export that is running.
@@ -242,6 +254,11 @@ pub enum Action {
     ChoosePreset(PhotoId, bool),
     /// Read and check the preset: [`Event::PresetRead`].
     ReadPreset(PhotoId, PathBuf),
+    /// Show the system's dialog for where to save a preset made from the project at this place:
+    /// [`Event::PresetPlaceChosen`].
+    ChoosePresetPlace(PhotoId, PathBuf),
+    /// Save this preset, which was made from this project: [`Event::PresetSaved`].
+    SavePreset(Arc<dyn Project>, NewPreset),
     /// Read the presets folder: [`Event::PresetsListed`].
     ListPresets,
     /// Keep that this preset, or none, was used last: [`Event::PresetRemembered`].
@@ -302,6 +319,8 @@ pub struct State {
     quitting: Option<Quitting>,
     /// The export that is running, if any.
     exporting: Option<Exporting>,
+    /// The preset that is being saved, if any.
+    preset_saving: Option<PresetSaving>,
     /// Quick previews have it, and exports wait meanwhile.
     right_of_way: RightOfWay,
     presets: Presets,
@@ -463,6 +482,8 @@ pub enum Failure {
     Exporting,
     /// It is a preset of which no part can be used.
     UsingPreset,
+    /// It was to be a preset, and was not saved.
+    SavingPreset,
     /// It is the presets folder, which could not be shown.
     ShowingPresets,
 }
@@ -541,6 +562,7 @@ impl State {
             is_closing: false,
             quitting: None,
             exporting: None,
+            preset_saving: None,
             right_of_way: RightOfWay::default(),
             presets: Presets::default(),
             saves: 0,
@@ -609,6 +631,8 @@ impl State {
                 }
                 if self.question().is_some() {
                     self.cancel_question();
+                } else if self.comments_question().is_some() {
+                    return self.answer_comments(false);
                 } else if self.preset_question().is_some() {
                     return self.answer_preset(false);
                 } else if let Some(photo) = self.photo.as_mut()
@@ -662,6 +686,16 @@ impl State {
             }
             Event::PresetRead(id, path, preset) => self.preset_read(id, &path, preset)?,
             Event::FaultsSkipped(skip) => return self.answer_preset(skip),
+            Event::PresetSaveAsked => {
+                self.menu = None;
+                return self.choose_preset_place();
+            }
+            Event::PresetPlaceChosen(id, place) => {
+                self.is_choosing = false;
+                return self.save_preset(id, place?);
+            }
+            Event::PresetSaved(result) => return self.preset_saved(result),
+            Event::CommentsAnswered(may_lose) => return self.answer_comments(may_lose),
             Event::PresetRemembered(result) => {
                 self.presets.remembered();
                 if let Err(problem) = result {
@@ -1111,6 +1145,7 @@ impl State {
     fn change(&mut self, change: impl FnOnce(&mut Editing)) -> Option<()> {
         self.menu = None;
         if self.question().is_some()
+            || self.comments_question().is_some()
             || self.preset_question().is_some()
             || self.export_panel().is_some()
         {
@@ -1212,7 +1247,7 @@ impl State {
     }
 
     /// Starts to export the photo as it is now.
-    fn export(&mut self, id: PhotoId, place: ExportPlace) -> Option<Action> {
+    fn export(&mut self, id: PhotoId, place: ChosenPlace) -> Option<Action> {
         if self.exporting.is_some() {
             return None;
         }
@@ -1242,8 +1277,7 @@ impl State {
         Some(Action::Export(id, source, export))
     }
 
-    /// This export has ended. If it failed, the user has to know, so the photo stays open. Otherwise it closes now if it
-    /// waited for this.
+    /// This export has ended. If the photo waited for that, it closes now, unless the export failed.
     fn export_ended(&mut self, export: &Exporting, result: Result<(), String>) -> Option<Action> {
         let is_cancelled = export.switch.is_abandoned();
         if let (Ok(()), Some(preset)) = (&result, &export.preset) {
@@ -1257,16 +1291,21 @@ impl State {
             }
             Err(problem) if !is_cancelled => {
                 let name = export.name.clone();
-                self.error = Some(Error::new(Failure::Exporting, name, &problem));
-                let is_system = self.quitting == Some(Quitting::System);
-                if self.is_leaving() {
-                    self.cancel_question();
-                }
-                return is_system.then_some(Action::AnswerQuit(false));
+                return self.fail(Error::new(Failure::Exporting, name, &problem));
             }
             _ => {}
         }
         self.leave()
+    }
+
+    /// Something failed that a photo waits for before it closes. The user has to know, so the photo stays open.
+    fn fail(&mut self, error: Error) -> Option<Action> {
+        self.error = Some(error);
+        let is_system = self.quitting == Some(Quitting::System);
+        if self.is_leaving() {
+            self.cancel_question();
+        }
+        is_system.then_some(Action::AnswerQuit(false))
     }
 
     /// Whether the user can export the photo now.
@@ -1281,6 +1320,7 @@ impl State {
             && self.exporting.is_none()
             && !is_busy
             && self.question().is_none()
+            && self.comments_question().is_none()
     }
 
     /// The export panel, while it is shown.
@@ -1357,6 +1397,14 @@ impl State {
         }
         if self.exporting.is_some() {
             return None;
+        }
+        if self.preset_saving.is_some() {
+            // As above, if the user has a question to answer.
+            let is_system = self.quitting == Some(Quitting::System);
+            return (is_system && self.comments_question().is_some()).then(|| {
+                self.quitting = Some(Quitting::Window);
+                Action::AnswerQuit(false)
+            });
         }
         if self.quitting.is_some() && self.presets.is_remembering() {
             return None;
@@ -2312,6 +2360,7 @@ pub(crate) mod tests {
     }
 
     mod exporting;
+    mod preset_saving;
     mod presets;
     mod previews;
     mod projects;
