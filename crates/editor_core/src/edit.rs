@@ -22,6 +22,23 @@ pub enum EditKind {
     Sharpening(Sharpening),
 }
 
+impl EditKind {
+    /// Applies the edit. Each pixel of `image` is `reduction` pixels of the full-size image wide and high: 1, except
+    /// in a quick preview.
+    pub(crate) fn apply(
+        &self,
+        image: Image<Oklab>,
+        reduction: f32,
+        workers: &Workers,
+    ) -> Result<Image<Oklab>, Abandoned> {
+        match self {
+            Self::Exposure(exposure) => exposure.apply(image, workers),
+            Self::ToneCurve(curve) => curve.apply(image, workers),
+            Self::Sharpening(sharpening) => sharpening.apply(image, reduction, workers),
+        }
+    }
+}
+
 /// One entry in an edit chain.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
@@ -69,11 +86,7 @@ impl EditChain {
     /// When the work was abandoned.
     pub fn apply(&self, image: Image<Oklab>, workers: &Workers) -> Result<Image<Oklab>, Abandoned> {
         let mut enabled = self.edits.iter().filter(|edit| edit.enabled);
-        enabled.try_fold(image, |image, edit| match &edit.kind {
-            EditKind::Exposure(exposure) => exposure.apply(image, workers),
-            EditKind::ToneCurve(curve) => curve.apply(image, workers),
-            EditKind::Sharpening(sharpening) => sharpening.apply(image, workers),
-        })
+        enabled.try_fold(image, |image, edit| edit.kind.apply(image, 1.0, workers))
     }
 }
 

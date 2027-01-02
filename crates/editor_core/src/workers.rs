@@ -108,7 +108,11 @@ impl Workers {
     }
 
     /// Does `work` on runs of values, which do not need to be rows. It gets the place of the first and the run.
-    pub(crate) fn share_runs<T: Send>(
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned. Some values may then be unchanged, so they must not be used.
+    pub fn share_runs<T: Send>(
         &self,
         values: &mut [T],
         work: impl Fn(usize, &mut [T]) + Sync,

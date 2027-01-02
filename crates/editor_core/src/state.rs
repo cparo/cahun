@@ -16,6 +16,15 @@ pub struct State {
     pub export: ExportSettings,
 }
 
+/// A step of the processing that the user can select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The sensor stage.
+    SensorStage,
+    /// The edit at this place in the chain, skipped ones counted.
+    Edit(usize),
+}
+
 impl State {
     /// The state that a photo opens with when no preset is applied, given how many stops above white its file can
     /// record.

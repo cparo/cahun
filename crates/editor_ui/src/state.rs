@@ -3,20 +3,26 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
-use editor_core::edit::EditChain;
-use editor_core::image::{Image, LinearSrgb, Oklab};
+use editor_core::image::{Image, LinearSrgb};
+use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::reduce::fitted_size;
 use editor_core::sensor::SensorValues;
-use editor_core::state::State as PhotoState;
+use editor_core::state::{State as PhotoState, Step};
 use editor_core::workers::AbandonSwitch;
 
 use crate::editing::{Editing, Save};
 use crate::files::{Opened, Project, RawPhoto, SaveError, Source, StartError};
 use crate::picture::Picture;
+use crate::previews::{Job, Previews, Size, Ticket, Wanted};
+use crate::rendering::{ExactWork, Finished, Look, QuickDone, QuickWork};
 
 /// The widest and highest picture that every graphics processor iced accepts can hold.
 const MAX_PICTURE_SIDE: u32 = 8192;
+
+/// The most memory that everything kept for an open photo may take, in bytes: 2 GB.
+const MAX_KEPT: usize = 2_000_000_000;
 
 /// Tells one opened file from the next, so that a late result for an earlier one is ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -51,10 +57,12 @@ pub enum Event {
     Read(PhotoId, Result<Opened, String>),
     /// A photo was developed, or says why it could not be.
     Developed(PhotoId, Result<Finished, String>),
-    /// A photo was drawn again with the edits of this revision, or says why it could not be.
-    Rendered(PhotoId, u64, Result<Arc<Image<LinearSrgb>>, String>),
-    /// A photo was reduced to the size that was asked for.
-    Reduced(PhotoId, Option<Arc<Picture>>),
+    /// A quick preview was made, if nothing went wrong, and ended at this time.
+    QuickMade(PhotoId, Ticket, Option<QuickDone>, Instant),
+    /// A finished image was made, or says why it could not be.
+    ExactMade(PhotoId, Ticket, Result<Finished, String>),
+    /// An exact preview was made from the finished image, if nothing went wrong.
+    Reduced(PhotoId, Ticket, Option<Arc<Picture>>),
     /// The user wants to start a project for the raw file.
     StartProject,
     /// A project was started, or says why not.
@@ -100,13 +108,14 @@ pub enum Action {
     ChoosePlace(PhotoId, PathBuf),
     /// Read and check the file: [`Event::Read`].
     Read(PhotoId, PathBuf),
-    /// Develop the photo with this state: [`Event::Developed`].
-    Develop(PhotoId, Arc<SensorValues>, PhotoState),
-    /// Apply these edits, which have this revision, to the sensor stage's image: [`Event::Rendered`]. The switch
-    /// abandons it.
-    Render(PhotoId, u64, Arc<Image<Oklab>>, EditChain, AbandonSwitch),
-    /// Reduce the photo to this width and height: [`Event::Reduced`].
-    Reduce(PhotoId, Arc<Image<LinearSrgb>>, (u32, u32)),
+    /// Develop the photo that was just opened: [`Event::Developed`].
+    Develop(PhotoId, ExactWork),
+    /// Make a quick preview: [`Event::QuickMade`].
+    MakeQuick(PhotoId, Ticket, QuickWork),
+    /// Make the finished image again, with its exact preview: [`Event::ExactMade`]. The switch abandons it.
+    MakeExact(PhotoId, Ticket, ExactWork, AbandonSwitch),
+    /// Make the exact preview of this size from the finished image: [`Event::Reduced`]. The switch abandons it.
+    Reduce(PhotoId, Ticket, Arc<Image<LinearSrgb>>, Size, AbandonSwitch),
     /// Start a project with this state, at this place if there is one: [`Event::Started`].
     Start(PhotoId, Arc<dyn RawPhoto>, PhotoState, Option<PathBuf>),
     /// Save the project: [`Event::Saved`].
@@ -115,17 +124,6 @@ pub enum Action {
     Quit,
     /// Tell the system whether it may end the program, as it asked to.
     AnswerQuit(bool),
-}
-
-/// A developed photo at full size.
-#[derive(Debug, Clone)]
-pub struct Finished {
-    /// The image after the sensor stage, kept so that a change to an edit does not need that stage again.
-    pub stage: Arc<Image<Oklab>>,
-    /// The finished image, in the colors that an export would have.
-    pub image: Arc<Image<LinearSrgb>>,
-    /// What to tell the user.
-    pub warnings: Vec<String>,
 }
 
 /// Everything the window shows.
@@ -183,20 +181,22 @@ struct Photo {
     /// The name of its file.
     name: String,
     file: PhotoFile,
-    /// The image after the sensor stage. Empty until the photo is developed.
-    stage: Option<Arc<Image<Oklab>>>,
-    /// The finished image, at first empty too.
-    finished: Option<Arc<Image<LinearSrgb>>>,
-    /// The revision of the edits that were drawn last or are being drawn.
-    revision: u64,
-    /// Abandons the drawing under way, if there is any.
-    rendering: Option<AbandonSwitch>,
-    /// The last reduced image, perhaps for another size or from an earlier finished image.
-    picture: Option<Arc<Picture>>,
-    /// Whether `picture` was made from `finished`.
-    is_picture_current: bool,
-    /// Whether one is being made, and if so, whether from `finished`.
-    reducing: Option<bool>,
+    /// What its raw file recorded.
+    sensor: Arc<SensorValues>,
+    /// Empty until the photo is developed.
+    developed: Option<Developed>,
+}
+
+/// What is kept of a photo once it is developed.
+#[derive(Debug)]
+struct Developed {
+    /// What is kept of the sensor stage.
+    stage: Arc<KeptStage>,
+    /// The finished image, with the edits of the last exact preview.
+    finished: Arc<Image<LinearSrgb>>,
+    /// The reduced images that quick previews start from. Empty while one is being made, which has them.
+    kept: Option<KeptImages>,
+    previews: Previews<Look, Arc<Picture>>,
 }
 
 /// What the open photo came from.
@@ -373,9 +373,15 @@ impl State {
                 let photo = self.photo_mut(id)?;
                 match result {
                     Ok(finished) => {
-                        photo.stage = Some(finished.stage);
-                        photo.finished = Some(finished.image);
-                        self.warnings.extend(finished.warnings);
+                        let warnings = warnings_of(&finished.stage);
+                        photo.developed = Some(Developed {
+                            stage: finished.stage,
+                            finished: finished.image,
+                            kept: Some(KeptImages::default()),
+                            // Anything that has changed since it was opened is drawn next.
+                            previews: Previews::new(finished.look),
+                        });
+                        self.warnings.extend(warnings);
                     }
                     Err(problem) => {
                         // A project that was changed already is saved first.
@@ -387,17 +393,33 @@ impl State {
                     }
                 }
             }
-            Event::Rendered(id, revision, result) => {
-                let photo = self.photo_mut(id)?;
-                if photo.revision != revision {
+            Event::QuickMade(id, ticket, done, ended) => {
+                let developed = self.developed_mut(id)?;
+                let (kept, picture, stage) = match done {
+                    Some(done) => (done.kept, Some(done.picture), Some(done.stage)),
+                    // Without one, the last stays. What was kept is made again when it is needed.
+                    None => (KeptImages::default(), None, None),
+                };
+                developed.kept = Some(kept);
+                if developed.previews.quick_ended(ticket, picture, ended) {
+                    let warnings = stage.map(|stage| developed.take_stage(stage));
+                    self.warnings.extend(warnings.unwrap_or_default());
+                }
+            }
+            Event::ExactMade(id, ticket, result) => {
+                let developed = self.developed_mut(id)?;
+                let picture = result.as_ref().map(|finished| finished.picture.clone());
+                if !developed
+                    .previews
+                    .exact_ended(ticket, picture.map_err(|_| ()))
+                {
                     return None;
                 }
-                photo.rendering = None;
                 match result {
-                    Ok(image) => {
-                        photo.finished = Some(image);
-                        photo.is_picture_current = false;
-                        photo.reducing = photo.reducing.map(|_| false);
+                    Ok(finished) => {
+                        developed.finished = finished.image;
+                        let warnings = developed.take_stage(finished.stage);
+                        self.warnings.extend(warnings);
                     }
                     // The edits are kept and saved all the same.
                     Err(problem) => {
@@ -406,12 +428,11 @@ impl State {
                     }
                 }
             }
-            Event::Reduced(id, picture) => {
-                let photo = self.photo_mut(id)?;
-                let is_current = photo.reducing.take() == Some(true);
-                // Without one, the last stays. Trying the same again at once would not help.
-                photo.picture = Some(picture?);
-                photo.is_picture_current = is_current;
+            Event::Reduced(id, ticket, picture) => {
+                // Without one, the last stays.
+                let picture = picture.map(Some).ok_or(());
+                let previews = &mut self.developed_mut(id)?.previews;
+                previews.exact_ended(ticket, picture);
             }
             Event::StartProject => return self.start(None),
             Event::Started(id, result) => {
@@ -491,31 +512,21 @@ impl State {
                 self.left_out.clear();
             }
         }
-        self.reduce()
+        None
     }
 
-    /// The work that is due now besides what [`handle`](Self::handle) gave: saving the project, and drawing it with
-    /// its latest edits. To be called after each event.
-    pub fn due(&mut self) -> Vec<Action> {
+    /// The work that is due now besides what [`handle`](Self::handle) gave: saving the project, and previews of its
+    /// latest edits. To be called after each event, with the time.
+    pub fn due(&mut self, now: Instant) -> Vec<Action> {
+        let room = self.physical_room();
         let Some(photo) = &mut self.photo else {
             return Vec::new();
         };
-        let PhotoFile::Project(editing) = &mut photo.file else {
-            return Vec::new();
-        };
-        let save = editing.next_save().map(|save| Action::Save(photo.id, save));
-        let revision = editing.revision();
-        let is_drawn = revision == photo.revision;
-        let render = photo.stage.as_ref().filter(|_| !is_drawn).map(|stage| {
-            let switch = AbandonSwitch::default();
-            if let Some(last) = photo.rendering.replace(switch.clone()) {
-                last.abandon();
-            }
-            photo.revision = revision;
-            let chain = editing.finished().chain.clone();
-            Action::Render(photo.id, revision, Arc::clone(stage), chain, switch)
-        });
-        save.into_iter().chain(render).collect()
+        let save = photo.editing_mut().and_then(Editing::next_save);
+        let save = save.map(|save| Action::Save(photo.id, save));
+        save.into_iter()
+            .chain(photo.next_previews(room, now))
+            .collect()
     }
 
     /// The open photo, if it is the one with this number.
@@ -523,12 +534,14 @@ impl State {
         self.photo.as_mut().filter(|photo| photo.id == id)
     }
 
+    /// What is kept of the open photo, if it is the one with this number and developed.
+    fn developed_mut(&mut self, id: PhotoId) -> Option<&mut Developed> {
+        self.photo_mut(id)?.developed.as_mut()
+    }
+
     /// The open project, if there is one.
     fn editing_mut(&mut self) -> Option<&mut Editing> {
-        match &mut self.photo.as_mut()?.file {
-            PhotoFile::Project(editing) => Some(editing),
-            PhotoFile::Raw(_) => None,
-        }
+        self.photo.as_mut()?.editing_mut()
     }
 
     /// Counts a control that still moves, and a value that was typed, as finished, since the photo may close.
@@ -576,7 +589,7 @@ impl State {
     /// user first if it could not be saved.
     fn leave(&mut self) -> Option<Action> {
         if !self.is_leaving() {
-            return self.reduce();
+            return None;
         }
         match self.photo.as_mut().map(|photo| &mut photo.file) {
             Some(PhotoFile::Raw(raw)) if raw.is_starting => return None,
@@ -638,19 +651,21 @@ impl State {
             }
         };
         self.warnings.clear();
+        let work = ExactWork {
+            sensor: Arc::clone(&opened.sensor),
+            stage: None,
+            look: Look::from(&state),
+            // The first preview comes from the finished image, once that tells how large it can be.
+            size: None,
+        };
         self.photo = Some(Photo {
             id,
             name,
             file,
-            stage: None,
-            finished: None,
-            revision: 0,
-            rendering: None,
-            picture: None,
-            is_picture_current: false,
-            reducing: None,
+            sensor: opened.sensor,
+            developed: None,
         });
-        Action::Develop(id, opened.sensor, state)
+        Action::Develop(id, work)
     }
 
     /// The user wants to go on as before, with the project unsaved for now.
@@ -685,21 +700,6 @@ impl State {
         (physical(self.room.0), physical(self.room.1))
     }
 
-    /// The work of making a picture that fits the window, unless there is one or another is being made.
-    fn reduce(&mut self) -> Option<Action> {
-        let room = self.physical_room();
-        let photo = self.photo.as_mut()?;
-        let size = photo.size(room)?;
-        let picture = photo.picture.as_ref();
-        let is_made = photo.is_picture_current && picture.is_some_and(|made| made.size() == size);
-        if is_made || photo.reducing.is_some() || room.0 == 0 || room.1 == 0 {
-            return None;
-        }
-        photo.reducing = Some(true);
-        let image = Arc::clone(photo.finished.as_ref()?);
-        Some(Action::Reduce(photo.id, image, size))
-    }
-
     /// What to show in the middle of the window.
     pub fn content(&self) -> Content {
         let Some(photo) = &self.photo else {
@@ -708,7 +708,11 @@ impl State {
                 None => Content::Empty,
             };
         };
-        match &photo.picture {
+        match photo
+            .developed
+            .as_ref()
+            .and_then(|developed| developed.previews.picture())
+        {
             Some(picture) => {
                 let size = photo.size(self.physical_room());
                 let size = size.unwrap_or(picture.size());
@@ -716,6 +720,13 @@ impl State {
             }
             None => Content::Busy(format!("Developing {}…", photo.name)),
         }
+    }
+
+    /// Whether the photo shown stays behind its edits for so long that the user needs a sign of it.
+    pub fn is_working(&self) -> bool {
+        let photo = self.photo.as_ref();
+        let developed = photo.and_then(|photo| photo.developed.as_ref());
+        developed.is_some_and(|developed| developed.previews.is_working())
     }
 
     /// The name of the open photo's file.
@@ -803,14 +814,103 @@ impl State {
 }
 
 impl Photo {
+    /// The project, if it has one.
+    fn editing_mut(&mut self) -> Option<&mut Editing> {
+        match &mut self.file {
+            PhotoFile::Project(editing) => Some(editing),
+            PhotoFile::Raw(_) => None,
+        }
+    }
+
     /// The width and height to show the photo with in an area of this size, both in physical pixels. `None`
     /// until it is developed.
-    fn size(&self, room: (u32, u32)) -> Option<(u32, u32)> {
-        let image = self.finished.as_ref()?;
+    fn size(&self, room: Size) -> Option<Size> {
+        let image = &self.developed.as_ref()?.finished;
         let room = (room.0 as usize, room.1 as usize);
         let (width, height) = fitted_size((image.width(), image.height()), room);
         Some((width as u32, height as u32))
     }
+
+    /// The previews to make now for an area of this size, in physical pixels.
+    fn next_previews(&mut self, room: Size, now: Instant) -> Vec<Action> {
+        let size = self.size(room).filter(|_| room.0 > 0 && room.1 > 0);
+        let Some(developed) = &mut self.developed else {
+            return Vec::new();
+        };
+        let (look, is_moving, selected) = match &self.file {
+            PhotoFile::Raw(raw) => (Look::from(&raw.state), false, Step::SensorStage),
+            PhotoFile::Project(editing) => {
+                let look = Look::from(editing.state());
+                (look, editing.is_moving(), editing.selected())
+            }
+        };
+        let wanted = Wanted {
+            edits: look.clone(),
+            is_moving,
+            is_costly: !developed.stage.suits(&look.sensor_stage),
+            size,
+        };
+        let jobs = developed.previews.next(wanted, now);
+        let for_reduced = developed.room_for_reduced(&self.sensor, MAX_KEPT);
+        if let Some(kept) = &mut developed.kept {
+            kept.limit_to(for_reduced);
+        }
+        let actions = jobs.into_iter().map(|job| match job {
+            Job::Quick(ticket, size, is_half) => {
+                let work = QuickWork {
+                    sensor: Arc::clone(&self.sensor),
+                    stage: Arc::clone(&developed.stage),
+                    kept: developed.kept.take().unwrap_or_default(),
+                    look: look.clone(),
+                    selected,
+                    size,
+                    is_half,
+                    room: for_reduced,
+                };
+                Action::MakeQuick(self.id, ticket, work)
+            }
+            Job::Exact(ticket, size, switch) => {
+                let work = ExactWork {
+                    sensor: Arc::clone(&self.sensor),
+                    stage: Some(Arc::clone(&developed.stage)),
+                    look: look.clone(),
+                    size,
+                };
+                Action::MakeExact(self.id, ticket, work, switch)
+            }
+            Job::Reduce(ticket, size, switch) => {
+                let image = Arc::clone(&developed.finished);
+                Action::Reduce(self.id, ticket, image, size, switch)
+            }
+        });
+        actions.collect()
+    }
+}
+
+impl Developed {
+    /// Keeps this of the sensor stage from now on, and gives what there is to tell the user that the last did not.
+    fn take_stage(&mut self, stage: Arc<KeptStage>) -> Vec<String> {
+        let last = std::mem::replace(&mut self.stage, stage);
+        let known = warnings_of(&last);
+        let mut warnings = warnings_of(&self.stage);
+        warnings.retain(|warning| !known.contains(warning));
+        warnings
+    }
+
+    /// How much memory is left for reduced images, in bytes, if everything kept for the photo may take `most`.
+    fn room_for_reduced(&self, sensor: &SensorValues, most: usize) -> usize {
+        let pictures = self
+            .previews
+            .pictures()
+            .map(|picture| picture.bytes().len());
+        let others = sensor.bytes() + self.stage.bytes() + self.finished.bytes();
+        most.saturating_sub(others + pictures.sum::<usize>())
+    }
+}
+
+/// What developing a photo gave to tell the user.
+fn warnings_of(stage: &KeptStage) -> Vec<String> {
+    stage.warnings().iter().map(ToString::to_string).collect()
 }
 
 /// The name of a file without its folder, to show to the user.
@@ -918,15 +1018,30 @@ pub(crate) mod tests {
         SensorValues::new(vec![200; 12 * 8], 12, crop, calibration).map(Arc::new)
     }
 
-    /// A developed photo of this width and height.
-    fn finished(width: usize, height: usize, warnings: &[&str]) -> Result<Finished, String> {
+    /// What developing the tiny photo warns about.
+    const WARNING: &str =
+        "This photo's sensor is not an X-Trans one, so hot pixels were not fixed.";
+
+    /// The tiny photo developed with what the work asks for, but with a finished image of this width and height.
+    fn finished(work: ExactWork, width: usize, height: usize) -> Result<Finished, String> {
+        let workers = Workers::all();
+        let size = work.size;
+        let finished = work.run(&workers).map_err(|error| error.to_string())?;
         let image = Image::new(width, vec![[0.5; 3]; width * height]).ok_or("no image")?;
-        let stage = Image::new(1, vec![[0.5, 0.0, 0.0]]).ok_or("no image")?;
+        let picture = size.map(|size| Picture::new(&image, size, &workers).map(Arc::new));
         Ok(Finished {
-            stage: Arc::new(stage),
+            picture: picture.transpose().map_err(|error| error.to_string())?,
             image: Arc::new(image),
-            warnings: warnings.iter().map(ToString::to_string).collect(),
+            ..finished
         })
+    }
+
+    /// The work of developing the tiny photo that this action must be.
+    fn developing(action: Option<Action>) -> Result<(PhotoId, ExactWork), String> {
+        match action {
+            Some(Action::Develop(id, work)) => Ok((id, work)),
+            other => Err(format!("{other:?}")),
+        }
     }
 
     /// Starts to open a file, and gives its number.
@@ -937,13 +1052,25 @@ pub(crate) mod tests {
         }
     }
 
-    /// Does the work of reducing that the state asked for.
-    fn reduce(state: &mut State, action: Option<Action>) -> Result<Option<Action>, String> {
-        match action {
-            Some(Action::Reduce(id, image, size)) => {
-                let picture = Picture::new(&image, size, &Workers::all());
+    /// The work that is due, without waiting for a clock.
+    fn due(state: &mut State) -> Vec<Action> {
+        state.due(Instant::now())
+    }
+
+    /// Does the only work that is due, which must be reducing the finished image, and gives what is due then.
+    fn reduce(state: &mut State) -> Result<Vec<Action>, String> {
+        let actions = due(state);
+        reduce_with(state, actions)
+    }
+
+    /// The same for work that was due before.
+    fn reduce_with(state: &mut State, actions: Vec<Action>) -> Result<Vec<Action>, String> {
+        match actions.as_slice() {
+            [Action::Reduce(id, ticket, image, size, _)] => {
+                let picture = Picture::new(image, *size, &Workers::all());
                 let picture = picture.map_err(|error| error.to_string())?;
-                Ok(state.handle(Event::Reduced(id, Some(Arc::new(picture)))))
+                state.handle(Event::Reduced(*id, *ticket, Some(Arc::new(picture))));
+                Ok(due(state))
             }
             other => Err(format!("{other:?}")),
         }
@@ -956,10 +1083,11 @@ pub(crate) mod tests {
         state.handle(Event::Room(150.0, 150.0));
         let id = open(&mut state, "photos/first.raf")?;
         let action = state.handle(Event::Read(id, Ok(raw_photo()?)));
-        assert!(matches!(action, Some(Action::Develop(develop, ..)) if develop == id));
-        let developed = finished(600, 400, &["the noise could not be measured"]);
-        let action = state.handle(Event::Developed(id, developed));
-        assert!(reduce(&mut state, action)?.is_none());
+        let (develop, work) = developing(action)?;
+        assert_eq!(develop, id);
+        assert!(due(&mut state).is_empty());
+        state.handle(Event::Developed(id, finished(work, 600, 400)));
+        assert!(reduce(&mut state)?.is_empty());
         Ok((state, id))
     }
 
@@ -984,7 +1112,7 @@ pub(crate) mod tests {
         let (state, _) = with_photo()?;
         assert_eq!(shown(&state), Some([(300, 200); 2]));
         assert_eq!(state.photo_name(), Some("first.raf"));
-        assert_eq!(state.warnings(), ["The noise could not be measured."]);
+        assert_eq!(state.warnings(), [WARNING]);
         Ok(())
     }
 
@@ -1000,7 +1128,7 @@ pub(crate) mod tests {
         assert_eq!(error.problem, "The raw file is damaged.");
         assert_eq!(state.photo_name(), Some("first.raf"));
         assert_eq!(shown(&state), Some([(300, 200); 2]));
-        assert_eq!(state.warnings(), ["The noise could not be measured."]);
+        assert_eq!(state.warnings(), [WARNING]);
         // The error stays through other events, until dismissed.
         state.handle(Event::Scale(2.0));
         assert!(state.error().is_some());
@@ -1012,16 +1140,20 @@ pub(crate) mod tests {
     #[test]
     fn test_handle_second_photo_replaces_the_first_once_read() -> Result<(), Box<dyn StdError>> {
         let (mut state, first) = with_photo()?;
+        state.handle(Event::Room(100.0, 100.0));
+        let late = due(&mut state);
         let second = open(&mut state, "second.raf")?;
-        state.handle(Event::Read(second, Ok(raw_photo()?)));
+        let action = state.handle(Event::Read(second, Ok(raw_photo()?)));
         assert_eq!(state.photo_name(), Some("second.raf"));
         assert!(state.warnings().is_empty());
         // Results for the first photo come too late.
-        assert!(
-            state
-                .handle(Event::Developed(first, finished(60, 40, &[])))
-                .is_none()
-        );
+        let (_, work) = developing(action)?;
+        state.handle(Event::Developed(first, finished(work.clone(), 60, 40)));
+        assert!(reduce_with(&mut state, late.clone())?.is_empty());
+        assert!(matches!(state.content(), Content::Busy(_)));
+        // Also once the second is developed.
+        state.handle(Event::Developed(second, finished(work, 60, 40)));
+        assert_eq!(reduce_with(&mut state, late)?.len(), 1);
         assert!(matches!(state.content(), Content::Busy(_)));
         Ok(())
     }
@@ -1117,7 +1249,8 @@ pub(crate) mod tests {
         assert!(state.handle(Event::Close).is_none());
         assert!(matches!(state.content(), Content::Empty));
         assert!(state.photo_name().is_none() && state.warnings().is_empty());
-        assert!(state.handle(Event::Reduced(id, None)).is_none());
+        let late = Event::Reduced(id, Ticket::default(), None);
+        assert!(state.handle(late).is_none());
         assert!(matches!(state.handle(Event::Close), Some(Action::Quit)));
         Ok(())
     }
@@ -1179,22 +1312,28 @@ pub(crate) mod tests {
     #[test]
     fn test_handle_follows_the_size_and_scale_of_the_window() -> Result<(), Box<dyn StdError>> {
         let (mut state, _) = with_photo()?;
-        let larger = state.handle(Event::Room(200.0, 150.0));
+        state.handle(Event::Room(200.0, 150.0));
+        let larger = due(&mut state);
         // Stretched until the picture for the new size is ready. Changes meanwhile wait.
         assert_eq!(shown(&state), Some([(300, 200), (400, 267)]));
-        assert!(state.handle(Event::Room(100.0, 150.0)).is_none());
-        let last = reduce(&mut state, larger)?;
-        assert!(reduce(&mut state, last)?.is_none());
+        state.handle(Event::Room(100.0, 150.0));
+        assert!(due(&mut state).is_empty());
+        let last = reduce_with(&mut state, larger)?;
+        assert!(reduce_with(&mut state, last)?.is_empty());
         assert_eq!(shown(&state), Some([(200, 133); 2]));
         // Back at a size that it has, and on a screen with another density.
-        assert!(state.handle(Event::Room(100.0, 150.0)).is_none());
-        let coarser = state.handle(Event::Scale(1.0));
-        reduce(&mut state, coarser)?;
+        state.handle(Event::Room(100.0, 150.0));
+        assert!(due(&mut state).is_empty());
+        state.handle(Event::Scale(1.0));
+        reduce(&mut state)?;
         assert_eq!(shown(&state), Some([(100, 67); 2]));
         // Never larger than the photo.
-        let huge = state.handle(Event::Room(5000.0, 5000.0));
-        reduce(&mut state, huge)?;
+        state.handle(Event::Room(5000.0, 5000.0));
+        reduce(&mut state)?;
         assert_eq!(shown(&state), Some([(600, 400); 2]));
+        // Nothing to do without any room.
+        state.handle(Event::Room(0.0, 300.0));
+        assert!(due(&mut state).is_empty());
         Ok(())
     }
 
@@ -1212,5 +1351,6 @@ pub(crate) mod tests {
         Ok(())
     }
 
+    mod previews;
     mod projects;
 }

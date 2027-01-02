@@ -197,6 +197,11 @@ impl SensorValues {
         &self.values
     }
 
+    /// How much memory the values take, in bytes.
+    pub fn bytes(&self) -> usize {
+        size_of_val(self.values.as_slice())
+    }
+
     /// The number of pixels in a row of the whole sensor.
     pub fn width(&self) -> usize {
         self.width

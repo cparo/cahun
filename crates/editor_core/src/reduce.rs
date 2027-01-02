@@ -1,7 +1,7 @@
-//! Making a finished image smaller, to show it in a window.
+//! Making an image smaller, to show it in a window.
 
 use crate::error::Abandoned;
-use crate::image::{Image, LinearSrgb};
+use crate::image::{ColorSpace, Image, Linear};
 use crate::workers::Workers;
 
 /// The width and height of the largest image with the shape of `image` that fits in `room`, both as width and
@@ -25,12 +25,23 @@ pub fn fitted_size(image: (usize, usize), room: (usize, usize)) -> (usize, usize
 /// # Errors
 ///
 /// When the work was abandoned.
-pub fn reduce(
-    image: &Image<LinearSrgb>,
+pub fn reduce<S: Linear>(
+    image: &Image<S>,
     width: usize,
     height: usize,
     workers: &Workers,
-) -> Result<Image<LinearSrgb>, Abandoned> {
+) -> Result<Image<S>, Abandoned> {
+    reduce_as(image, |pixel| pixel, (width, height), workers)
+}
+
+/// [`reduce`] for an image that `to_linear` first brings into a color space whose light can be mixed, a row at
+/// a time.
+pub(crate) fn reduce_as<S: ColorSpace, T: Linear>(
+    image: &Image<S>,
+    to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+    (width, height): (usize, usize),
+    workers: &Workers,
+) -> Result<Image<T>, Abandoned> {
     let width = width.clamp(1, image.width());
     let height = height.clamp(1, image.height());
     let columns: Vec<Mix> = (0..width)
@@ -39,7 +50,11 @@ pub fn reduce(
     let mut narrowed = vec![[0.0; 3]; width * image.height()];
     workers.share_rows(&mut narrowed, width, |first, rows| {
         let whole = image.pixels()[first * image.width()..].chunks_exact(image.width());
-        for (sums, row) in rows.chunks_exact_mut(width).zip(whole) {
+        let mut row = vec![[0.0; 3]; image.width()];
+        for (sums, whole) in rows.chunks_exact_mut(width).zip(whole) {
+            for (linear, pixel) in row.iter_mut().zip(whole) {
+                *linear = to_linear(*pixel);
+            }
             for (sum, mix) in sums.iter_mut().zip(&columns) {
                 for (pixel, weight) in row[mix.first..].iter().zip(&mix.weights) {
                     add(sum, pixel, *weight);
@@ -113,6 +128,7 @@ mod tests {
     use std::error::Error;
 
     use super::*;
+    use crate::image::LinearSrgb;
 
     #[test]
     fn test_fitted_size_keeps_the_shape_and_never_enlarges() {
@@ -132,7 +148,7 @@ mod tests {
     #[test]
     fn test_reduce_to_the_same_size_changes_nothing() -> Result<(), Box<dyn Error>> {
         let pixels = (0..35).map(|at| [at as f32, 0.5, -1.0]).collect();
-        let image = Image::new(7, pixels).ok_or("no image")?;
+        let image = Image::<LinearSrgb>::new(7, pixels).ok_or("no image")?;
         assert_eq!(reduce(&image, 7, 5, &Workers::all())?, image);
         Ok(())
     }
@@ -140,7 +156,8 @@ mod tests {
     #[test]
     fn test_reduce_keeps_an_even_color_and_its_size_up_to_the_edges() -> Result<(), Box<dyn Error>>
     {
-        let image = Image::new(31, vec![[0.25, 0.5, 1.0]; 31 * 23]).ok_or("no image")?;
+        let image =
+            Image::<LinearSrgb>::new(31, vec![[0.25, 0.5, 1.0]; 31 * 23]).ok_or("no image")?;
         for (width, height) in [(30, 22), (10, 7), (3, 23), (1, 1)] {
             let reduced = reduce(&image, width, height, &Workers::all())?;
             assert_eq!((reduced.width(), reduced.height()), (width, height));
@@ -165,7 +182,7 @@ mod tests {
                 }; 3]
             })
             .collect();
-        let image = Image::new(64, pixels).ok_or("no image")?;
+        let image = Image::<LinearSrgb>::new(64, pixels).ok_or("no image")?;
         let reduced = reduce(&image, 16, 16, &Workers::all())?;
         for row in reduced.pixels().as_chunks::<16>().0 {
             // Half of the light, which is not the middle of sRGB's encoded values.

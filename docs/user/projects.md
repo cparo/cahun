@@ -25,8 +25,11 @@ Highlights that show as plain white may still have detail in the raw file, and l
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| **Exposure**, slider | -5 – 5 stops | 0 stops | Moves in steps of 1/3 stop. The photo changes when you let go. |
+| **Exposure**, slider | -5 – 5 stops | 0 stops | Moves in steps of 1/3 stop. The photo changes as you move it. |
 | **Exposure**, field | -5 – 5 stops | 0 stops | Takes an exact number, such as 0.25. Press Return to apply it, or Escape to drop it. |
+
+While you move a control, Cahun shows a quick version of the photo, which can be a little coarser. When you let go, it is replaced within
+about a second by one that looks as the exported photo will. Fine detail and small bright spots may change slightly then.
 
 The control is for the first exposure edit in the project. A project whose edits include no exposure, such as one that somebody else
 made, does not show it.

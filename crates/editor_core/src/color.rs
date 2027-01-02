@@ -241,7 +241,8 @@ fn evaluate([c0, c1, c2, c3]: &[f64; 4], at: f64) -> f64 {
 }
 
 /// The last place before `end` where the cubic crosses `bound`, which lies between its values at 0 and at
-/// `end`. The place returned is on the near side, where the cubic has not crossed it yet.
+/// `end`. The place returned is on the near side, where the cubic has not crossed it yet. As an `f32` it is the
+/// closest there is.
 fn last_crossing(cubic: &[f64; 4], bound: f64, end: f64) -> f64 {
     let above = evaluate(cubic, end) > bound;
     let beyond = |at: f64| (evaluate(cubic, at) > bound) == above;
@@ -262,8 +263,27 @@ fn last_crossing(cubic: &[f64; 4], bound: f64, end: f64) -> f64 {
             break;
         }
     }
-    // Halves the range until no number lies between its ends.
+    // Newton's method most often comes so close to the crossing that little is left to halve. Where it does not, the
+    // range only stays larger.
+    let mut guess = (low + high) / 2.0;
+    for _ in 0..4 {
+        let slope = c1 + guess * (2.0 * c2 + guess * 3.0 * c3);
+        guess = (guess - (evaluate(cubic, guess) - bound) / slope).clamp(low, high);
+    }
+    for at in [guess - 1e-9, guess + 1e-9] {
+        if at > low && at < high {
+            if beyond(at) {
+                high = at;
+            } else {
+                low = at;
+            }
+        }
+    }
+    // Halves the range until its ends are the same in the precision of a color.
     loop {
+        if low as f32 == high as f32 {
+            return low;
+        }
         let middle = (low + high) / 2.0;
         if middle <= low || middle >= high {
             return low;
@@ -470,6 +490,27 @@ mod tests {
                     let (a, b) = (change * (a * cos - b * sin), change * (a * sin + b * cos));
                     check_fit([lightness, a, b]);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn test_last_crossing_is_the_one_that_only_halving_finds() {
+        // Each cubic rises from 0 to 1 without turning, steeply or almost flat in places.
+        for [c1, c2] in [[1.0, 0.0], [3.0, -3.0], [0.0, 0.0], [1e-6, 0.3], [0.2, 0.8]] {
+            let cubic = [0.0, c1, c2, 1.0 - c1 - c2];
+            for bound in (1..1000).map(|i| f64::from(i) / 1000.0) {
+                let (mut low, mut high) = (0.0, 1.0);
+                for _ in 0..200 {
+                    let middle: f64 = (low + high) / 2.0;
+                    if evaluate(&cubic, middle) > bound {
+                        high = middle;
+                    } else {
+                        low = middle;
+                    }
+                }
+                let found = last_crossing(&cubic, bound, 1.0);
+                assert_eq!(found as f32, low as f32, "{cubic:?} at {bound}");
             }
         }
     }

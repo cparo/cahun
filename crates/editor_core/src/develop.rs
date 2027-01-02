@@ -138,8 +138,26 @@ pub fn develop(
     settings: &SensorStage,
     workers: &Workers,
 ) -> Result<Developed, Abandoned> {
-    let calibration = sensor.calibration();
-    let white_balance = settings.white_balance.levels(calibration);
+    let (camera, warnings) = camera_colors(sensor, settings, workers)?;
+    Ok(Developed {
+        image: finish(
+            camera,
+            sensor.calibration(),
+            settings.white_balance,
+            workers,
+        )?,
+        warnings,
+    })
+}
+
+/// The steps of the stage up to demosaicing, with what to tell the user. No value is limited, and the image is not
+/// turned yet.
+pub(crate) fn camera_colors(
+    sensor: &SensorValues,
+    settings: &SensorStage,
+    workers: &Workers,
+) -> Result<(Image<LinearCamera>, Vec<Warning>), Abandoned> {
+    let white_balance = settings.white_balance.levels(sensor.calibration());
     let mut warnings = Vec::new();
     let values = subtract_black(sensor, workers)?;
     let values = clean(sensor, values, settings, &mut warnings, workers)?;
@@ -152,13 +170,40 @@ pub fn develop(
         &mut warnings,
         workers,
     )?;
+    Ok((camera, warnings))
+}
+
+/// The steps of the stage after demosaicing, for camera colors that have this white balance.
+pub(crate) fn finish(
+    camera: Image<LinearCamera>,
+    calibration: &Calibration,
+    white_balance: WhiteBalanceSetting,
+    workers: &Workers,
+) -> Result<Image<Oklab>, Abandoned> {
+    let white_balance = white_balance.levels(calibration);
     let camera = limit_highlights(camera, &white_balance, workers)?;
     let image = calibration.colors.to_linear_srgb(camera, workers)?;
     let gain = calibration.dynamic_range_push.exp2();
     let brightened = image.map(workers, |pixel| pixel.map(|value| value * gain))?;
-    Ok(Developed {
-        image: to_oklab(brightened, workers)?.turned(calibration.turn, workers)?,
-        warnings,
+    to_oklab(brightened, workers)?.turned(calibration.turn, workers)
+}
+
+/// These demosaiced camera colors, which have the white balance `from`, with the white balance `to` instead. No
+/// value may have been limited.
+///
+/// Demosaicing with the other white balance would give slightly different colors at fine edges, so this is for
+/// quick previews only.
+pub(crate) fn retint(
+    camera: Image<LinearCamera>,
+    calibration: &Calibration,
+    from: WhiteBalanceSetting,
+    to: WhiteBalanceSetting,
+    workers: &Workers,
+) -> Result<Image<LinearCamera>, Abandoned> {
+    let [from, to] = [from, to].map(|setting| amplification(&setting.levels(calibration)));
+    let change: [f32; 3] = std::array::from_fn(|color| to[color] / from[color]);
+    camera.map(workers, |pixel| {
+        std::array::from_fn(|color| pixel[color] * change[color])
     })
 }
 
@@ -451,6 +496,38 @@ mod tests {
             // Toward yellow.
             assert!(after[2] > before[2] + 0.01, "{temperature}: {after:?}");
             before = after;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_retint_gives_what_another_white_balance_does_in_even_areas()
+    -> Result<(), Box<dyn Error>> {
+        // Ordinary, and with blown highlights.
+        for values in [[2000, 2500, 1700], [9000; 3], [9000, 9000, 1200]] {
+            let sensor = sensor(calibration()?, values)?;
+            let calibration = sensor.calibration();
+            let as_shot = SensorStage::default();
+            for to in [
+                light(2500.0, 30.0)?,
+                light(9000.0, -40.0)?,
+                as_shot.white_balance,
+            ] {
+                let workers = Workers::all();
+                let (camera, _) = camera_colors(&sensor, &as_shot, &workers)?;
+                let camera = retint(camera, calibration, as_shot.white_balance, to, &workers)?;
+                let quick = finish(camera, calibration, to, &workers)?;
+                let exact = SensorStage {
+                    white_balance: to,
+                    ..as_shot
+                };
+                let exact = develop_with(&sensor, &exact)?.image;
+                for (quick, exact) in quick.pixels().iter().zip(exact.pixels()) {
+                    for (quick, exact) in quick.iter().zip(exact) {
+                        assert!((quick - exact).abs() < 1e-4, "{to:?}: {quick}, not {exact}");
+                    }
+                }
+            }
         }
         Ok(())
     }

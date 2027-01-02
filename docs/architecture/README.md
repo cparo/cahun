@@ -98,6 +98,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Where processing runs](preview.md#where-processing-runs)
   - [Quick and exact previews](preview.md#quick-and-exact-previews)
   - [Shortcuts in the quick preview](preview.md#shortcuts-in-the-quick-preview)
+  - [Benchmark](preview.md#benchmark)
   - [Zoom](preview.md#zoom)
   - [Step pictures, histogram and wipe](preview.md#step-pictures-histogram-and-wipe)
   - [Memory](preview.md#memory)

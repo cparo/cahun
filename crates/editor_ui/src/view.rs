@@ -205,12 +205,24 @@ fn photo_area(state: &State) -> Element<'_, Message> {
             .height(Fill)
             .into(),
     };
-    let area = container(stack![content, state.error().map(error)])
+    let working = state.is_working().then(working);
+    let area = container(stack![content, working, state.error().map(error)])
         .width(Fill)
         .height(Fill)
         .style(|_: &Theme| container::background(SURROUND));
     let has_room = |size: iced::Size| Message::State(Event::Room(size.width, size.height));
     sensor(area).on_show(has_room).on_resize(has_room).into()
+}
+
+/// The sign over the photo that it does not show the latest change yet.
+fn working() -> Element<'static, Message> {
+    let sign = container(text("Updating the photo…")).padding(8);
+    let sign = container(sign.style(container::bordered_box)).padding(12);
+    sign.width(Fill)
+        .height(Fill)
+        .align_bottom(Fill)
+        .align_x(Center)
+        .into()
 }
 
 /// An error in the middle of the window.
