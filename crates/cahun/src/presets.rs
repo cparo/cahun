@@ -242,13 +242,18 @@ mod tests {
     #[test]
     fn test_list_gives_names_without_their_ending() -> Result<(), Box<dyn Error>> {
         let (_temporary, files, folder) = with_folder()?;
-        for name in ["soft.toml", "B.v2.TOML", "two\nlines \u{202e}lmot.toml"] {
+        for name in ["soft.toml", "B.v2.TOML", "two lines \u{202e}lmot.toml"] {
             std::fs::write(folder.join(name), SOFT)?;
         }
         let list = files.list()?;
         let names: Vec<&str> = list.files.iter().map(|file| file.name.as_str()).collect();
-        assert_eq!(names, ["B.v2", "soft", "two\u{fffd}lines \u{fffd}lmot"]);
+        assert_eq!(names, ["B.v2", "soft", "two lines \u{fffd}lmot"]);
         assert_eq!(list.files[1].path, folder.join("soft.toml"));
+        // Windows allows no file with such a name.
+        assert_eq!(
+            preset_name(Path::new("two\nlines.toml")),
+            "two\u{fffd}lines"
+        );
         // Without a place for them, there are none.
         assert_eq!(PresetFiles::default().list()?, PresetList::default());
         Ok(())
