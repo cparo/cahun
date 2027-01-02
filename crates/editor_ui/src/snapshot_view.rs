@@ -26,6 +26,9 @@ const ROW_HEIGHT: f32 = 46.0;
 /// The most height of the list. In a lower window, it gets what is left.
 const LIST_HEIGHT: f32 = 9.0 * ROW_HEIGHT;
 
+/// The height of what is above, below and around the list in its dialog.
+const AROUND_LIST: f32 = 128.0;
+
 /// Puts the cursor into the field for the name, with all of it selected.
 pub fn type_name<T: Send + 'static>() -> Task<T> {
     operation::focus(NAME_FIELD).chain(operation::select_all(NAME_FIELD))
@@ -42,6 +45,12 @@ pub fn scroll_to<T>(place: f32) -> Task<T> {
 
 /// The dialog. Nothing else can be pressed while it is open.
 pub fn view(dialog: SnapshotDialog<'_>) -> Element<'_, Message> {
+    let height = match &dialog {
+        SnapshotDialog::List { snapshots, .. } if !snapshots.is_empty() => {
+            AROUND_LIST + LIST_HEIGHT.min(snapshots.len() as f32 * ROW_HEIGHT)
+        }
+        _ => f32::INFINITY,
+    };
     let content = match dialog {
         SnapshotDialog::Name { name, is_new } => naming(name, is_new),
         SnapshotDialog::List {
@@ -63,6 +72,7 @@ pub fn view(dialog: SnapshotDialog<'_>) -> Element<'_, Message> {
         SnapshotDialog::Restore { snapshot, can_take } => restoring(snapshot, can_take),
     };
     let panel = container(content.spacing(16)).padding(20).max_width(560);
+    let panel = panel.max_height(height);
     opaque(center(panel.style(container::bordered_box)).padding(12))
 }
 
@@ -130,15 +140,9 @@ fn list(
             .id(SCROLLED)
             .on_scroll(|view| message(SnapshotEvent::Scrolled(view.absolute_offset().y)))
             .width(Fill)
+            // All that the dialog has left, whose height is limited.
             .height(Fill)
             .into()
-    };
-    let height = LIST_HEIGHT.min(snapshots.len() as f32 * ROW_HEIGHT);
-    let list = container(list).width(Fill);
-    let list = if snapshots.is_empty() {
-        list
-    } else {
-        list.max_height(height)
     };
     let may_act = !is_reading && selected.is_some();
     let act = |event| may_act.then_some(event);

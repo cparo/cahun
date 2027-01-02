@@ -29,8 +29,11 @@ const MENU_BAR_HEIGHT: f32 = 30.0;
 /// The width of a menu's name.
 const MENU_NAME_WIDTH: f32 = 50.0;
 
-/// The most height that the lines of a message get before they scroll.
-const MESSAGE_HEIGHT: f32 = 320.0;
+/// The most height of an error with many lines, which scroll then.
+const MESSAGE_HEIGHT: f32 = 420.0;
+
+/// Up to so many lines of an error are shown without scrolling.
+const FEW_LINES: usize = 3;
 
 /// The most height of the question about a preset with mistakes. In a lower window, it is as high as that.
 const PRESET_QUESTION_HEIGHT: f32 = 560.0;
@@ -473,9 +476,16 @@ fn error(error: &Error) -> Element<'_, Message> {
         Failure::ShowingPresets => "The presets folder cannot be shown".to_owned(),
     };
     let title = text(title).size(18);
-    let problem = container(scrollable(text(&error.problem))).max_height(MESSAGE_HEIGHT);
+    // Many lines get only what is left, so that the button always has room.
+    let is_long = error.problem.lines().count() > FEW_LINES;
+    let (height, most) = if is_long {
+        (Fill, MESSAGE_HEIGHT)
+    } else {
+        (Shrink, f32::INFINITY)
+    };
+    let problem = scrollable(text(&error.problem)).height(height);
     let dismiss = button("OK").on_press(Message::State(Event::ErrorDismissed));
     let lines = column![title, problem, dismiss].spacing(12).align_x(Center);
-    let panel = container(lines).max_width(520).padding(20);
-    center(panel.style(container::bordered_box)).into()
+    let panel = container(lines).max_width(520).max_height(most);
+    center(panel.padding(20).style(container::bordered_box)).into()
 }

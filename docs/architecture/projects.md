@@ -105,8 +105,8 @@ Cahun may let a photo be edited in the window without one.
   file's, such as `DSCF0001.cahun`, in the same folder.
 - **That project already exists:** the panel must also offer to carry on with it, with its own edits and not the chosen preset.
   A new one must take the next free name, such as `DSCF0001-2.cahun`, and never replace a file, even one that appears meanwhile.
-- **The folder cannot be written to:** the system's save dialog must ask where to put it. Only a file whose name ends in `.cahun` may be
-  replaced there, and a link itself, not its target. Any other name must get that ending and be free.
+- **The folder cannot be written to:** the system's save dialog must ask where to put it, and the place must follow the rules for
+  [Save As](#saving).
 
 ([ADR-0082](../adrs/0082-the-window-asks-to-start-a-project-and-then-saves.md), [ADR-0094](../adrs/0094-an-opening-panel-offers-the-last-used-preset-and-a.md),
 [ADR-0107](../adrs/0107-the-first-controls-wait-for-projects.md))
@@ -118,10 +118,17 @@ The window must save the open project by itself, in the background, after each f
 
 - Changes made during a save must go into the next one. Closing must wait for the last save.
 - Opening a project without changing it must write nothing.
-- **Save** must save at once. **Save As** must write a copy, snapshots included, and go on in that copy.
+- **Save** must save at once. **Save As** must write a copy, snapshots included, and go on in that copy, with the undo history.
+- For Save As, the rules for [existing files](export.md#existing-files) must decide what may be replaced, and the raw file must never be.
+  A name that does not end in `.cahun` must get that ending and be free.
+- Choosing the open project's own file must be an ordinary save. Its own file is the one with its name in its folder, or the one that the
+  opened link leads to. Any other link to it must be replaced itself.
+- A change that is not finished when the place is chosen must go only into the copy. The first project must stay as at its last save.
+- If the copy cannot be written, an error must say so, and the window must go on in the first project and save there what is not saved yet.
 - There is no command to go back to the last saved state, and no question about unsaved changes unless a save has failed.
 
-([ADR-0082](../adrs/0082-the-window-asks-to-start-a-project-and-then-saves.md))
+([ADR-0082](../adrs/0082-the-window-asks-to-start-a-project-and-then-saves.md),
+[ADR-0161](../adrs/0161-save-as-takes-unsaved-changes-along-and-a-failed.md))
 
 ## Protecting the saved project
 
@@ -155,8 +162,17 @@ and "Restore Snapshot".
   restore anyway, or cancel.
 - The user must be able to rename and delete snapshots in the same place. Deleting must ask first.
 - Creating, renaming and deleting snapshots must not be undo steps. Restoring a snapshot must not change it.
+- Two states are exactly the same only if `edit_files` would write the same text for both.
+- The window must hold the snapshots and save them with the state, in the same save. Renaming one must change nothing but its name in
+  the project.
+- Reading, comparing and finding out the time must not hold up the window.
+- A name can be empty and have any character. The user can type 200 characters. The window must show at most 60, on one line, without control
+  characters and those that change the direction of text (`editor_core::printable`).
+- The list must show the newest first, and lay out only the rows near those in view.
+- Names and times must be stored in the project only, and go to no log.
 
-([ADR-0084](../adrs/0084-a-snapshot-keeps-a-named-state-inside-the-project.md))
+([ADR-0084](../adrs/0084-a-snapshot-keeps-a-named-state-inside-the-project.md),
+[ADR-0160](../adrs/0160-snapshots-stay-whole-in-memory-and-are-compared-as.md))
 
 ## Mistakes in projects
 
@@ -166,7 +182,8 @@ What counts as a mistake is the same as [in a preset](presets.md#mistakes-in-pre
   use the current version where there is one, or cancel. Skipping a faulty sensor stage setting uses its default.
 - Before going on, it must keep the state as it was loaded, word for word, in a snapshot named "contains unrecognized edits
   which were ignored on load", or "contains edits which were updated on load" if current versions were used.
-- A snapshot's own mistakes must be reported only when it is restored, with the same choices.
+- A snapshot's own mistakes must be reported only when it is restored, with the same choices. Until the window can skip them, an error must
+  list them, and nothing may change.
 - **Damage, invalid TOML or a newer `format_version`:** the project must not be opened, and the error must say why. An entry
   that is missing, repeated, unexpected, compressed, overlapping another or of the wrong size counts as damage, as does a
   wrong checksum, and any missing, unknown or wrong name in `project.toml` or `metadata.toml`.

@@ -165,7 +165,7 @@ fn test_take_shortens_long_names_and_leaves_control_characters_out() -> Outcome 
     assert_eq!(all.all()[0].name.chars().count(), 200);
     assert!(all.all()[0].name.starts_with("a夜"));
     let shown: Vec<String> = all.all().iter().map(shown_name).collect();
-    assert_eq!(shown[0].chars().count(), 81);
+    assert_eq!(shown[0].chars().count(), 61);
     assert_eq!(shown[1], "(no name)");
     Ok(())
 }

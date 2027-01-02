@@ -326,7 +326,7 @@ impl Project for OpenProject {
         let state = edit_files::read_snapshot(snapshot, layout).map_err(|error| match error {
             ProjectError::Mistakes(mistakes) => {
                 let lines = presets::listed(&mistakes).join("\n");
-                format!("this Cahun cannot use its edits or settings\n{lines}")
+                format!("this Cahun cannot use its edits or settings:\n{lines}")
             }
             error => words(error),
         })?;

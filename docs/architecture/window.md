@@ -121,13 +121,14 @@ read or write.
 - Closing the window, by any means, must quit Cahun. So must Cmd+Q.
 - Closing a photo, opening another and quitting must first wait for the last [save](projects.md#saving), any running export and a
   [preset being saved](presets.md#saving-a-preset).
+  They must also wait for a [snapshot](projects.md#snapshots) that is being restored. A name that was not entered is dropped.
   Quitting must also wait until the last preset used is written, but must go on if that fails. While an export runs, "Finishing the export…" must be shown, with a button to cancel it.
-- After a failed export or a preset that could not be saved, none of them may go on by itself: the photo must stay open, and the error must be shown. If macOS asked, it must be
+- After a failed export, or a preset, a copy or a snapshot that could not be saved or restored, none of them may go on by itself: the photo must stay open, and the error must be shown. If macOS asked, it must be
   told "no" at once.
 - macOS must ask the window before Cmd+Q, Quit in the Dock's menu or logging out ends the program, and wait for its answer. The
   window must agree at once if nothing is pending, and otherwise when the work is done. `macos_platform` must leave winit's
   application delegate in place to do so.
-- While the question about a preset's comments is open, macOS must be told "no" at once, and the window must end the program after the user's
+- While the question about a preset's comments, or about the present state before a snapshot is restored, is open, macOS must be told "no" at once, and the window must end the program after the user's
   answer. "Cancel" must stop closing and quitting.
 - After each upgrade of `iced`, a person must try every way of quitting with work pending.
 - After a failed save, each of them must first ask as

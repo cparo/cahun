@@ -5,7 +5,7 @@ Cahun is a [digital darkroom](glossary.md#digital-darkroom): an editor for photo
 controls and commands. It assumes you know the basics of photography; the [glossary](glossary.md) has a
 short description of each photographic term used here, with a link to read more.
 
-**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), change every setting of theirs, use and save [presets](presets.md), and export the photo.** Each feature is described here once it works.
+**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), change every setting of theirs, use and save [presets](presets.md), and export the photo. It can also keep [snapshots](saving.md#snapshots) of a photo to return to.** Each feature is described here once it works.
 
 ## Installing
 
@@ -127,9 +127,12 @@ While Cahun exports, a sign at the top right of the photo says so, and you can g
 ### File menu
 
 - **Open…** (Cmd+O) – choose a raw file or project to open.
-- **Save** (Cmd+S) – [save the project](projects.md#saving) now. It is there only while a project is open.
-- **Apply Preset…** – [use a preset](presets.md#applying-a-preset-to-a-project) for the open project. It is there only while a project is open.
-- **Save Preset…** – [save the edits](presets.md#saving-a-preset) of the open project for other photos. It is there only while a project is open.
+- **Save** (Cmd+S) – [save the project](saving.md) now. It is there only while a project is open, like the next five.
+- **Save As…** (Shift+Cmd+S) – [go on in a copy](saving.md#save-as) of the project.
+- **Create Snapshot** – [keep the photo as it is now](saving.md#creating-a-snapshot), to return to later.
+- **Restore Snapshot** – [go back to a snapshot](saving.md#restoring-a-snapshot), or rename or delete one.
+- **Apply Preset…** – [use a preset](presets.md#applying-a-preset-to-a-project) for the open project.
+- **Save Preset…** – [save the edits](presets.md#saving-a-preset) of the open project for other photos.
 - **Export…** (Cmd+E) – [write the photo to an image file](#exporting-a-photo). It is there only while a photo is open.
 - **Show Presets Folder** – open the [folder for your presets](presets.md#the-presets-folder) in the Finder.
 - **Close Photo** (Cmd+W) – close the photo and keep the window. With no photo open, it is called **Close Window**, and quits Cahun.

@@ -49,7 +49,7 @@ It must write JPEG files with `jpeg-encoder`, without its `simd` feature
 ([ADR-0037](../adrs/0037-jpeg-files-are-written-with-the-jpeg-encoder-crate.md)).
 
 `edit_files` must read and write ZIP archives with `rawzip` ([ADR-0080](../adrs/0080-projects-are-read-and-written-as-zip-archives-with.md)). `cahun` must get the local date and time
-with `jiff`, with only the features needed to read the system's time zone ([ADR-0088](../adrs/0088-the-local-date-and-time-come-from-jiff.md)). Each crate is added with the first code that needs it.
+with `jiff`, with only the features needed to read the system's time zone ([ADR-0088](../adrs/0088-the-local-date-and-time-come-from-jiff.md)). Without one, as on Windows, the time must be in UTC.
 
 The window must be drawn with `iced` 0.14, in a UI crate named `editor_ui`, the only crate that may depend on it
 ([ADR-0063](../adrs/0063-the-window-is-built-with-iced-and-shows-srgb.md)). `cahun` must open file dialogs with `rfd`

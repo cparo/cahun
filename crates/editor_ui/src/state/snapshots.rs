@@ -13,7 +13,7 @@ use crate::files::{Project, ReadSnapshot, WantedSnapshot};
 const MAX_TYPED: usize = 200;
 
 /// The most characters of a name that are shown.
-const MAX_SHOWN: usize = 80;
+const MAX_SHOWN: usize = 60;
 
 /// Something that happened to the snapshots, or to the dialogs about them.
 #[derive(Debug, Clone)]
