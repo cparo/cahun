@@ -1,7 +1,7 @@
 # ADR-0132 — After a failed save the system is told not to quit and the window ends the program itself
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #114
 - **Architecture:** [Closing and quitting](../architecture/window.md#closing-and-quitting)
