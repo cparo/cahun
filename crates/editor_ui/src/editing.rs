@@ -10,11 +10,14 @@ use editor_core::hot_pixels::HotPixelFix;
 use editor_core::state::{State, Step};
 use editor_core::white_balance::{ChosenLight, Light};
 
+use crate::curve_pointer::Hold;
 use crate::files::{Project, SaveError};
 use crate::history::History;
-use crate::numbers::Number;
+use crate::numbers::{Number, Shown};
 use crate::rendering::Look;
 use crate::strip::Drag;
+
+mod curve;
 
 /// The open project, whose edits the user changes.
 #[derive(Debug)]
@@ -28,6 +31,10 @@ pub struct Editing {
     selected: Step,
     /// The white balance picker, while it is in use.
     picker: Option<Picker>,
+    /// The selected point of the tone curve whose controls are shown, if any.
+    point: Option<usize>,
+    /// What the pointer holds of that curve, if anything.
+    hold: Option<Hold>,
     /// The edit that the pointer holds in the strip, if any.
     drag: Option<Drag>,
     /// The finished changes.
@@ -88,6 +95,8 @@ impl Editing {
             as_shot,
             selected,
             picker: None,
+            point: None,
+            hold: None,
             drag: None,
             history: History::default(),
             project,
@@ -134,16 +143,21 @@ impl Editing {
         }
     }
 
-    /// Shows the controls of this step. That finishes what was done to the last one.
+    /// Shows the controls of this step. That finishes what was done to the last one. Of a tone curve, no point is
+    /// selected at first.
     pub fn select(&mut self, step: Step) {
-        if step != self.selected {
+        if step != self.selected || self.point.is_some() {
             self.settle();
             self.go_to(step);
+            self.point = None;
         }
     }
 
     /// Selects this step. The picker is of use only for the sensor stage.
     fn go_to(&mut self, step: Step) {
+        if step != self.selected {
+            self.point = None;
+        }
         self.selected = step;
         if step != Step::SensorStage {
             self.picker = None;
@@ -152,19 +166,28 @@ impl Editing {
 
     /// Finishes an adjustment, and takes what was typed if it is allowed.
     fn settle(&mut self) {
+        self.drop_curve();
         self.enter_typed();
         self.clear_typed();
     }
 
     /// The selected step's settings that are numbers.
     pub fn numbers(&self) -> &'static [Number] {
-        Number::of_step(&self.state, self.selected)
+        Number::of_step(&self.state, self.selected, self.point)
+    }
+
+    /// What the numbers depend on besides the state.
+    fn shown(&self) -> Shown {
+        Shown {
+            as_shot: self.as_shot,
+            point: self.point,
+        }
     }
 
     /// This number in the selected step. `None` if that has no such setting, or if it is part of a white balance as
     /// shot that suits no light.
     pub fn value(&self, number: Number) -> Option<f32> {
-        number.get(&self.state, self.selected, self.as_shot)
+        number.get(&self.state, self.selected, self.shown())
     }
 
     /// What its field shows when nothing was typed.
@@ -187,7 +210,8 @@ impl Editing {
             .typed
             .as_ref()
             .is_some_and(|(typed, _)| *typed == number);
-        (self.is_typed_wrong && is_for_it).then(|| format!("Enter {}.", number.setting()))
+        let allowed = || number.allowed(&self.state, self.selected, self.shown());
+        (self.is_typed_wrong && is_for_it).then(|| format!("Enter {}.", allowed()))
     }
 
     /// Finishes what was typed for another number than this.
@@ -205,7 +229,8 @@ impl Editing {
     pub fn move_number(&mut self, number: Number, place: f32) {
         self.leave_others(number);
         self.clear_typed();
-        let moved = number.move_to(&mut self.state, self.selected, self.as_shot, place);
+        let shown = self.shown();
+        let moved = number.move_to(&mut self.state, self.selected, shown, place);
         self.is_moving |= moved.is_some();
     }
 
@@ -228,7 +253,8 @@ impl Editing {
             // What the field showed already can be a rounded number, which must not replace the exact one. Nor must it
             // replace a white balance as shot.
             let is_shown = text == self.shown_text(number);
-            let set = |value| number.set(&mut self.state, self.selected, self.as_shot, value);
+            let shown = self.shown();
+            let set = |value| number.set(&mut self.state, self.selected, shown, value);
             if !is_shown && parse_number(&text).and_then(set).is_none() {
                 self.is_typed_wrong = true;
                 self.typed = Some((number, text));
@@ -240,6 +266,7 @@ impl Editing {
     /// The control was let go. If that changed anything, it can be undone and is to be saved.
     pub fn finish(&mut self) {
         self.is_moving = false;
+        self.hold = None;
         if self.state != self.finished {
             let from = Look::from(&self.finished);
             self.history.add(from, self.selected, self.selected);
@@ -253,6 +280,7 @@ impl Editing {
         self.is_unsaved = true;
         self.is_due = true;
         self.drag = None;
+        self.hold = None;
     }
 
     /// Changes the chain as one step that can be undone. `before` is the step to select once it is undone. `change`
@@ -292,6 +320,9 @@ impl Editing {
     /// stays.
     pub fn remove_edit(&mut self) {
         if let (Step::Edit(at), Some(_)) = (self.selected, self.selected_edit()) {
+            self.settle();
+            // The next edit can be a tone curve too, and has the same place then.
+            self.point = None;
             self.change_chain(self.selected, |chain| {
                 chain.edits.remove(at);
                 let last = chain.edits.len().checked_sub(1);
@@ -428,18 +459,22 @@ impl Editing {
             return;
         }
         self.finish();
-        if let Some(step) = self.history.undo(&mut self.state) {
-            self.go_to(step);
-            self.finished_changed();
-        }
+        self.step_through(History::undo);
     }
 
     /// Makes the change again that was undone last, if nothing was changed since.
     pub fn redo(&mut self) {
         self.clear_typed();
         self.finish();
-        if let Some(step) = self.history.redo(&mut self.state) {
+        self.step_through(History::redo);
+    }
+
+    /// Goes back or forth in the history.
+    fn step_through(&mut self, go: impl FnOnce(&mut History, &mut State) -> Option<Step>) {
+        let count = self.curve().map(|curve| curve.points().len());
+        if let Some(step) = go(&mut self.history, &mut self.state) {
             self.go_to(step);
+            self.keep_point_if(count);
             self.finished_changed();
         }
     }
@@ -538,8 +573,10 @@ pub(crate) mod tests {
     use editor_core::exposure::Exposure;
     use editor_core::setting::NumberSetting;
     use editor_core::sharpening::Sharpening;
+    use editor_core::tone_curve::ToneCurve;
 
     use super::*;
+    use crate::curve_pointer::place;
 
     /// A project that is never really saved.
     #[derive(Debug)]
@@ -561,6 +598,14 @@ pub(crate) mod tests {
         ) -> Result<Arc<dyn Project>, String> {
             Err("not here".to_owned())
         }
+    }
+
+    /// The first tone curve of this state.
+    pub(crate) fn curve_of(state: &State) -> Option<ToneCurve> {
+        state.chain.edits.iter().find_map(|edit| match &edit.kind {
+            EditKind::ToneCurve(curve) => Some(curve.clone()),
+            _ => None,
+        })
     }
 
     fn editing() -> Editing {
@@ -691,12 +736,17 @@ pub(crate) mod tests {
 
     /// A project with the starting chain and sharpening, and a light that the camera found. With it come the steps
     /// that have each of the numbers.
-    fn with_every_number() -> (Editing, [(Step, &'static [Number]); 3]) {
+    fn with_every_number() -> (Editing, [(Step, &'static [Number]); 4]) {
         let mut state = State::starting(0.72);
         let sharpening = EditKind::Sharpening(Sharpening::default());
         state.chain.edits.push(Edit::new(sharpening));
-        let steps = [Step::SensorStage, Step::Edit(0), Step::Edit(2)];
-        let numbers = steps.map(|step| (step, Number::of_step(&state, step)));
+        let steps = [
+            Step::SensorStage,
+            Step::Edit(0),
+            Step::Edit(1),
+            Step::Edit(2),
+        ];
+        let numbers = steps.map(|step| (step, Number::of_step(&state, step, Some(1))));
         let as_shot = Light {
             temperature: 2843.2,
             tint: -3.46,
@@ -704,6 +754,16 @@ pub(crate) mod tests {
         let project = Arc::new(NoProject("a.cahun"));
         let editing = Editing::new(project, state, Some(as_shot), Step::SensorStage);
         (editing, numbers)
+    }
+
+    /// Selects this step, and the second point if it is a tone curve.
+    fn select(editing: &mut Editing, step: Step) {
+        editing.select(step);
+        let point = editing.curve().map(|curve| place(curve.points()[1].at));
+        if let Some(point) = point {
+            editing.press_curve(point);
+            editing.drop_curve();
+        }
     }
 
     /// Checks that there is one change to save, and that undoing it gives this state again, which is saved as well.
@@ -724,18 +784,25 @@ pub(crate) mod tests {
         let count: usize = steps.iter().map(|(_, numbers)| numbers.len()).sum();
         assert_eq!(count, Number::ALL.len());
         for (step, numbers) in steps {
-            editing.select(step);
+            select(&mut editing, step);
             assert_eq!(editing.numbers(), numbers);
             for number in numbers {
                 let before = editing.state().clone();
-                let (start, end) = number.places().into_inner();
-                editing.move_number(*number, start);
-                editing.move_number(*number, end);
-                assert!(editing.is_moving() && editing.next_save().is_none());
-                editing.finish();
-                let NumberSetting { min, max, .. } = number.setting();
-                assert_eq!(editing.value(*number), Some(max));
-                check_saved_and_undo(&mut editing, &before);
+                let NumberSetting { min, max, .. } = number.allowed(&before, step, editing.shown());
+                if number.has_slider() {
+                    let (mut start, mut end) = number.places().into_inner();
+                    let mut expected = max;
+                    if editing.value(*number) == Some(max) {
+                        // So that the whole movement changes something.
+                        (start, end, expected) = (end, start, min);
+                    }
+                    editing.move_number(*number, start);
+                    editing.move_number(*number, end);
+                    assert!(editing.is_moving() && editing.next_save().is_none());
+                    editing.finish();
+                    assert_eq!(editing.value(*number), Some(expected));
+                    check_saved_and_undo(&mut editing, &before);
+                }
                 let typed = min + 0.375 * (max - min);
                 editing.type_number(*number, typed.to_string());
                 assert!(editing.next_save().is_none());
@@ -751,9 +818,9 @@ pub(crate) mod tests {
         let (mut editing, steps) = with_every_number();
         let before = editing.state().clone();
         for (step, numbers) in steps {
-            editing.select(step);
+            select(&mut editing, step);
             for number in numbers {
-                let setting = number.setting();
+                let setting = number.allowed(&before, step, editing.shown());
                 let (low, high) = (setting.min - 0.1, setting.max + 0.1);
                 for text in [low.to_string(), high.to_string(), "x".to_owned()] {
                     editing.type_number(*number, text.clone());

@@ -142,6 +142,7 @@ The principles every crate and module follows are in [Design Principles](princip
 - [Window](window.md)
   - [Layout](window.md#layout)
   - [Controls of numbers](window.md#controls-of-numbers)
+  - [Tone curve editor](window.md#tone-curve-editor)
   - [Opening a photo](window.md#opening-a-photo)
   - [Opening panel](window.md#opening-panel)
   - [Settings file](window.md#settings-file)

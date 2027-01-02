@@ -40,6 +40,21 @@ impl Segment {
         !never_falls(&self.output)
     }
 
+    /// The two parts of the segment before and after this far along it, from 0 to 1. Together they have its shape.
+    pub fn divided(&self, t: f64) -> (Self, Self) {
+        // De Casteljau's algorithm.
+        let divide = |[v0, v1, v2, v3]: [f64; 4]| {
+            let between = |from: f64, to: f64| from + (to - from) * t;
+            let (v01, v12, v23) = (between(v0, v1), between(v1, v2), between(v2, v3));
+            let (v012, v123) = (between(v01, v12), between(v12, v23));
+            let middle = between(v012, v123);
+            ([v0, v01, v012, middle], [middle, v123, v23, v3])
+        };
+        let (input, output) = (divide(self.input), divide(self.output));
+        let part = |input, output| Self { input, output };
+        (part(input.0, output.0), part(input.1, output.1))
+    }
+
     /// The segment at equally spaced inputs, from its start to its end. It must be a function.
     pub fn sample(&self) -> Sampled {
         let [start, .., end] = self.input;
@@ -202,6 +217,19 @@ mod tests {
             assert_eq!(!goes_back, expected, "{input:?}");
             assert_eq!(segment(input, input).is_function(), expected, "{input:?}");
             assert_eq!(segment(input, input).falls(), !expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn test_divided_gives_the_same_curve() {
+        let whole = segment([0.0, 2.0, 1.0, 4.0], [1.0, 1.0, -3.0, 2.0]);
+        let (before, after) = whole.divided(0.3);
+        for t in [0.0, 0.2, 0.7, 1.0] {
+            for (part, along) in [(before, 0.3 * t), (after, 0.3 + 0.7 * t)] {
+                for (found, expected) in [(part.input, whole.input), (part.output, whole.output)] {
+                    assert!((at(&found, t) - at(&expected, along)).abs() < 1e-12);
+                }
+            }
         }
     }
 

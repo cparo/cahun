@@ -55,9 +55,10 @@ While a control moves, the window must show a quick preview. When an adjustment 
 ## Benchmark
 
 `cargo run --release -p cahun --example preview_times -- PHOTO.RAF` must time the previews of every setting, with the starting chain
-plus sharpening, moved by the steps of the [window's own sliders](window.md#controls-of-numbers), from a new setting to the picture that the graphics processor gets, both at fit and at 100%. It is the test of
-[Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on the reference machine after a
-change that could slow the previews. A new setting must be added to it. Photos used for it must stay out of the repository.
+plus sharpening, moved by the window's own controls ([numbers](window.md#controls-of-numbers), [tone curve](window.md#tone-curve-editor)),
+from a new setting to the picture that the graphics processor gets, both at fit and at 100%. It is the test of [Stay
+responsive](constraints.md#rules-every-change-must-respect), and a person must run it on the reference machine after a change that could
+slow the previews. A new setting must be added to it. Photos used for it must stay out of the repository.
 
 ([ADR-0070](../adrs/0070-the-100-ms-rule-allows-an-approximate-preview-and.md))
 
@@ -92,16 +93,20 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
   then be freed. The final bicubic reduction and the conversion to sRGB must be separate from the main work.
 - The pictures must be averaged in linear light, and then fitted to sRGB. They must fit in 240 x 160 pixels. A skipped edit must get the
   picture of the step before it. Until an exact preview of a changed chain is ready, the strip may show the last pictures.
+- The histogram must count every pixel of the full-size image that reaches the tone curve edit, skipped or not, by its Oklab lightness in
+  stops: 256 equal bars from -12 to +4, one count for all below that, zero and negative lightness included, and one for all above. Those
+  two must be shown as bars beside the grid. It may only be drawn ([Tone curve](editing.md#tone-curve)).
 - The wipe's left side must come from the image kept at the selected step, put into the finished angle and frame.
 
 ([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
-[ADR-0135](../adrs/0135-the-strip-s-pictures-are-averaged-before-colors.md))
+[ADR-0135](../adrs/0135-the-strip-s-pictures-are-averaged-before-colors.md),
+[ADR-0142](../adrs/0142-a-histogram-of-256-bars-is-only-shown-and-no-curve.md))
 
 ## Memory
 
 The images kept for an open photo must take at most 2 GB. When a long chain would pass that, the reduced images furthest from
 the selected step must be dropped first, and calculated again when needed. The limit must count the raw values, the sensor stage's
-images, the finished image, the pictures shown and the strip's pictures as well. What is kept must never change a result.
+images, the finished image, the pictures shown, the strip's pictures and the histograms as well. What is kept must never change a result.
 
 ([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
 [ADR-0134](../adrs/0134-the-newest-edits-are-previewed-next-and-no-older.md))

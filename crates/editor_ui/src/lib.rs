@@ -12,6 +12,9 @@
 //! - `zoom`: how large the photo is shown, and where it is in its area.
 //! - `view`: what it looks like.
 //! - `controls`: the controls of the selected step, beside the photo.
+//! - `curve_changes`: what a tone curve becomes when a point or a handle of it changes.
+//! - `curve_pointer`: what the pointer is on in the curve's grid, and what it does there.
+//! - `curve_view`: draws the curve, its points and handles, and the histogram behind it.
 //! - `strip_view`: what the strip looks like.
 //! - `unseen`: a drawing of nothing, for widgets that only listen.
 //! - `typing`: keeps shortcuts out of the fields that the user types in.
@@ -30,6 +33,9 @@
 
 mod app;
 mod controls;
+mod curve_changes;
+mod curve_pointer;
+mod curve_view;
 mod editing;
 mod error;
 mod files;
@@ -42,6 +48,8 @@ mod picture;
 mod preview_times;
 mod previews;
 mod rendering;
+#[cfg(test)]
+mod screen;
 mod state;
 mod step_picture;
 mod strip;

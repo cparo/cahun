@@ -74,12 +74,13 @@ mod tests {
 
     #[test]
     fn test_meant_never_changes_the_chain_while_typing() {
-        for event in [Event::Undo, Event::Redo, Event::EditRemoved] {
+        for event in [Event::Undo, Event::Redo, Event::Deleted, Event::EditRemoved] {
             assert!(meant(event, false).is_some());
         }
         assert!(matches!(meant(Event::Undo, true), Some(Event::UndoTyping)));
         assert!(meant(Event::Redo, true).is_none());
         assert!(meant(Event::EditRemoved, true).is_none());
+        assert!(meant(Event::Deleted, true).is_none());
     }
 
     #[test]

@@ -116,11 +116,13 @@ white, from -12 to +4. For Oklab lightness L, that is 3 × log2(L).
   follow it up to a lightness of 0.03, and must follow it in full from 0.09. Below a lightness of 0.001, lightness must move
   by as much as it does there.
 - Handles must lie on the grid. Every point must have a handle toward each neighbor, and an end point has one only.
-- A curve must never be derived from a display or from viewing conditions.
+- A curve, a point or a suggestion for one must never be derived from a display, from viewing conditions, or from the photo or its
+  histogram.
 
 ([ADR-0048](../adrs/0048-the-tone-curve-is-a-bezier-curve-in-stops-with-a.md),
 [ADR-0092](../adrs/0092-chroma-follows-the-tone-curve-s-slope-with-patent.md),
-[ADR-0113](../adrs/0113-close-to-black-a-tone-curve-changes-lightness.md))
+[ADR-0113](../adrs/0113-close-to-black-a-tone-curve-changes-lightness.md),
+[ADR-0142](../adrs/0142-a-histogram-of-256-bars-is-only-shown-and-no-curve.md))
 
 ## Working color space
 

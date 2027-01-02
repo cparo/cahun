@@ -37,7 +37,8 @@ The algorithms approved for in-house use under this policy, each with its eviden
   [evidence](../research/sharpening-design-patents.md)). A sensor noise model, and dyadic or edge-avoiding transforms,
   are not included.
 - A tone curve on Oklab lightness, with chroma that follows its slope, as long as the curve is never derived from a display or
-  from viewing conditions ([Tone curve](editing.md#tone-curve)): approved by a person with an open question on one patent
+  from viewing conditions, nor, as a rule of Cahun's own, from the photo or its histogram ([Tone curve](editing.md#tone-curve)): approved by
+  a person with an open question on one patent
   ([ADR-0092](../adrs/0092-chroma-follows-the-tone-curve-s-slope-with-patent.md),
   [evidence](../research/tone-curve-saturation-patents.md)).
 - MS-SSIM on Oklab channels, for comparing output with baselines in tests and developer tools only, under the rules in

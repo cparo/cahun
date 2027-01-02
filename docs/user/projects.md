@@ -29,19 +29,20 @@ the steps, but not change them.
 
 - **Add edit…**, after the last step – adds an edit at the end:
   - **Exposure**: starts at 0, and so changes nothing yet.
-  - **Tone curve**: starts as a straight line, which changes nothing. Its curve cannot be changed in the window yet.
+  - **Tone curve**: starts as a straight line, which changes nothing until you [shape it](#tone-curve).
   - **Sharpening**: sharpens with the [default settings](#sharpening), which you can then change.
 - **Moving an edit** – drag it to another place. A line shows where it will land. In a long strip, hold it at the left or right end to
   scroll. Press Escape before you let go to leave it where it was. The sensor stage always stays first.
 - **Enabled** (default on), beside the photo – turn it off to see the photo without the selected edit. The edit stays in the strip, marked
   **Skipped**, and keeps its settings.
-- **Remove**, beside the photo – removes the selected edit. So does the Delete key, except while you type in a field.
+- **Remove edit**, beside the photo – removes the selected edit. So does the Delete key, except while you type in a field or a
+  [point of a tone curve](#tone-curve) is selected.
 
 ## Undo
 
 **Undo** (Cmd+Z) takes back your last change, and **Redo** (Shift+Cmd+Z) makes it again. Both are also in the **Edit** menu. Each
-change counts as one: a slider moved and let go, a number entered, a gray place picked, or an edit added, moved, removed, or turned on or off. Cahun
-selects the step that changes.
+change counts as one: a slider, or a point of a tone curve, moved and let go, a number entered, a gray place picked, or an edit added,
+moved, removed, or turned on or off. Cahun selects the step that changes.
 
 - You can go back to how the photo was when you opened it. Once you close it, its earlier changes can no longer be undone.
 - If you make another change after undoing, what you undid cannot be redone.
@@ -49,7 +50,8 @@ selects the step that changes.
 
 ## Changing numbers
 
-Every setting that is a number has two controls, which appear beside the photo when its step is selected in [the strip](#the-strip):
+Except for the points of a [tone curve](#tone-curve), which have no slider, every setting that is a number has two controls. They appear
+beside the photo when its step is selected in [the strip](#the-strip):
 
 - **The slider** – moves in the steps that the tables below give. The photo changes as you move it.
 - **The field** – takes any number in the setting's range, also one between the slider's steps, such as 0.25. Press Return to apply it,
@@ -127,7 +129,42 @@ how bright detail is, and keeps its hue.
 - The sliders move in steps of 0.05, and that of **Detail limit** in steps of 0.1.
 - Judge sharpening at [100% zoom](README.md#zoom-menu). At other sizes, the finest detail does not show.
 - The threshold is the same for every photo. At high ISO, raise it or add [noise reduction](#noise-reduction).
-- Put sharpening after a [tone curve](presets.md#tone-curve), which changes how strong detail is.
+- Put sharpening after a [tone curve](#tone-curve), which changes how strong detail is.
+
+## Tone curve
+
+Sets how bright each tone of the photo becomes, and so its contrast. Select a [tone curve](glossary.md#tone-curve) in
+[the strip](#the-strip) to change it. Where the curve is steeper than the diagonal line, it raises contrast, and where it is flatter, it
+lowers it.
+
+The grid has the brightness before the curve from left to right, and after it from bottom to top. Both go from 12
+[stops](glossary.md#stop) below white to 4 above it, with a brighter line at white. What ends up above white is lost in the finished photo
+unless a later edit brings it down.
+
+- **Adding a point** – click the curve. You can drag the new point in the same go. A curve has at most 16 points.
+- **Moving a point** – drag it, or select it with a click and type its **Input** and **Output** in stops from white. The two
+  ends move only up and down.
+- **Handles** – the selected point shows one or two handles. Drag them to bend the curve on that side. One that is very short is drawn a
+  little away from its point, so that you can still take hold of it.
+- **Split handles** (default off) – the two handles of a point stay in line, which keeps the curve smooth. Turn this on to drag each by
+  itself and make a corner. Turning it off brings them in line again. If nothing in line fits there, it cannot be turned off.
+- **Remove point**, or the Delete key – removes the selected point. The ends cannot be removed.
+- **Allow falling** (default off) – lets the curve go down, so that brighter tones come out darker, as in a negative. Colors can then turn
+  into their opposites. It cannot be turned off while the curve falls.
+
+A drag stops where the curve would turn back on itself, leave the grid, or fall without **Allow falling**. If you move a point close to a
+limit, its handles may get shorter. Press Escape during a drag to leave the curve as it was. Click an empty part of the grid to select no
+point.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Chroma** | 0 – 1 | 1 | How far [chroma](glossary.md#chroma) follows contrast. At 1, colors get stronger where the curve is steep and weaker where it is flat. At 0, they keep their strength. The slider moves in steps of 0.01. |
+
+Behind the curve is a [histogram](glossary.md#histogram) of the photo as it reaches this edit, on the same scale from left to right. Pixels
+that are too dark for the grid, black ones included, are a bar to the left of it, and those that are too bright are a bar to the right. The
+histogram is updated when you finish a change. Cahun never changes a curve because of it.
+
+To write a curve as text, use a [preset](presets.md#tone-curve).
 
 ## Saving
 

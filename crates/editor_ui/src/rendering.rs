@@ -8,6 +8,7 @@ use std::sync::Arc;
 use editor_core::Abandoned;
 use editor_core::develop::SensorStage;
 use editor_core::edit::EditChain;
+use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
 use editor_core::preview::{KeptImages, KeptStage, Quick};
 use editor_core::sensor::SensorValues;
@@ -46,12 +47,14 @@ impl Look {
 /// The width and height in which the strip's pictures fit, in pixels.
 pub const STEP_PICTURE: Size = (240, 160);
 
-/// Small pictures of the image after each step, for the strip.
+/// Small pictures of the image after each step, for the strip, and the histograms that are shown behind tone curves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepPictures {
     sensor_stage: Arc<Picture>,
     /// Those after each edit that is not skipped.
     edits: Vec<Arc<Picture>>,
+    /// The lightness of the image after this many such edits, where a tone curve follows.
+    histograms: Vec<(usize, Histogram)>,
 }
 
 impl StepPictures {
@@ -62,10 +65,22 @@ impl StepPictures {
         last.map_or(&self.sensor_stage, |last| &self.edits[last])
     }
 
-    /// How much memory the pictures take, in bytes.
+    /// The lightness of the image that reaches a tone curve after this many edits that are not skipped. `None` if the
+    /// chain had no curve there when this was made.
+    ///
+    /// Patent condition (ADR-0092, ADR-0142): this is only for the user to look at. No curve, point or suggestion may
+    /// ever be derived from it.
+    pub fn reaching(&self, edits: usize) -> Option<&Histogram> {
+        let mut histograms = self.histograms.iter();
+        let found = histograms.find(|(before, _)| *before == edits);
+        found.map(|(_, histogram)| histogram)
+    }
+
+    /// How much memory the pictures and histograms take, in bytes.
     pub fn bytes(&self) -> usize {
         let pictures = self.edits.iter().chain([&self.sensor_stage]);
-        pictures.map(|picture| picture.bytes().len()).sum()
+        let pictures: usize = pictures.map(|picture| picture.bytes().len()).sum();
+        pictures + size_of_val(self.histograms.as_slice())
     }
 }
 
@@ -186,6 +201,7 @@ impl ExactWork {
         let steps = StepPictures {
             sensor_stage: small(&steps.sensor_stage)?,
             edits: steps.edits.iter().map(small).collect::<Result<_, _>>()?,
+            histograms: steps.histograms,
         };
         let picture = size.map(|size| Picture::new(&image, size, workers).map(Arc::new));
         Ok(Finished {

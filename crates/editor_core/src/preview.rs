@@ -13,6 +13,7 @@ use crate::color::{fit_to_srgb, srgb_from_oklab, to_oklab};
 use crate::develop::{SensorStage, Warning, camera_colors, finish, retint};
 use crate::edit::{EditChain, EditKind};
 use crate::error::{Abandoned, PickError};
+use crate::histogram::Histogram;
 use crate::image::{Image, LinearCamera, LinearSrgb, Oklab};
 use crate::neutral;
 use crate::part::Part;
@@ -122,8 +123,9 @@ impl KeptStage {
         fit_to_srgb(chain.apply(self.image.copied(workers)?, workers)?, workers)
     }
 
-    /// The same finished image, together with a small picture of the image after each step. Each picture is made by
-    /// averaging the full-size image, and is as large as fits in `room`, a width and a height.
+    /// The same finished image, together with a small picture of the image after each step, and a histogram of the
+    /// image that reaches each tone curve. Each picture is made by averaging the full-size image, and is as large as
+    /// fits in `room`, a width and a height.
     ///
     /// # Errors
     ///
@@ -142,13 +144,22 @@ impl KeptStage {
         let sensor_stage = picture(&self.image)?;
         let mut image = self.image.copied(workers)?;
         let mut edits = Vec::new();
-        for edit in enabled(&chain.edits) {
-            image = edit.apply(image, 1.0, workers)?;
-            edits.push(picture(&image)?);
+        let mut histograms: Vec<(usize, Histogram)> = Vec::new();
+        for edit in &chain.edits {
+            // A curve that is skipped can still be edited, so it has one too. Several in a row can share one.
+            let is_counted = histograms.last().is_some_and(|(at, _)| *at == edits.len());
+            if matches!(edit.kind, EditKind::ToneCurve(_)) && !is_counted {
+                histograms.push((edits.len(), Histogram::of(&image, workers)?));
+            }
+            if edit.enabled {
+                image = edit.kind.apply(image, 1.0, workers)?;
+                edits.push(picture(&image)?);
+            }
         }
         let pictures = StepPictures {
             sensor_stage,
             edits,
+            histograms,
         };
         Ok((fit_to_srgb(image, workers)?, pictures))
     }
@@ -216,13 +227,17 @@ fn before_turn(turn: Turn, (width, height): (usize, usize), part: &Part) -> ((us
     }
 }
 
-/// Small pictures of the image after each step, in the colors of linear sRGB from 0 to 1.
+/// Small pictures of the image after each step, in the colors of linear sRGB from 0 to 1, and the histograms of tone
+/// curves.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StepPictures {
     /// The image after the sensor stage.
     pub sensor_stage: Image<LinearSrgb>,
     /// The image after each edit that is not skipped.
     pub edits: Vec<Image<LinearSrgb>>,
+    /// The lightness of the image that reaches each tone curve, skipped ones included, after this many edits that are
+    /// not skipped.
+    pub histograms: Vec<(usize, Histogram)>,
 }
 
 /// A quick preview, in the colors of linear sRGB from 0 to 1. It is only close to the finished image, and so it can
@@ -821,11 +836,47 @@ mod tests {
             let mut without = with.clone();
             with.edits[skipped].enabled = false;
             without.edits.remove(skipped);
-            assert_eq!(
-                stage.finish_with_steps(&with, SIZE, &workers)?,
-                stage.finish_with_steps(&without, SIZE, &workers)?
-            );
+            let (image, mut pictures) = stage.finish_with_steps(&with, SIZE, &workers)?;
+            let expected = stage.finish_with_steps(&without, SIZE, &workers)?;
+            if skipped == 1 {
+                // The curve itself, which still has a histogram.
+                assert_eq!(pictures.histograms.len(), 1);
+                pictures.histograms.clear();
+            }
+            assert_eq!((image, pictures), expected);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_finish_with_steps_counts_the_image_that_reaches_each_curve()
+    -> Result<(), Box<dyn Error>> {
+        let (stage, workers) = (kept_stage()?, Workers::all());
+        let curve = || Edit::new(EditKind::ToneCurve(ToneCurve::starting(0.72)));
+        let skipped = || Edit {
+            enabled: false,
+            ..curve()
+        };
+        let edits = vec![
+            curve(),
+            exposure(-1.0)?,
+            skipped(),
+            curve(),
+            exposure(2.0)?,
+            skipped(),
+        ];
+        let chain = EditChain { edits };
+        let (_, pictures) = stage.finish_with_steps(&chain, SIZE, &workers)?;
+        let places: Vec<usize> = pictures.histograms.iter().map(|(at, _)| *at).collect();
+        assert_eq!(places, [0, 2, 4]);
+        for ((_, found), before) in pictures.histograms.iter().zip([0, 2, 5]) {
+            let before = EditChain {
+                edits: chain.edits[..before].to_vec(),
+            };
+            let image = before.apply(stage.image.clone(), &workers)?;
+            assert_eq!(*found, Histogram::of(&image, &workers)?);
+        }
+        assert_ne!(pictures.histograms[0].1, pictures.histograms[1].1);
         Ok(())
     }
 
