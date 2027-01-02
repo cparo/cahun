@@ -115,7 +115,7 @@ The window must save the open project by itself, in the background, after each f
 A save must leave either the old project or the complete new one, whatever interrupts it.
 
 - It must copy the old project to a new file in the same folder with the standard library's `fs::copy`, change the copy,
-  flush it to disk, and rename it over the old one. The copy's name must be free and impossible to guess. If the project was opened through a link, the file the link points to
+  flush it to disk, and rename it over the old one. The copy's name must be free and unlikely to result in a collision. If the project was opened through a link, the file the link points to
   must be replaced, not the link.
 - Only the entries that changed, and what follows them, should be written. The result must be the same as writing the whole
   file, so the whole project must be compared with the copy.
