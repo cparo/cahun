@@ -19,6 +19,7 @@
 //! - `curve_pointer`: what the pointer is on in the curve's grid, and what it does there.
 //! - `curve_view`: draws the curve, its points and handles, and the histogram behind it.
 //! - `shapes`: draws lines and knobs with the graphics processor.
+//! - `fault_view`: what the questions about faulty presets, projects and snapshots look like.
 //! - `strip_view`: what the strip looks like.
 //! - `unseen`: a drawing of nothing, for widgets that only listen.
 //! - `typing`: keeps shortcuts out of the fields that the user types in.
@@ -45,6 +46,7 @@ mod curve_view;
 mod editing;
 mod error;
 mod exporting;
+mod fault_view;
 mod files;
 mod history;
 mod kinds;
@@ -75,9 +77,9 @@ mod zoom;
 pub use app::run;
 pub use error::{MeasureError, WindowError};
 pub use files::{
-    CheckedPreset, Choice, ChosenPlace, Export, Files, NewPreset, OpenPhoto, Opened, PlaceChoice,
-    PresetFile, PresetList, PresetProblem, PresetSaveError, Project, RawPhoto, ReadSnapshot,
-    SaveError, SeenFile, Source, StartError, WantedSnapshot,
+    CheckedPreset, Choice, ChosenPlace, Export, Faults, Files, NewPreset, OpenPhoto, Opened,
+    PlaceChoice, PresetFile, PresetList, PresetProblem, PresetSaveError, Project, ProjectFaults,
+    RawPhoto, ReadSnapshot, SaveError, SeenFile, Source, StartError, UpdatedState, WantedSnapshot,
 };
 pub use preview_times::{PreviewTimes, time_previews};
 pub use system::{Request, Requests, System};

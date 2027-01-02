@@ -14,6 +14,7 @@ use editor_core::image::{Image, LinearSrgb};
 use editor_core::placing::Grip;
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
+use editor_core::snapshot::Snapshot;
 use editor_core::state::{State as PhotoState, Step};
 use editor_core::white_balance::Light;
 use editor_core::workers::{AbandonSwitch, RightOfWay, Workers};
@@ -41,11 +42,14 @@ use crate::wipe::{Labels, Wipe};
 use crate::zoom::{Level, Zoom, physical_room};
 
 mod composing;
+mod faults;
 mod preset_saving;
 mod presets;
 mod snapshots;
 
 use composing::Composing;
+use faults::{Asked, Decision};
+pub use faults::{FaultEvent, FaultQuestion, Remedy};
 pub use preset_saving::CommentsQuestion;
 use preset_saving::PresetSaving;
 use snapshots::SnapshotStep;
@@ -97,6 +101,8 @@ pub enum Event {
     Escaped,
     /// A file was read, or says what is wrong with it.
     Read(PhotoId, Result<Opened, String>),
+    /// The user did this about what is faulty in the project that is being opened.
+    ProjectFaults(PhotoId, FaultEvent),
     /// The preset that the raw file opens with was read, if there is one.
     StartingPresetRead(PhotoId, StartingPreset),
     /// The user opened the preset selector.
@@ -396,8 +402,12 @@ struct Opening {
     path: PathBuf,
     /// How many saves had succeeded when reading it began.
     saves: u64,
-    /// Empty until it was read.
+    /// Empty until it was read, and until the user has decided what to do about its faults.
     read: Option<Opened>,
+    /// What was read, while the user is to say what to do about its faults.
+    asking: Option<Box<Asked<Opened>>>,
+    /// What they said.
+    decision: Option<Decision>,
 }
 
 /// The open photo.
@@ -696,6 +706,8 @@ impl State {
                 }
                 if self.question().is_some() {
                     self.cancel_question();
+                } else if self.cancel_project_faults() {
+                    return None;
                 } else if self.comments_question().is_some() {
                     return self.answer_comments(false);
                 } else if self.preset_question().is_some() {
@@ -719,9 +731,12 @@ impl State {
                 let opening = self.opening.as_mut().filter(|opening| opening.id == id)?;
                 match result {
                     Ok(opened) => {
-                        opening.read = Some(opened);
-                        self.finish_adjustments();
-                        return self.leave();
+                        opening.was_read(opened);
+                        if opening.read.is_some() {
+                            self.finish_adjustments();
+                            return self.leave();
+                        }
+                        self.menu = None;
                     }
                     Err(problem) => {
                         self.error =
@@ -730,6 +745,7 @@ impl State {
                     }
                 }
             }
+            Event::ProjectFaults(id, event) => return self.handle_project_faults(id, event),
             Event::StartingPresetRead(id, starting) => {
                 return self.starting_preset_read(id, starting);
             }
@@ -1266,6 +1282,7 @@ impl State {
     fn change(&mut self, change: impl FnOnce(&mut Editing)) -> Option<()> {
         self.menu = None;
         if self.question().is_some()
+            || self.project_faults().is_some()
             || self.comments_question().is_some()
             || self.preset_question().is_some()
             || self.is_in_snapshots()
@@ -1451,6 +1468,7 @@ impl State {
             && !is_busy
             && !self.is_in_snapshots()
             && self.question().is_none()
+            && self.project_faults().is_none()
             && self.comments_question().is_none()
     }
 
@@ -1568,11 +1586,17 @@ impl State {
             self.opening = Some(opening);
             return Some(read);
         }
-        Some(self.show(opening.id, opening.path, opened))
+        Some(self.show(opening.id, opening.path, opened, opening.decision))
     }
 
-    /// Makes this the open photo.
-    fn show(&mut self, id: PhotoId, path: PathBuf, opened: Opened) -> Action {
+    /// Makes this the open photo, and does what the user decided about its faults.
+    fn show(
+        &mut self,
+        id: PhotoId,
+        path: PathBuf,
+        opened: Opened,
+        decision: Option<Decision>,
+    ) -> Action {
         let name = name(&path);
         let (file, state, is_raw) = match opened.source {
             Source::Raw { raw, project } => {
@@ -1593,12 +1617,25 @@ impl State {
                 project,
                 state,
                 snapshots,
+                faults: _,
             } => {
+                let remedied = decision.as_ref().and_then(|decision| {
+                    let faults = &decision.faults.faults;
+                    faults.remedied(state.clone(), decision.remedy)
+                });
+                let state = remedied.unwrap_or(state);
                 let as_shot = light_as_shot(&opened.sensor);
                 let framing = Framing::of(&opened.sensor);
                 let first = Step::first(&state);
                 let editing = Editing::new(project, state.clone(), as_shot, framing, first);
-                let editing = editing.with_snapshots(snapshots);
+                let mut editing = editing.with_snapshots(snapshots);
+                if let Some(Decision { remedy, faults }) = decision {
+                    let name = match remedy {
+                        Remedy::Skip => Snapshot::IGNORED,
+                        Remedy::Update => Snapshot::UPDATED,
+                    };
+                    editing.keep_loaded(name, faults.time, &faults.text);
+                }
                 (PhotoFile::Project(Box::new(editing)), state, false)
             }
         };
@@ -1651,6 +1688,8 @@ impl State {
             path: path.clone(),
             saves: self.saves,
             read: None,
+            asking: None,
+            decision: None,
         });
         self.error = None;
         self.left_out.clear();
@@ -2141,6 +2180,7 @@ pub(crate) mod tests {
             project,
             state,
             snapshots,
+            faults: None,
         };
         sensor().map(|sensor| Opened { sensor, source })
     }
@@ -2593,6 +2633,7 @@ pub(crate) mod tests {
     mod compose;
     mod composing;
     mod exporting;
+    mod faults;
     mod guides;
     mod preset_saving;
     mod presets;

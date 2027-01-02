@@ -12,7 +12,7 @@ use crate::project::tests::{project, write};
 use crate::state::tests::changed;
 
 /// The result of most tests.
-type Outcome = Result<(), Box<dyn Error>>;
+pub type Outcome = Result<(), Box<dyn Error>>;
 
 /// A stage of saving that can fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,12 +118,23 @@ impl Disk for FaultyDisk {
 }
 
 /// The names of everything in a folder.
-fn names(folder: &TemporaryFolder) -> std::io::Result<Vec<String>> {
+pub fn names(folder: &TemporaryFolder) -> std::io::Result<Vec<String>> {
     let entries = std::fs::read_dir(folder.path())?;
     let names = entries.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()));
     let mut names = names.collect::<std::io::Result<Vec<_>>>()?;
     names.sort();
     Ok(names)
+}
+
+/// Opens a project without faults.
+fn open(path: &Path) -> Result<SavedProject, ProjectError> {
+    open_on(Arc::new(SystemDisk), path)
+}
+
+fn open_on(disk: Arc<dyn Disk>, path: &Path) -> Result<SavedProject, ProjectError> {
+    let (project, faults) = SavedProject::open_on(disk, path, &KNOWN)?;
+    assert_eq!(faults, None);
+    Ok(project)
 }
 
 /// A folder with the made-up project, its place and its content. Its state is not the starting one.
@@ -162,7 +173,7 @@ fn set_time(path: &Path, time: SystemTime) -> std::io::Result<()> {
 #[test]
 fn test_save_gives_the_same_file_as_writing_the_whole() -> Outcome {
     let (folder, path, old) = saved()?;
-    let mut saved = SavedProject::open(&path)?;
+    let mut saved = open(&path)?;
     let mut longer = changed()?;
     longer.chain.edits.extend(changed()?.chain.edits);
     let starting = State::starting(1.72);
@@ -180,7 +191,7 @@ fn test_save_gives_the_same_file_as_writing_the_whole() -> Outcome {
 fn test_save_writes_only_from_the_first_change_on() -> Outcome {
     let (_folder, path, old) = saved()?;
     let disk = Arc::new(FaultyDisk::default());
-    let mut saved = SavedProject::open_on(disk.clone(), &path)?;
+    let mut saved = open_on(disk.clone(), &path)?;
     let starting = State::starting(0.72);
     saved.save_state(&starting, false)?;
     let new = whole(&starting)?;
@@ -202,7 +213,7 @@ fn test_save_that_fails_leaves_the_old_project_and_nothing_else() -> Outcome {
         Stage::Rename,
     ] {
         let (folder, path, old) = saved()?;
-        let mut saved = SavedProject::open_on(FaultyDisk::failing_at(stage), &path)?;
+        let mut saved = open_on(FaultyDisk::failing_at(stage), &path)?;
         for state in [State::default(), State::starting(1.72)] {
             let result = saved.save_state(&state, false);
             assert!(
@@ -223,7 +234,7 @@ fn test_save_that_fails_leaves_the_old_project_and_nothing_else() -> Outcome {
 #[test]
 fn test_save_leaves_a_read_only_project_alone() -> Outcome {
     let (folder, path, old) = saved()?;
-    let mut saved = SavedProject::open(&path)?;
+    let mut saved = open(&path)?;
     let writable = std::fs::metadata(&path)?.permissions();
     let mut locked = writable.clone();
     locked.set_readonly(true);
@@ -243,8 +254,8 @@ fn test_save_leaves_a_read_only_project_alone() -> Outcome {
 #[test]
 fn test_save_asks_before_replacing_a_changed_project() -> Outcome {
     let (folder, path, _) = saved()?;
-    let mut saved = SavedProject::open(&path)?;
-    let mut other = SavedProject::open(&path)?;
+    let mut saved = open(&path)?;
+    let mut other = open(&path)?;
     other.save_state(&State::starting(0.72), false)?;
     let theirs = std::fs::read(&path)?;
     let result = saved.save_state(&State::default(), false);
@@ -275,7 +286,7 @@ fn test_save_asks_before_replacing_a_changed_project() -> Outcome {
 #[test]
 fn test_save_goes_on_after_a_project_was_only_touched() -> Outcome {
     let (_folder, path, _) = saved()?;
-    let mut saved = SavedProject::open(&path)?;
+    let mut saved = open(&path)?;
     set_time(&path, SystemTime::now() - Duration::from_secs(1000))?;
     saved.save_state(&State::default(), false)?;
     assert!(std::fs::read(&path)? == whole(&State::default())?);
@@ -285,7 +296,7 @@ fn test_save_goes_on_after_a_project_was_only_touched() -> Outcome {
 #[test]
 fn test_save_asks_before_creating_a_removed_project_again() -> Outcome {
     let (folder, path, _) = saved()?;
-    let mut saved = SavedProject::open(&path)?;
+    let mut saved = open(&path)?;
     std::fs::remove_file(&path)?;
     let result = saved.save_state(&State::default(), false);
     assert!(matches!(result, Err(SaveError::Gone)), "{result:?}");
@@ -312,7 +323,7 @@ fn test_save_notices_a_change_made_while_it_runs() -> Outcome {
             let disk = FaultyDisk::with(stage, move || {
                 let _ = std::fs::write(&place, "theirs");
             });
-            let mut saved = SavedProject::open_on(disk, &path)?;
+            let mut saved = open_on(disk, &path)?;
             let result = saved.save_state(&State::default(), may_replace);
             assert!(matches!(result, Err(SaveError::Changed)), "{result:?}");
             assert!(std::fs::read(&path)? == b"theirs");
@@ -323,7 +334,7 @@ fn test_save_notices_a_change_made_while_it_runs() -> Outcome {
         let disk = FaultyDisk::with(stage, move || {
             let _ = std::fs::remove_file(&place);
         });
-        let mut saved = SavedProject::open_on(disk, &path)?;
+        let mut saved = open_on(disk, &path)?;
         assert!(saved.save_state(&State::default(), false).is_err());
         assert!(names(&folder)?.is_empty());
     }
@@ -341,7 +352,7 @@ fn test_save_through_a_link_replaces_its_target() -> Outcome {
         eprintln!("skipped: no link could be made here");
         return Ok(());
     }
-    let mut saved = SavedProject::open(&link)?;
+    let mut saved = open(&link)?;
     assert_eq!(saved.path(), link);
     for state in [State::default(), State::starting(1.72)] {
         saved.save_state(&state, false)?;
@@ -392,7 +403,7 @@ fn test_save_on_apfs_keeps_permissions_tags_and_creation_date() -> Outcome {
     assert!(!tags_before.is_empty());
     // So that a file made now has another date.
     std::thread::sleep(Duration::from_millis(20));
-    let mut saved = SavedProject::open(&path)?;
+    let mut saved = open(&path)?;
     for state in [State::default(), State::starting(1.72)] {
         saved.save_state(&state, false)?;
         let after = std::fs::metadata(&path)?;
@@ -407,7 +418,7 @@ fn test_save_on_apfs_keeps_permissions_tags_and_creation_date() -> Outcome {
 fn test_open_writes_nothing() -> Outcome {
     let (folder, path, old) = saved()?;
     let time = std::fs::metadata(&path)?.modified()?;
-    let opened = SavedProject::open(&path)?;
+    let opened = open(&path)?;
     assert_eq!(opened.project().state, project()?.state);
     drop(opened);
     assert!(std::fs::read(&path)? == old);
@@ -491,7 +502,7 @@ fn test_create_at_replaces_a_file_only_if_told_to() -> Outcome {
 #[test]
 fn test_save_elsewhere_makes_a_whole_copy() -> Outcome {
     let (folder, path, old) = saved()?;
-    let first = SavedProject::open(&path)?;
+    let first = open(&path)?;
     let other = folder.path().join("other.cahun");
     let state = State::starting(0.72);
     let mut second = first.save_elsewhere(&other, &state, &project()?.snapshots, Existing::Keep)?;
@@ -513,7 +524,7 @@ fn test_save_elsewhere_that_fails_leaves_everything_as_it_was() -> Outcome {
     std::fs::write(&other, "mine")?;
     let snapshots = project()?.snapshots;
     for stage in [Stage::Create, Stage::Write, Stage::Flush, Stage::Rename] {
-        let first = SavedProject::open_on(FaultyDisk::failing_at(stage), &path)?;
+        let first = open_on(FaultyDisk::failing_at(stage), &path)?;
         let result = first.save_elsewhere(&other, &State::default(), &snapshots, ANY);
         assert!(matches!(result, Err(ProjectError::Write(_))), "{stage:?}");
         let free = folder.path().join("free.cahun");
@@ -524,7 +535,7 @@ fn test_save_elsewhere_that_fails_leaves_everything_as_it_was() -> Outcome {
         assert!(std::fs::read(&path)? == old);
     }
     // Nor is a file replaced that is not the right one any more.
-    let first = SavedProject::open(&path)?;
+    let first = open(&path)?;
     let wrong = Existing::ReplaceIf(&|| false);
     let result = first.save_elsewhere(&other, &State::default(), &snapshots, wrong);
     assert!(matches!(result, Err(ProjectError::Replaced)));
@@ -536,7 +547,7 @@ fn test_save_elsewhere_that_fails_leaves_everything_as_it_was() -> Outcome {
 #[test]
 fn test_save_writes_the_snapshots_that_it_is_given() -> Outcome {
     let (_folder, path, _) = saved()?;
-    let mut saved = SavedProject::open(&path)?;
+    let mut saved = open(&path)?;
     let mut snapshots = project()?.snapshots;
     let state = project()?.state;
     snapshots.add("new", LocalTime::default(), state.clone());
@@ -551,7 +562,7 @@ fn test_save_writes_the_snapshots_that_it_is_given() -> Outcome {
             ..project()?
         })?;
         assert!(std::fs::read(&path)? == whole);
-        let read = SavedProject::open(&path)?;
+        let read = open(&path)?;
         let count = read.project().snapshots.all().len();
         assert_eq!(count, snapshots.all().len());
     }
@@ -577,7 +588,7 @@ fn test_temporary_names_differ_and_stay_in_the_folder() -> Outcome {
 #[test]
 fn test_debug_does_not_show_metadata() -> Outcome {
     let (_folder, path, _) = saved()?;
-    let text = format!("{:?}", SavedProject::open(&path)?);
+    let text = format!("{:?}", open(&path)?);
     assert!(
         text.contains("photo.cahun") && !text.contains("fields"),
         "{text}"

@@ -95,7 +95,9 @@ impl<'a> Table<'a> {
 
     /// The value with this name, if there is one.
     pub fn get(&mut self, name: &'static str) -> Option<&'a Spanned<DeValue<'a>>> {
-        self.known.push(name);
+        if !self.known.contains(&name) {
+            self.known.push(name);
+        }
         self.entries.get(name)
     }
 
@@ -252,6 +254,20 @@ impl<'a> Table<'a> {
                 self.add_wrong(mistakes, "version", value, &allowed);
                 Some(1)
             }
+        }
+    }
+
+    /// The table's "version", if that is a whole number.
+    pub fn whole_version(&mut self) -> Option<f64> {
+        to_whole_number(self.get("version")?.get_ref())
+    }
+
+    /// Notes that the table's "version" was removed, in these words.
+    pub fn add_removed(&mut self, mistakes: &mut Mistakes, problem: &str) {
+        if let Some(value) = self.get("version") {
+            let shown = describe(value.get_ref());
+            let problem = format!("\"version\" is {shown}, {problem}");
+            self.add_at(mistakes, value.span().start, &problem);
         }
     }
 

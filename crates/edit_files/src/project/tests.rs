@@ -34,7 +34,11 @@ pub fn write(project: &Project) -> Result<Vec<u8>, ProjectError> {
 }
 
 fn read_bytes(file: &[u8]) -> Result<Project, ProjectError> {
-    read(file, file.len() as u64)
+    let checked = read(file, file.len() as u64, &KNOWN)?;
+    if checked.mistakes.is_empty() {
+        return Ok(checked.project);
+    }
+    Err(ProjectError::Mistakes(checked.mistakes))
 }
 
 /// The names and contents of the entries of a project, to change and put back together.

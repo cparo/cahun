@@ -9,7 +9,7 @@ use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::export::ExportSettings;
 use editor_core::frame::Framing;
 use editor_core::hot_pixels::HotPixelFix;
-use editor_core::snapshot::{LocalTime, Snapshots};
+use editor_core::snapshot::{Kept, LocalTime, Snapshots};
 use editor_core::state::{State, Step};
 use editor_core::white_balance::{ChosenLight, Light};
 
@@ -616,6 +616,14 @@ impl Editing {
     /// Keeps the finished state in a snapshot with this name and time, unless there is no room for another.
     pub fn take_snapshot(&mut self, name: &str, time: LocalTime) {
         self.snapshots.add(name, time, self.finished.clone());
+        self.snapshots_changed();
+    }
+
+    /// Keeps the state that the project's file has in a snapshot with this name and time, word for word, as the state shown is
+    /// another. There must be room for it. Both are to be saved at once.
+    pub fn keep_loaded(&mut self, name: &str, time: LocalTime, text: &Arc<str>) {
+        let kept = Kept::Loaded(Arc::clone(text));
+        self.snapshots.add_kept(name, time, kept);
         self.snapshots_changed();
     }
 

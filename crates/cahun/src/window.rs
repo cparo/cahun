@@ -12,9 +12,9 @@ use editor_core::sensor::SensorValues;
 use editor_core::snapshot::{LocalTime, Snapshots};
 use editor_core::state::State;
 use editor_ui::{
-    CheckedPreset, Choice, ChosenPlace, Export, Files, NewPreset, OpenPhoto, Opened, PlaceChoice,
-    PresetList, PresetProblem, PresetSaveError, Project, RawPhoto, ReadSnapshot, SaveError, Source,
-    StartError, WantedSnapshot,
+    CheckedPreset, Choice, ChosenPlace, Export, Faults, Files, NewPreset, OpenPhoto, Opened,
+    PlaceChoice, PresetList, PresetProblem, PresetSaveError, Project, ProjectFaults, RawPhoto,
+    ReadSnapshot, SaveError, Source, StartError, UpdatedState, WantedSnapshot,
 };
 use rfd::AsyncFileDialog;
 
@@ -73,12 +73,20 @@ impl Files for SystemFiles {
 
     fn read_photo(&self, path: &Path) -> Result<Opened, String> {
         if is_project(path) {
-            let project = SavedProject::open(path).map_err(words)?;
+            let (project, faults) = SavedProject::open(path).map_err(project_words)?;
+            let faults = faults.map(|faults| {
+                Arc::new(ProjectFaults {
+                    faults: faults_in_words(&faults.mistakes, faults.updated),
+                    text: faults.text,
+                    time: clock::local_time(),
+                })
+            });
             return Ok(Opened {
                 sensor: Arc::clone(&project.project().sensor),
                 source: Source::Project {
                     state: project.project().state.clone(),
                     snapshots: project.project().snapshots.clone(),
+                    faults,
                     project: Arc::new(OpenProject::new(project, &OpenFiles::default())),
                 },
             });
@@ -168,6 +176,38 @@ const PROJECT_EXTENSION: &str = "cahun";
 /// An error in words for the user, with its cause, such as what the system said.
 pub fn words(error: impl std::error::Error + Send + Sync + 'static) -> String {
     format!("{:#}", anyhow::Error::from(error))
+}
+
+/// The same for a project that cannot be opened or a snapshot that cannot be read. Of its mistakes, only the first are listed.
+fn project_words(error: ProjectError) -> String {
+    match error {
+        ProjectError::Mistakes(mistakes) => {
+            let lines = presets::listed(&mistakes).join("\n");
+            format!("its edits or settings cannot be used:\n{lines}")
+        }
+        ProjectError::CannotKeep { why, mistakes } => {
+            let lines = presets::listed(&mistakes).join("\n");
+            format!(
+                "this Cahun cannot use some of its edits or settings, and cannot keep them in a snapshot to go on without \
+                 them: {why}. What it cannot use:\n{lines}"
+            )
+        }
+        error => words(error),
+    }
+}
+
+/// These faults in words for the user.
+fn faults_in_words(
+    mistakes: &[edit_files::Mistake],
+    updated: Option<edit_files::UpdatedState>,
+) -> Faults {
+    Faults {
+        mistakes: mistakes.iter().map(ToString::to_string).collect(),
+        updated: updated.map(|updated| UpdatedState {
+            state: updated.state,
+            is_whole: updated.is_whole,
+        }),
+    }
 }
 
 /// Saves a project at this place with `save`, which is told where, and what it may replace there. That is only a file that
@@ -323,17 +363,17 @@ impl Project for OpenProject {
             snapshots,
         } = wanted;
         let layout = &self.sensor.calibration().layout;
-        let state = edit_files::read_snapshot(snapshot, layout).map_err(|error| match error {
-            ProjectError::Mistakes(mistakes) => {
-                let lines = presets::listed(&mistakes).join("\n");
-                format!("this Cahun cannot use its edits or settings:\n{lines}")
-            }
-            error => words(error),
-        })?;
+        let edit_files::CheckedState {
+            state,
+            mistakes,
+            updated,
+        } = edit_files::read_snapshot(snapshot, layout).map_err(project_words)?;
+        let has_faults = !mistakes.is_empty();
         let is_kept = |snapshots: &[_]| edit_files::is_kept(current, snapshots, layout);
         let is_current = is_kept(std::slice::from_ref(snapshot));
         Ok(ReadSnapshot {
             state,
+            faults: has_faults.then(|| faults_in_words(&mistakes, updated)),
             is_current,
             is_current_kept: is_current || is_kept(snapshots.all()),
         })
@@ -352,6 +392,7 @@ mod tests {
     use editor_core::develop::{Demosaicing, SensorStage};
     use editor_core::snapshot::{Kept, KeptText, Snapshot};
     use test_files::folder::{TemporaryFolder, link};
+    use test_files::project::altered;
 
     use super::*;
     use crate::replacing::chosen;
@@ -702,6 +743,7 @@ mod tests {
         let kept = starting(0.72);
         let expected = |is_current, is_current_kept| ReadSnapshot {
             state: kept.clone(),
+            faults: None,
             is_current,
             is_current_kept,
         };
@@ -721,12 +763,93 @@ mod tests {
         let text = Kept::Text(Arc::new(text));
         let faulty = vec![Snapshot::new(1, "".into(), LocalTime::default(), text)];
         let faulty = Snapshots::new(faulty).ok_or("out of order")?;
-        let problem = read(&kept, &faulty).err().ok_or("no mistakes")?;
+        // It is never the same as the current state, even if that is all that is left of it.
+        let found = read(&State::default(), &faulty)?;
+        assert!(!found.is_current && !found.is_current_kept);
+        assert_eq!(found.state, State::default());
+        let faults = found.faults.ok_or("no faults")?;
+        let [mistake] = faults.mistakes.as_slice() else {
+            return Err(format!("{faults:?}").into());
+        };
         assert!(
-            problem.contains("magic") && problem.contains("line 4"),
-            "{problem}"
+            mistake.contains("magic") && mistake.contains("line 4"),
+            "{mistake}"
+        );
+        assert_eq!(faults.updated, None);
+        Ok(())
+    }
+
+    #[test]
+    fn test_faulty_project_opens_without_its_faults_and_keeps_them() -> Result<(), Box<dyn Error>> {
+        let (folder, raw) = with_raw()?;
+        let project = open_raw(&raw)?.0.start_project(&starting(0.72), None);
+        let path = project.map_err(|error| format!("{error:?}"))?.path();
+        let (known, unknown) = ("\"exposure\"", "\"magical!\"");
+        let content = altered(&std::fs::read(&path)?, "edits.toml", known, unknown);
+        let content = content.ok_or("no edit")?;
+        std::fs::write(&path, &content)?;
+
+        let before = std::fs::metadata(&path)?.modified()?;
+        let opened = SystemFiles::default().read_photo(&path)?;
+        // Opening it changes nothing, whatever the user says then.
+        assert!(std::fs::read(&path)? == content);
+        assert_eq!(std::fs::metadata(&path)?.modified()?, before);
+        assert_eq!(names(&folder)?, ["DSCF0001.RAF", "DSCF0001.cahun"]);
+        let Source::Project {
+            project,
+            state,
+            mut snapshots,
+            faults,
+        } = opened.source
+        else {
+            return Err("not a project".into());
+        };
+        let faults = faults.ok_or("no faults")?;
+        assert_eq!(
+            (faults.faults.mistakes.len(), &faults.faults.updated),
+            (1, &None)
+        );
+        assert!(faults.faults.mistakes[0].contains("magical!"));
+        assert!(faults.text.contains(unknown));
+        assert_eq!(state.chain.edits, starting(0.72).chain.edits[1..]);
+
+        let kept = Kept::Loaded(Arc::clone(&faults.text));
+        snapshots.add_kept(Snapshot::IGNORED, faults.time, kept);
+        assert_eq!(project.save(&state, &snapshots, false), Ok(()));
+        // The command line can use it now, and the window asks again only when the snapshot is to be restored.
+        let saved = edit_files::read_project(&path)?;
+        assert_eq!(saved.state, state);
+        let wanted = WantedSnapshot {
+            snapshot: saved.snapshots.all().first().ok_or("none")?.clone(),
+            current: state.clone(),
+            snapshots: saved.snapshots.clone(),
+        };
+        let (project, _) = open_project(&path)?;
+        let read = project.read_snapshot(&wanted)?;
+        assert_eq!(read.state, state);
+        assert!(
+            read.faults
+                .is_some_and(|faults| faults.mistakes[0].contains("magical!"))
         );
         Ok(())
+    }
+
+    #[test]
+    fn test_project_words_lists_only_the_first_mistakes() {
+        let mistake = |line| edit_files::Mistake {
+            line,
+            problem: "wrong".into(),
+        };
+        for make in [ProjectError::Mistakes as fn(_) -> _, |mistakes| {
+            ProjectError::CannotKeep {
+                why: "no room",
+                mistakes,
+            }
+        }] {
+            let message = project_words(make((1..=100_000).map(mistake).collect()));
+            assert!(message.contains("\nline 1: ") && message.contains("and 99800 more"));
+            assert!(message.lines().count() < 210);
+        }
     }
 
     #[test]

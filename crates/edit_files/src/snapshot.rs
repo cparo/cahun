@@ -9,7 +9,8 @@ use editor_core::state::State;
 use toml::de::{DeTable, DeValue};
 
 use crate::error::{PresetError, ProjectError};
-use crate::preset::{self, parse_snapshot};
+use crate::known::Known;
+use crate::preset::{self, CheckedState, KNOWN, Layout, check_snapshot, parse_state};
 use crate::state::write_state;
 use crate::text::{count_separators, string};
 
@@ -21,6 +22,9 @@ pub const MAX_BYTES: u64 = 2 * preset::MAX_FILE_BYTES;
 const MAX_SEPARATORS: usize = 10_000_000;
 
 pub const TOO_MANY: &str = "its snapshots together hold more than a project may";
+/// The byte order mark, which a text file can begin with.
+const MARK: char = '\u{feff}';
+
 const TOO_LARGE: &str = "a snapshot takes more than 2 MiB, the most it may";
 pub const TOO_MANY_EDITS: &str = "it has more than 1,000 edits, the most a project may have";
 pub const STATE_TOO_LARGE: &str =
@@ -99,6 +103,7 @@ pub fn content<'a>(snapshot: &'a Snapshot, layout: &FilterLayout) -> Cow<'a, str
         Kept::State(state) => {
             with_header(&snapshot.name, snapshot.time, &write_state(state, layout)).into()
         }
+        Kept::Loaded(text) => with_header(&snapshot.name, snapshot.time, text).into(),
         Kept::Text(kept) if kept.name == snapshot.name => kept.content.as_str().into(),
         Kept::Text(kept) => {
             let (before, after) = kept.content.split_at(kept.name_at.start);
@@ -108,32 +113,62 @@ pub fn content<'a>(snapshot: &'a Snapshot, layout: &FilterLayout) -> Cow<'a, str
     }
 }
 
-/// This state, written as TOML, below the name and time of its snapshot.
+/// This state, written as TOML, below the name and time of its snapshot. Without those three lines, it is the same again
+/// byte for byte. A byte order mark stays in front, as TOML allows it nowhere else.
 fn with_header(name: &str, time: LocalTime, state: &str) -> String {
+    let (mark, state) = state.split_at(if state.starts_with(MARK) {
+        MARK.len_utf8()
+    } else {
+        0
+    });
     let name = string(name);
     let clock = time.to_string().replace(' ', "T");
     format!(
-        "name = {name}\ntime = {clock}{}\n\n{state}",
+        "{mark}name = {name}\ntime = {clock}{}\n\n{state}",
         time.offset_text()
     )
 }
 
-/// The state that this snapshot of a photo with the filters `layout` keeps.
+/// Whether a snapshot can keep this state word for word. It must be TOML. Only names that are the snapshot's own are then
+/// in the way.
+pub fn can_keep(state: &str) -> bool {
+    take_snapshot(1, with_header("", LocalTime::default(), state)).is_ok()
+}
+
+/// The state that this snapshot of a photo with the filters `layout` keeps, without what is faulty in it. That includes
+/// edits, settings and versions that this Cahun does not know. Each mistake has its line in the snapshot.
 ///
 /// # Errors
 ///
-/// When it holds more than a project's state may, or has mistakes, which include edits, settings and versions that this
-/// Cahun does not know. All of them are listed, each with its line in the snapshot.
-pub fn read_snapshot(snapshot: &Snapshot, layout: &FilterLayout) -> Result<State, ProjectError> {
-    let state = match &snapshot.kept {
-        Kept::State(state) => State::clone(state),
-        Kept::Text(kept) => parse_snapshot(kept.content.as_bytes()).map_err(state_error)?,
+/// When it holds more than a project's state may.
+pub fn read_snapshot(
+    snapshot: &Snapshot,
+    layout: &FilterLayout,
+) -> Result<CheckedState, ProjectError> {
+    read_with(snapshot, layout, &KNOWN)
+}
+
+/// The same for a Cahun that has these edits and versions.
+fn read_with(
+    snapshot: &Snapshot,
+    layout: &FilterLayout,
+    known: &Known,
+) -> Result<CheckedState, ProjectError> {
+    let checked = match &snapshot.kept {
+        Kept::State(state) => State::clone(state).into(),
+        Kept::Text(_) | Kept::Loaded(_) => {
+            let content = content(snapshot, layout);
+            check_snapshot(content.as_bytes(), known).map_err(state_error)?
+        }
     };
     // Cahun can write some things at greater length than they were read.
-    if write_state(&state, layout).len() as u64 > preset::MAX_FILE_BYTES {
-        return Err(ProjectError::TooMuch(STATE_TOO_LARGE));
+    let updated = checked.updated.as_ref().map(|updated| &updated.state);
+    for state in updated.into_iter().chain([&checked.state]) {
+        if write_state(state, layout).len() as u64 > preset::MAX_FILE_BYTES {
+            return Err(ProjectError::TooMuch(STATE_TOO_LARGE));
+        }
     }
-    Ok(state)
+    Ok(checked)
 }
 
 /// Whether any of these snapshots of a photo with the filters `layout` keeps exactly this state, to the last bit of each
@@ -148,10 +183,13 @@ pub fn is_kept(state: &State, snapshots: &[Snapshot], layout: &FilterLayout) -> 
             kept.content.ends_with(&text)
                 && kept.content == with_header(&kept.name, snapshot.time, &text)
         }
+        Kept::Loaded(kept) => **kept == *text,
     };
     let means_it = |snapshot: &Snapshot| match &snapshot.kept {
         Kept::State(_) => false,
-        Kept::Text(kept) => parse_snapshot(kept.content.as_bytes())
+        Kept::Text(kept) => check_snapshot(kept.content.as_bytes(), &KNOWN)
+            .is_ok_and(|kept| kept.mistakes.is_empty() && write_state(&kept.state, layout) == text),
+        Kept::Loaded(kept) => parse_state(kept.as_bytes(), Layout::Project)
             .is_ok_and(|kept| write_state(&kept, layout) == text),
     };
     snapshots.iter().any(has_text) || snapshots.iter().any(means_it)

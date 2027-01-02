@@ -81,6 +81,12 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The name of the one that keeps a state whose faulty parts were left out when the project was opened.
+    pub const IGNORED: &str = "contains unrecognized edits which were ignored on load";
+
+    /// The name of the one that keeps a state in which current versions took the place of removed ones then.
+    pub const UPDATED: &str = "contains edits which were updated on load";
+
     /// The snapshot with this number in its project.
     pub fn new(number: u16, name: Arc<str>, time: LocalTime, kept: Kept) -> Self {
         Self {
@@ -104,6 +110,8 @@ pub enum Kept {
     State(Arc<State>),
     /// It was read from the project's file.
     Text(Arc<KeptText>),
+    /// It was taken of what the project's file had for its state, word for word, since that has mistakes.
+    Loaded(Arc<str>),
 }
 
 /// What the file of a project has for a snapshot, word for word. The crate that reads projects knows what it means. It may
@@ -159,6 +167,11 @@ impl Snapshots {
     /// Adds one that keeps this state, unless there can be no other. If the highest number is taken, all are numbered
     /// again.
     pub fn add(&mut self, name: &str, time: LocalTime, state: State) {
+        self.add_kept(name, time, Kept::State(Arc::new(state)));
+    }
+
+    /// The same for a state that is kept in this way.
+    pub fn add_kept(&mut self, name: &str, time: LocalTime, kept: Kept) {
         if self.is_full() {
             return;
         }
@@ -169,7 +182,6 @@ impl Snapshots {
             }
         }
         let number = snapshots.last().map_or(1, |last| last.number + 1);
-        let kept = Kept::State(Arc::new(state));
         snapshots.push(Snapshot::new(number, name.into(), time, kept));
     }
 

@@ -27,6 +27,7 @@ use toml::de::{DeTable, DeValue};
 use crate::compose::{PHOTO_SETTINGS, read_compose, read_guide};
 use crate::curve::read_tone_curve;
 use crate::error::{Mistake, PresetError};
+use crate::known::{Known, Versions};
 use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
 
 /// The largest preset that is read, and the largest state in a project.
@@ -71,8 +72,42 @@ pub struct CheckedPreset {
     pub mistakes: Vec<Mistake>,
 }
 
+/// A state that was read from a file, without what is faulty in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CheckedState {
+    /// What is right. Each edit with a mistake is left out. A white balance, a step of the sensor stage, the demosaicing
+    /// method, each setting for exporting and the guide last used have their default if they have a mistake.
+    pub state: State,
+    /// All mistakes that were found, in the order of their lines. If there are any, the user has to agree before the state
+    /// is used.
+    pub mistakes: Vec<Mistake>,
+    /// The state with current versions in place of those that were removed. `None` if that is no different.
+    pub updated: Option<UpdatedState>,
+}
+
+/// A state in which current versions took the place of removed ones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdatedState {
+    /// The state, without what is faulty all the same.
+    pub state: State,
+    /// Whether nothing was.
+    pub is_whole: bool,
+}
+
+/// A state without mistakes.
+impl From<State> for CheckedState {
+    fn from(state: State) -> Self {
+        Self {
+            state,
+            mistakes: Vec::new(),
+            updated: None,
+        }
+    }
+}
+
 /// How one kind of edit is written.
-struct EditFormat {
+#[derive(Clone, Copy)]
+pub struct EditFormat {
     /// Its `type`.
     name: &'static str,
     /// The versions this Cahun has.
@@ -84,7 +119,7 @@ struct EditFormat {
 }
 
 /// Every kind of edit.
-const EDITS: &[EditFormat] = &[
+pub const EDITS: &[EditFormat] = &[
     EditFormat {
         name: "exposure",
         versions: Exposure::VERSIONS,
@@ -129,6 +164,12 @@ const EDITS: &[EditFormat] = &[
         },
     },
 ];
+
+/// What this Cahun has. No version has been removed yet.
+pub const KNOWN: Known = Known {
+    edits: EDITS,
+    removed: &[],
+};
 
 /// Why a preset may not have what only one photo has.
 const PHOTO_ONLY: &str = "as it belongs to one photo and a preset is for any";
@@ -193,7 +234,12 @@ pub fn read_contents(path: &Path) -> Result<Vec<u8>, PresetError> {
 
 /// Reads a preset with these contents, and leaves out what is faulty.
 fn check(contents: &[u8]) -> Result<CheckedPreset, PresetError> {
-    let (state, mistakes) = check_state(contents, Layout::Preset)?;
+    // Using current versions in place of removed ones is not offered for presets yet.
+    let CheckedState {
+        state,
+        mistakes,
+        updated: _,
+    } = check_state(contents, Layout::Preset, &KNOWN)?;
     let State {
         sensor_stage,
         chain,
@@ -211,32 +257,31 @@ fn check(contents: &[u8]) -> Result<CheckedPreset, PresetError> {
 
 /// Reads the settings in a file with these contents, which must have no mistakes.
 pub fn parse_state(contents: &[u8], layout: Layout) -> Result<State, PresetError> {
-    let (state, mistakes) = check_state(contents, layout)?;
-    if mistakes.is_empty() {
-        Ok(state)
+    let checked = check_state(contents, layout, &KNOWN)?;
+    if checked.mistakes.is_empty() {
+        Ok(checked.state)
     } else {
-        Err(PresetError::Mistakes(mistakes))
+        Err(PresetError::Mistakes(checked.mistakes))
     }
 }
 
-/// Reads the state in a snapshot with these contents, which must have no mistakes. Its name and time are not checked, and
-/// neither is its size.
-pub fn parse_snapshot(contents: &[u8]) -> Result<State, PresetError> {
-    let (state, mistakes) = check_tables(contents, Layout::Project, &["name", "time"])?;
-    if mistakes.is_empty() {
-        Ok(state)
-    } else {
-        Err(PresetError::Mistakes(mistakes))
-    }
+/// Reads the state in a snapshot with these contents, like [`check_state`]. Its name and time are not checked, and neither
+/// is its size.
+pub fn check_snapshot(contents: &[u8], known: &Known) -> Result<CheckedState, PresetError> {
+    check_tables(contents, Layout::Project, &["name", "time"], known)
 }
 
 /// Reads the settings in a file with these contents, without those that are faulty, and lists the mistakes. An error
 /// if none of it can be used.
-fn check_state(contents: &[u8], layout: Layout) -> Result<(State, Vec<Mistake>), PresetError> {
+pub fn check_state(
+    contents: &[u8],
+    layout: Layout,
+    known: &Known,
+) -> Result<CheckedState, PresetError> {
     if contents.len() as u64 > MAX_FILE_BYTES {
         return Err(PresetError::TooLarge);
     }
-    check_tables(contents, layout, &[])
+    check_tables(contents, layout, &[], known)
 }
 
 /// The same for contents of any size, which may also have these names outside all tables.
@@ -244,7 +289,8 @@ fn check_tables(
     contents: &[u8],
     layout: Layout,
     besides: &[&'static str],
-) -> Result<(State, Vec<Mistake>), PresetError> {
+    known: &Known,
+) -> Result<CheckedState, PresetError> {
     let mut mistakes = Mistakes::new(contents);
     let text = match std::str::from_utf8(contents) {
         Ok(text) => text,
@@ -266,12 +312,43 @@ fn check_tables(
         add_toml_errors(&mut mistakes, &errors);
         return Err(PresetError::Mistakes(mistakes.into_sorted()));
     }
-    let state = read_file(&file, &mut mistakes, layout, besides)?;
+    let mut reading = Reading {
+        layout,
+        edits: known.edits,
+        versions: Versions {
+            removed: known.removed,
+            uses_current: false,
+        },
+    };
+    let state = read_file(&file, &mut mistakes, &reading, besides)?;
     let mistakes = mistakes.into_sorted();
-    match state {
-        Some(state) => Ok((state, mistakes)),
-        None => Err(PresetError::Mistakes(mistakes)),
+    let Some(state) = state else {
+        return Err(PresetError::Mistakes(mistakes));
+    };
+    let mut updated = None;
+    if !mistakes.is_empty() && !known.removed.is_empty() {
+        reading.versions.uses_current = true;
+        let mut left = Mistakes::new(contents);
+        let with_current = read_file(&file, &mut left, &reading, besides)?;
+        let with_current = with_current.filter(|other| *other != state);
+        updated = with_current.map(|state| UpdatedState {
+            state,
+            is_whole: left.count() == 0,
+        });
     }
+    Ok(CheckedState {
+        state,
+        mistakes,
+        updated,
+    })
+}
+
+/// How a file is read.
+struct Reading {
+    layout: Layout,
+    /// Every kind of edit.
+    edits: &'static [EditFormat],
+    versions: Versions,
 }
 
 /// Notes what is not valid TOML: the first error on each line, as it often causes the others there.
@@ -299,9 +376,10 @@ pub fn add_toml_errors(mistakes: &mut Mistakes, errors: &[toml::de::Error]) {
 fn read_file(
     file: &Spanned<DeTable<'_>>,
     mistakes: &mut Mistakes,
-    layout: Layout,
+    reading: &Reading,
     besides: &[&'static str],
 ) -> Result<Option<State>, PresetError> {
+    let layout = reading.layout;
     let mut table = Table::new(file.get_ref(), 0..0, "");
     for name in besides {
         table.get(name);
@@ -311,7 +389,9 @@ fn read_file(
         // The rest may mean something else there.
         return Ok(None);
     }
-    state.sensor_stage = read_table(&mut table, mistakes, "sensor_stage", read_sensor_stage);
+    state.sensor_stage = read_table(&mut table, mistakes, "sensor_stage", |table, mistakes| {
+        read_sensor_stage(table, mistakes, &reading.versions)
+    });
     state.export.format = read_table(&mut table, mistakes, "export", read_export_format);
     state.export.jpeg = read_table(&mut table, mistakes, "jpeg_export", read_jpeg_settings);
     // It has no settings yet, but what does not belong there is still a mistake.
@@ -334,7 +414,7 @@ fn read_file(
             DeValue::Array(edits) => {
                 let edits = (1..).zip(edits.iter());
                 let read =
-                    edits.filter_map(|(number, edit)| read_edit(number, edit, mistakes, layout));
+                    edits.filter_map(|(number, edit)| read_edit(number, edit, mistakes, reading));
                 state.chain.edits = read.collect();
             }
             _ => table.add_wrong(mistakes, "edit", value, "one [[edit]] block for each edit"),
@@ -371,7 +451,7 @@ fn read_table<T: Default>(
     file: &mut Table<'_>,
     mistakes: &mut Mistakes,
     name: &'static str,
-    read: fn(&mut Table<'_>, &mut Mistakes) -> T,
+    read: impl FnOnce(&mut Table<'_>, &mut Mistakes) -> T,
 ) -> T {
     let Some(value) = file.get(name) else {
         return T::default();
@@ -402,11 +482,16 @@ fn whole_or_default<T: Default>(
 }
 
 /// Reads the `[sensor_stage]` table.
-fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorStage {
+fn read_sensor_stage(
+    table: &mut Table<'_>,
+    mistakes: &mut Mistakes,
+    versions: &Versions,
+) -> SensorStage {
     let white_balance = whole_or_default(mistakes, |mistakes| read_white_balance(table, mistakes));
     let hot_pixel_fix = read_step(
         table,
         mistakes,
+        versions,
         &StepFormat {
             name: "fix_hot_pixels",
             allowed: "a version and a switch, as in { version = 1, enabled = true }",
@@ -420,6 +505,7 @@ fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorSt
     let noise_reduction = read_step(
         table,
         mistakes,
+        versions,
         &StepFormat {
             name: "noise_reduction",
             allowed: "a version and an amount, as in { version = 1, amount = 0.4 }",
@@ -433,7 +519,7 @@ fn read_sensor_stage(table: &mut Table<'_>, mistakes: &mut Mistakes) -> SensorSt
     let demosaicing = whole_or_default(mistakes, |mistakes| {
         let value = table.get("demosaicing")?;
         if let DeValue::Table(entries) = value.get_ref() {
-            read_demosaicing(entries, value.span(), mistakes)
+            read_demosaicing(entries, value.span(), mistakes, versions)
         } else {
             let allowed =
                 "a method and its version, as in { method = \"markesteijn\", version = 1 }";
@@ -490,6 +576,7 @@ struct StepFormat<T> {
 fn read_step<T: Default>(
     table: &mut Table<'_>,
     mistakes: &mut Mistakes,
+    versions: &Versions,
     format: &StepFormat<T>,
 ) -> T {
     let Some(value) = table.get(format.name) else {
@@ -501,7 +588,7 @@ fn read_step<T: Default>(
     };
     let place = format!("{}: {}", table.place(), format.name.replace('_', " "));
     let mut table = Table::new(entries, value.span(), place);
-    let Some(version) = table.version(mistakes, format.versions) else {
+    let Some(version) = versions.read(&mut table, mistakes, format.name, format.versions) else {
         return T::default();
     };
     whole_or_default(mistakes, |mistakes| {
@@ -518,24 +605,25 @@ fn read_demosaicing(
     entries: &DeTable<'_>,
     span: Range<usize>,
     mistakes: &mut Mistakes,
+    versions: &Versions,
 ) -> Option<Demosaicing> {
     let mut table = Table::new(entries, span, "sensor stage: demosaicing");
     let methods: Vec<_> = DEMOSAICING
         .iter()
-        .map(|(name, v)| (*name, Some(*v)))
+        .map(|method| (method.0, Some(method)))
         .collect();
     let before = mistakes.count();
-    let versions = table.choice(mistakes, "method", &methods, None);
+    let method = table.choice(mistakes, "method", &methods, None);
     if mistakes.count() > before {
         // What else belongs to an unknown method cannot be known.
         return None;
     }
     // Without a method, a version is of no use, but it must still be one that exists.
-    let known = versions.unwrap_or(DEMOSAICING[0].1);
+    let (name, known) = method.unwrap_or(&DEMOSAICING[0]);
     let numbers: Vec<u32> = known.iter().map(|(number, _)| *number).collect();
-    let version = table.version(mistakes, &numbers)?;
+    let version = versions.read(&mut table, mistakes, name, &numbers)?;
     table.finish(mistakes);
-    versions?;
+    method?;
     known
         .iter()
         .find(|(number, _)| *number == version)
@@ -572,8 +660,9 @@ fn read_edit(
     number: usize,
     value: &Spanned<DeValue<'_>>,
     mistakes: &mut Mistakes,
-    layout: Layout,
+    reading: &Reading,
 ) -> Option<Edit> {
+    let layout = reading.layout;
     let at_start = mistakes.count();
     let place = format!("edit {number}");
     let DeValue::Table(entries) = value.get_ref() else {
@@ -583,7 +672,7 @@ fn read_edit(
         return None;
     };
     let mut table = Table::new(entries, value.span(), place.as_str());
-    let allowed = quoted_list(EDITS.iter().map(|format| format.name), "or");
+    let allowed = quoted_list(reading.edits.iter().map(|format| format.name), "or");
     let Some(kind) = table.get("type") else {
         table.add_missing(mistakes, "type", &allowed);
         return None;
@@ -592,12 +681,13 @@ fn read_edit(
         table.add_wrong(mistakes, "type", kind, &allowed);
         return None;
     };
-    let Some(format) = EDITS.iter().find(|format| format.name == name) else {
+    let Some(format) = reading.edits.iter().find(|format| format.name == name) else {
         table.add_unknown(mistakes, "type", kind, &allowed);
         return None;
     };
     table.rename(format!("{place} ({name})"));
-    let version = table.version(mistakes, format.versions)?;
+    let versions = reading.versions;
+    let version = versions.read(&mut table, mistakes, name, format.versions)?;
     let enabled = layout == Layout::Preset || table.switch(mistakes, "enabled", true);
     if layout == Layout::Preset {
         table.refuse(mistakes, format.photo_settings, PHOTO_ONLY);

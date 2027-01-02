@@ -132,6 +132,7 @@ mod tests {
     use editor_core::export::{ChromaSubsampling, ExportFormat, JpegQuality};
     use editor_core::sharpening::Sharpening;
     use test_files::folder::TemporaryFolder;
+    use test_files::project::altered;
 
     use super::*;
 
@@ -634,6 +635,37 @@ mod tests {
         changed[at.ok_or("no edit")?] = b'x';
         let message = refusal(&changed, None)?;
         assert!(message.contains("\"edits.toml\""), "{message}");
+        // An edit that this Cahun does not know. Only the window can go on without it.
+        let (known, unknown) = ("\"exposure\"", "\"magical!\"");
+        let changed = altered(&whole, "edits.toml", known, unknown).ok_or("no edit")?;
+        let message = refusal(&changed, None)?;
+        assert!(message.contains("magical!"), "{message}");
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_does_not_mind_faulty_snapshots() -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let file = |name: &str| folder.path().join(name);
+        let (raw, path) = (file("a.raf"), file("a.cahun"));
+        std::fs::write(&raw, test_files::raw::raf())?;
+        std::fs::write(&path, project_file(&raw, None)?)?;
+        let mut project = edit_files::read_project(&path)?;
+        let state = project.state.clone();
+        project.snapshots.add("", Default::default(), state);
+        let mut whole = Vec::new();
+        edit_files::write_project(&project, &mut whole)?;
+        let (known, unknown) = ("\"exposure\"", "\"magical!\"");
+        let faulty = altered(&whole, "snapshots/0001.toml", known, unknown).ok_or("no edit")?;
+        let options = ExportOptions::default();
+        let mut images = Vec::new();
+        for (content, name) in [(whole, "whole.jpg"), (faulty, "faulty.jpg")] {
+            std::fs::write(&path, &content)?;
+            develop(&path, None, &file(name), &options)?;
+            assert!(std::fs::read(&path)? == content);
+            images.push(std::fs::read(file(name))?);
+        }
+        assert!(images[0] == images[1]);
         Ok(())
     }
 

@@ -61,7 +61,9 @@ fn test_read_snapshot_gives_back_exactly_the_state_that_was_kept() -> Outcome {
     for (read, taken) in read.all().iter().zip(snapshots.all()) {
         assert_eq!((&*read.name, read.time), ("kept", TIME));
         let state = read_snapshot(read, layout)?;
-        let expected = read_snapshot(taken, layout)?;
+        assert!(state.mistakes.is_empty());
+        let state = state.state;
+        let expected = read_snapshot(taken, layout)?.state;
         assert_eq!(write_state(&state, layout), write_state(&expected, layout));
         assert_eq!(
             (&state.chain, state.export),
@@ -140,14 +142,21 @@ fn test_read_snapshot_lists_every_mistake() -> Outcome {
     let project = project()?;
     let layout = &project.sensor.calibration().layout;
     let snapshot = project.snapshots.get(1).ok_or("no snapshot")?;
-    let Err(ProjectError::Mistakes(mistakes)) = read_snapshot(snapshot, layout) else {
-        return Err("no mistakes".into());
-    };
-    let lines: Vec<usize> = mistakes.iter().map(|mistake| mistake.line).collect();
+    let checked = read_snapshot(snapshot, layout)?;
+    // Without what is faulty, it can be used.
+    assert_eq!(
+        (&checked.state, &checked.updated),
+        (&State::default(), &None)
+    );
+    let lines: Vec<usize> = checked
+        .mistakes
+        .iter()
+        .map(|mistake| mistake.line)
+        .collect();
     assert_eq!(lines, [6, 9]);
     // A name and a time alone keep the defaults.
     let empty = project.snapshots.get(7).ok_or("no snapshot")?;
-    assert_eq!(read_snapshot(empty, layout)?, State::default());
+    assert_eq!(read_snapshot(empty, layout)?, State::default().into());
 
     let header = "name = ''\ntime = 2027-01-02T03:04:05Z\n";
     let edits = "[[edit]]\ntype = \"exposure\"\n".repeat(1001);
@@ -158,10 +167,7 @@ fn test_read_snapshot_lists_every_mistake() -> Outcome {
     ));
     // Nothing but the two names may be there.
     let more = take_snapshot(1, format!("{header}title = 1\n"))?;
-    assert!(matches!(
-        read_snapshot(&more, layout),
-        Err(ProjectError::Mistakes(_))
-    ));
+    assert_eq!(read_snapshot(&more, layout)?.mistakes.len(), 1);
     Ok(())
 }
 

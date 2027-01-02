@@ -150,11 +150,44 @@ pub enum Source {
     Project {
         /// The way to save it.
         project: Arc<dyn Project>,
-        /// The state that it was saved with.
+        /// The state that it was saved with, without what is faulty in it.
         state: State,
         /// The snapshots in it.
         snapshots: Snapshots,
+        /// What is faulty in that state, if anything.
+        faults: Option<Arc<ProjectFaults>>,
     },
+}
+
+/// What is faulty in the edits and settings of a project or a snapshot. The user has to agree before any other state is used
+/// in its place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Faults {
+    /// Each mistake in words for the user. There is at least one.
+    pub mistakes: Vec<String>,
+    /// What using current versions gives, if a faulty edit has one.
+    pub updated: Option<UpdatedState>,
+}
+
+/// A state in which current versions took the place of those that are no longer supported.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdatedState {
+    /// The state.
+    pub state: State,
+    /// Whether nothing had to be left out all the same.
+    pub is_whole: bool,
+}
+
+/// What is faulty in the state of a project that was read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectFaults {
+    /// The mistakes, and what can be done about them.
+    pub faults: Faults,
+    /// The state as the file has it, word for word. A snapshot has to keep it before anything else is saved, and there is
+    /// room for that.
+    pub text: Arc<str>,
+    /// When it was read.
+    pub time: LocalTime,
 }
 
 /// Where to put a project, an export or a preset.
@@ -281,7 +314,7 @@ pub trait Project: OpenPhoto {
     ///
     /// # Errors
     ///
-    /// When the state cannot be used: what is wrong, in plain words for the user.
+    /// When no part of the state can be used: what is wrong, in plain words for the user.
     fn read_snapshot(&self, wanted: &WantedSnapshot) -> Result<ReadSnapshot, String>;
 
     /// Saves this preset, which was made from this project. This is called also while the project is saved.
@@ -307,8 +340,10 @@ pub struct WantedSnapshot {
 /// A snapshot that was read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReadSnapshot {
-    /// The state that it keeps.
+    /// The state that it keeps, without what is faulty in it.
     pub state: State,
+    /// What is faulty in it, if anything.
+    pub faults: Option<Faults>,
     /// Whether that is exactly the state that the project has now.
     pub is_current: bool,
     /// Whether any snapshot keeps exactly the state that the project has now.

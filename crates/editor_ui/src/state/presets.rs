@@ -75,6 +75,7 @@ impl State {
             && photo.export_panel.is_none()
             && !self.is_in_snapshots()
             && self.question().is_none()
+            && self.project_faults().is_none()
             && self.comments_question().is_none()
             && !self.is_choosing
             && !self.is_leaving()
