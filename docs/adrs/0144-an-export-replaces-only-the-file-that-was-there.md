@@ -1,7 +1,7 @@
 # ADR-0144 — An export replaces only the file that was there when the save dialog closed
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-02
 - **Issue:** #121
 - **Architecture:** [Existing files](../architecture/export.md#existing-files)
