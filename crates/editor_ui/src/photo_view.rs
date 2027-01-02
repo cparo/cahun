@@ -824,6 +824,69 @@ mod tests {
     }
 
     #[test]
+    fn test_quick_previews_of_what_each_side_shows_leave_no_gap() -> Result<(), Box<dyn Error>> {
+        let Some(mut screen) = Screen::new()? else {
+            return skipped();
+        };
+        let (left, right) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let old = whole(|_, _| [0.0, 1.0, 0.0])?;
+        let old = Sides {
+            left: Some(Arc::clone(&old)),
+            right: old,
+        };
+        for (bounds, scale) in AREAS {
+            let room = physical_room((bounds.width, bounds.height), scale);
+            let physical = bounds * scale;
+            let start = (physical.x.round() as i64, physical.y.round() as i64);
+            for level in Level::ALL {
+                let mut zoom = Zoom::default();
+                zoom.zoom_to(level, FULL, room);
+                zoom.move_by((31.0, -22.0), FULL, room);
+                let place = zoom.place(FULL, room);
+                let middle = Wipe::default().line(&place, room).ok_or("no line")?;
+                for share in [0.0, 0.37, 0.5, 1.0] {
+                    let wipe = middle.moved_to(share * room.0 as f32);
+                    let line = wipe.line(&place, room).ok_or("no line")?.x;
+                    let seen = zoom.view(FULL, room, Some(line)).ok_or("no view")?;
+                    for divisor in [1, 2] {
+                        let size = seen.photo();
+                        let made = (size.0.div_ceil(divisor), size.1.div_ceil(divisor));
+                        let quick = |part: Part, color: [f32; 3]| {
+                            let part = part.resized(size, made);
+                            Picture::made_up(made, part, |_, _| color).map(Arc::new)
+                        };
+                        let quick = Sides {
+                            left: Some(quick(seen.left.ok_or("no left side")?, left)?),
+                            right: quick(seen.right, right)?,
+                        };
+                        let mut view = view(&[], zoom);
+                        view.0.pictures = vec![old.clone(), quick];
+                        view.0.wipe = Some(wipe);
+                        let drawn = screen.draw(&view, bounds, scale)?;
+                        let columns = place.corner.0.max(0)
+                            ..(place.corner.0 + i64::from(place.size.0)).min(room.0.into());
+                        let rows = place.corner.1.max(0)
+                            ..(place.corner.1 + i64::from(place.size.1)).min(room.1.into());
+                        for (x, y) in rows.flat_map(|y| columns.clone().map(move |x| (x, y))) {
+                            if (x - line).abs() <= (14.0 * scale) as i64 {
+                                continue;
+                            }
+                            let found =
+                                drawn[(start.1 + y) as usize * WINDOW + (start.0 + x) as usize];
+                            let expected = bytes(if x < line { left } else { right });
+                            assert_eq!(
+                                found, expected,
+                                "{level:?}, {share}, 1/{divisor}: {x}, {y}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_wipe_line_is_sharp_and_only_over_the_photo() -> Result<(), Box<dyn Error>> {
         let Some(mut screen) = Screen::new()? else {
             return skipped();

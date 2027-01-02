@@ -15,11 +15,13 @@ different edits would show a difference that no step makes.
 
 ## Decision
 
-- Each picture has both sides, made from the same edits at the same size and for the same part of the photo. Until both are ready, the last
-  pair stays. So after another step is selected, the last step's image stays on the left for a moment.
+- Each picture has both sides, made from the same edits at the same size. Until both are ready, the last pair stays. So after another step is selected, the last step's image stays on the left for a moment.
 - While there is no left side yet, the finished image does not wait for it. The line appears with the left side.
 - One run of the chain gives both sides. The left one is copied after the selected step, and brought into sRGB and reduced like the
   finished image, as if the chain ended there.
+- A quick preview brings each side into sRGB only in the columns where it is seen. If the line moves, or is hidden, before the exact preview is
+  ready, another quick one is made for what comes into view. Until then those columns show the last exact preview, as they do when
+  a zoomed photo is moved ([ADR-0137](0137-a-zoomed-quick-preview-calculates-only-the-visible.md)).
 - Both sides are the same if each edit after the selected step is skipped or has settings that change no pixel: exposure at 0, a straight
   tone curve, or sharpening with an amount of 0. `Edit::has_effect` tells. The images themselves are not compared.
 - The line's position is a share of the part of the photo that is in view. It starts at a half.
@@ -33,6 +35,8 @@ different edits would show a difference that no step makes.
 - **A position in the photo**: the line would leave the view when the photo is moved or zoomed.
 - **Comparing the pixels of both sides**: it would find rare further cases, but only after both are made, and the line would come and go
   while a control moves.
+- **Making both sides of a quick preview in full**: the line could move without a new one. But colors far outside sRGB make fitting slow.
+  With such a photo, a change of temperature took 104 ms at 100%, and 74 ms without the wipe.
 - **Not keeping the full-size image**: each change of the window's size would run the chain again.
 
 ## Consequences

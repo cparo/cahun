@@ -1278,12 +1278,17 @@ impl Photo {
             PhotoFile::Raw(_) => false,
             PhotoFile::Project(editing) => editing.is_moving(),
         };
+        let full = developed.full();
+        let line = left.as_ref().and_then(|_| {
+            let line = self.wipe.line(&self.zoom.place(full, room), room)?;
+            Some(line.x)
+        });
         let wanted = Wanted {
             edits: look.clone(),
             left: left.clone(),
             is_moving,
             is_costly: !developed.stage.suits(&look.sensor_stage),
-            view: self.zoom.view(developed.full(), room),
+            view: self.zoom.view(full, room, line),
             is_full_size: self.zoom.level().is_full_size(),
         };
         let jobs = developed.previews.next(wanted, now);
@@ -1313,7 +1318,6 @@ impl Photo {
                     selected,
                     view,
                     is_half,
-                    has_left: left.is_some(),
                     room: for_reduced,
                 };
                 Some(Action::MakeQuick(self.id, ticket, work))
@@ -1599,7 +1603,7 @@ pub(crate) mod tests {
                 let room = physical_room(state.room, state.scale);
                 let size = photo.zoom.place(photo.full, room).size;
                 let last = photo.pictures.last();
-                last.map(|sides| [sides.right.size(), size])
+                last.map(|sides| [sides.right.photo(), size])
             }
             _ => None,
         }

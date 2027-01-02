@@ -148,11 +148,11 @@ fn test_both_sides_follow_a_moving_control() -> Result<(), Box<dyn StdError>> {
         let (_, quick) = wipe(&state).ok_or("no wipe")?;
         let left = quick.left.ok_or("no left side")?;
         // At its own size, a quick preview has the very pixels of the exact one.
-        let part = left.part();
-        assert_eq!(quick.right.part(), part);
+        // Each side is there where it is seen, and no further.
+        assert_eq!(left.part().right(), quick.right.part().left);
         let expected = [&edits[..1], &edits].map(|edits| finished_with(&state, edits));
         for (found, whole) in [left, quick.right].iter().zip(expected) {
-            let whole = whole?;
+            let (whole, part) = (whole?, found.part());
             let (pixels, _) = whole.bytes().as_chunks::<8>();
             let rows = (part.top..part.bottom()).map(|row| &pixels[row * 12..]);
             let pixels = rows.flat_map(|row| &row[part.left..part.right()]);

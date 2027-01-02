@@ -25,18 +25,40 @@ pub struct View {
     pub size: Size,
     /// The part of them that is visible.
     pub part: Part,
+    /// What is visible of the image after the selected step, to the left of the wipe's line. `None` while that is hidden.
+    pub left: Option<Part>,
+    /// What is visible of the finished image: all of `part` while the wipe is hidden.
+    pub right: Part,
 }
 
 impl View {
+    /// A view of this part without the wipe.
+    pub fn new(size: Size, part: Part) -> Self {
+        Self {
+            size,
+            part,
+            left: None,
+            right: part,
+        }
+    }
+
     /// The photo's size as `editor_core` takes it.
     pub fn photo(&self) -> (usize, usize) {
         (self.size.0 as usize, self.size.1 as usize)
     }
 
-    /// Whether everything that `other` shows is visible here too, in pixels of any size.
+    /// Whether everything that `other` shows is visible here too, on the same side of the wipe and in pixels of any size.
     fn holds(&self, other: &Self) -> bool {
-        let part = self.part.resized(self.photo(), other.photo());
-        part.holds(&other.part)
+        let holds = |part: Part, other_part: &Part| {
+            let part = part.resized(self.photo(), other.photo());
+            part.holds(other_part)
+        };
+        let holds_left = match (self.left, &other.left) {
+            (_, None) => true,
+            (Some(part), Some(other_part)) => holds(part, other_part),
+            (None, Some(_)) => false,
+        };
+        holds_left && holds(self.right, &other.right)
     }
 }
 
@@ -64,7 +86,7 @@ pub struct Wanted<E> {
     pub is_moving: bool,
     /// Whether there is no shortcut for a quick preview of these edits, so that it takes long at any size.
     pub is_costly: bool,
-    /// What is visible of the photo. `None` while there is no room for it.
+    /// What is visible of the photo, on each side of the wipe if one is wanted. `None` while there is no room for it.
     pub view: Option<View>,
     /// Whether the photo's own pixels are shown, and not fewer. Quick previews are then never made with fewer either.
     pub is_full_size: bool,
@@ -249,7 +271,7 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
     fn next_quick(&mut self, view: View, now: Instant) -> Option<Job> {
         let tried = self.tried_quick;
         let tried = tried.filter(|(version, _)| *version == self.version);
-        // Moving around the photo can show a part that the last one does not have.
+        // Moving around the photo, or the line of the wipe, can show a part that the last one does not have.
         let holds = tried.is_some_and(|(_, tried)| tried.holds(&view));
         let is_due = if self.is_moving {
             !holds || tried.is_some_and(|(_, tried)| tried.size != view.size)
@@ -462,7 +484,7 @@ mod tests {
     /// The whole photo in this size.
     fn whole(size: Size) -> View {
         let part = Part::whole((size.0 as usize, size.1 as usize));
-        View { size, part }
+        View::new(size, part)
     }
 
     /// Made-up work on a made-up clock. Edits are numbers, and a picture is words that say what it was made from.
@@ -786,15 +808,13 @@ mod tests {
 
     /// A photo of 6000 x 4000 pixels at 100%, with the visible part starting at this column.
     fn zoomed(left: usize) -> View {
-        View {
-            size: (6000, 4000),
-            part: Part {
-                left,
-                top: 1000,
-                width: 300,
-                height: 200,
-            },
-        }
+        let part = Part {
+            left,
+            top: 1000,
+            width: 300,
+            height: 200,
+        };
+        View::new((6000, 4000), part)
     }
 
     #[test]
@@ -809,8 +829,13 @@ mod tests {
         bench.drag(1);
         bench.end("quick");
         // Zoomed in further, the same pixels are still there.
-        let mut closer = zoomed(1150);
-        closer.part.width = 100;
+        let closer = View::new(
+            zoomed(0).size,
+            Part {
+                width: 100,
+                ..zoomed(1150).part
+            },
+        );
         bench.look_at(closer);
         assert!(bench.running.is_empty());
         bench.look_at(zoomed(1101));
@@ -1055,5 +1080,53 @@ mod tests {
         bench.end_all();
         assert_eq!(edits(bench.shown()), Some(last_edits + 1));
         assert_eq!(bench.left().and_then(edits), bench.wanted.left);
+    }
+
+    #[test]
+    fn test_quick_preview_is_made_again_for_what_moving_the_line_shows() {
+        /// The part seen at [`zoomed`] 1000, with the line this many columns to the right of its left edge.
+        fn divided(line: usize) -> View {
+            let view = zoomed(1000);
+            let part = view.part;
+            let left = Part {
+                width: line,
+                ..part
+            };
+            let right = Part {
+                left: part.left + line,
+                width: part.width - line,
+                ..part
+            };
+            View {
+                left: Some(left),
+                right,
+                ..view
+            }
+        }
+        let mut bench = Bench::new();
+        bench.wanted.is_full_size = true;
+        bench.wanted.left = Some(10);
+        bench.look_at(divided(100));
+        bench.end_all();
+        // With every edit in place, moving the line needs nothing.
+        bench.look_at(divided(50));
+        assert!(bench.running.is_empty());
+        bench.drag(1);
+        bench.end("quick");
+        bench.release();
+        assert_eq!(bench.running(), ["exact 1"]);
+        for line in [60, 40] {
+            bench.look_at(divided(line));
+            assert_eq!(bench.running(), ["exact 1", "quick 1"]);
+            bench.end("quick");
+            bench.look_at(divided(line));
+            assert_eq!(bench.running(), ["exact 1"]);
+        }
+        // Without the line, all of the finished image is seen.
+        bench.wanted.left = None;
+        bench.look_at(zoomed(1000));
+        assert_eq!(bench.running(), ["exact 1", "quick 1"]);
+        bench.end_all();
+        assert_eq!(bench.shown(), "exact 1");
     }
 }

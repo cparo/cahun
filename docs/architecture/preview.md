@@ -55,10 +55,10 @@ While a control moves, the window must show a quick preview. When an adjustment 
 ## Benchmark
 
 `cargo run --release -p cahun --example preview_times -- PHOTO.RAF` must time the previews of every setting, with the starting chain
-plus sharpening, moved by the window's own controls ([numbers](window.md#controls-of-numbers), [tone curve](window.md#tone-curve-editor)),
-from a new setting to the picture that the graphics processor gets, both at fit and at 100%, each with and without the [wipe](window.md#wipe). It is the test of [Stay
-responsive](constraints.md#rules-every-change-must-respect), and a person must run it on the reference machine after a change that could
-slow the previews. A new setting must be added to it. Photos used for it must stay out of the repository.
+plus sharpening and another exposure edit, moved by the window's own controls ([numbers](window.md#controls-of-numbers), [tone curve](window.md#tone-curve-editor)),
+from a new setting to the picture that the graphics processor gets, both at fit and at 100%, each with and without the
+[wipe](window.md#wipe). It is the test of [Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on
+the reference machine after a change that could slow the previews. A new setting must be added to it. Photos used for it must stay out of the repository.
 
 ([ADR-0070](../adrs/0070-the-100-ms-rule-allows-an-approximate-preview-and.md))
 
@@ -98,8 +98,10 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
   two must be shown as bars beside the grid. It may only be drawn ([Tone curve](editing.md#tone-curve)).
 - The [wipe](window.md#wipe)'s left side must come from the image kept at the selected step, put into the finished angle and frame. It must
   be exactly what the chain would give if it ended there, brought into sRGB and reduced like the finished image.
-- Both sides must always have the same edits, size and part of the photo, in quick and exact previews. Until both are ready, the last pair
-  must stay. Only while there is no left side yet may the finished image come first.
+- Both sides must always have the same edits and size, in quick and exact previews. Until both are ready, the last pair must stay. Only
+  while there is no left side yet may the finished image come first.
+- A quick preview must bring each side into sRGB only where it is seen. When moving or hiding the line shows more before the exact preview
+  is ready, another quick one must be made. Until then, the last exact one shows there, as when a [zoomed](#zoom) photo moves.
 - The left side must be made only while the wipe is shown. Selecting a step may start nothing but the new left side, and a left side that
   stays the same must not be made again at full size.
 
@@ -111,8 +113,9 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
 ## Memory
 
 The images kept for an open photo must take at most 2 GB. When a long chain would pass that, the reduced images furthest from
-the selected step must be dropped first, then the full-size image of the wipe's left side, and calculated again when needed. The limit must count the raw values, the sensor stage's
-images, the finished image, the wipe's left side, the pictures shown, the strip's pictures and the histograms as well. What is kept must never change a result.
+the selected step must be dropped first, then the full-size image of the wipe's left side, and calculated again when needed. The limit
+must count the raw values, the sensor stage's images, the finished image, the wipe's left side, the pictures shown, the strip's pictures and
+the histograms as well. What is kept must never change a result.
 
 ([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
 [ADR-0134](../adrs/0134-the-newest-edits-are-previewed-next-and-no-older.md),

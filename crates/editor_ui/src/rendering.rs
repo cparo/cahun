@@ -123,8 +123,6 @@ pub struct QuickWork {
     pub view: View,
     /// Whether to calculate only half the width and height.
     pub is_half: bool,
-    /// Whether to show the image after the selected step as well, on the left of the wipe.
-    pub has_left: bool,
     /// How much memory the reduced images may take, in bytes.
     pub room: usize,
 }
@@ -164,7 +162,8 @@ impl QuickWork {
             part: view.part,
             is_half: self.is_half,
         };
-        let (right, left) = kept.render_sides(&stage, &quick, self.has_left, self.room, workers)?;
+        let sides = view.left.map(|left| [left, view.right]);
+        let (right, left) = kept.render_sides(&stage, &quick, sides, self.room, workers)?;
         let picture = |image| Picture::quick(image, workers).map(Arc::new);
         Ok(QuickDone {
             pictures: Sides {
@@ -389,10 +388,7 @@ mod tests {
 
     /// The whole photo in the size that the tests show it with.
     fn whole() -> View {
-        View {
-            size: (6, 4),
-            part: Part::whole((6, 4)),
-        }
+        View::new((6, 4), Part::whole((6, 4)))
     }
 
     fn exact(look: &Look, stage: Option<Arc<KeptStage>>) -> Result<Finished, Box<dyn Error>> {
@@ -435,7 +431,6 @@ mod tests {
                         selected: Step::Edit(0),
                         view: whole(),
                         is_half: stops < 0.0,
-                        has_left: room > 0,
                         room,
                     };
                     let done = quick.run(&workers)?;
@@ -461,7 +456,6 @@ mod tests {
                 selected: Step::SensorStage,
                 view: whole(),
                 is_half: false,
-                has_left: false,
                 room: usize::MAX,
             };
             Ok(quick.run(&Workers::all())?)

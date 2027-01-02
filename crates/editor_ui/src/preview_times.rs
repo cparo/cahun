@@ -27,6 +27,7 @@ use crate::numbers::{self, Number, Shown};
 use crate::picture::Picture;
 use crate::previews::{Job, Previews, Sides, Size, View, Wanted};
 use crate::rendering::{ExactWork, LeftWork, Look, QuickWork};
+use crate::wipe::Wipe;
 use crate::zoom::{Level, Zoom};
 
 /// How long the previews took that follow one setting.
@@ -176,13 +177,13 @@ fn drag_curve(state: &mut State, step: Step, part: Part, share: f32) -> Option<(
     numbers::set_curve(state, step, curve)
 }
 
-/// Measures the previews of a photo that has the starting chain and sharpening, for a photo area of this width and
+/// Measures the previews of a photo that has the starting chain, sharpening and another exposure edit, for a photo area of this width and
 /// height in physical pixels, which shows the middle of the photo at this level. Each is made `runs` times. At 100% and
 /// above there are none with half the width and height.
 ///
-/// With `has_wipe`, the wipe is shown, so that each preview needs a second picture. Since it is hidden for the last step of a
-/// chain, another exposure edit comes after sharpening then. The last entry is the time from selecting another step to its
-/// left side.
+/// With `has_wipe`, the wipe is shown, so that each preview needs a second picture, and the last entry is the time from
+/// selecting another step to its left side. Since the wipe is hidden for the last step of a chain, another exposure edit
+/// comes after sharpening, with and without it.
 ///
 /// # Errors
 ///
@@ -197,28 +198,39 @@ pub fn time_previews(
     let mut state = State::starting(sensor.calibration().highlight_room);
     let sharpening = EditKind::Sharpening(Sharpening::default());
     state.chain.edits.push(Edit::new(sharpening));
-    if has_wipe {
-        let exposure = Exposure::new(1, 1.0 / 3.0)?;
-        state
-            .chain
-            .edits
-            .push(Edit::new(EditKind::Exposure(exposure)));
-    }
+    // The same chain with and without the wipe, so that both can be compared.
+    let exposure = Exposure::new(1, 1.0 / 3.0)?;
+    let last = Edit::new(EditKind::Exposure(exposure));
+    state.chain.edits.push(last);
+    let shown = Shows {
+        area,
+        level,
+        has_wipe,
+    };
     let times = SETTINGS
         .iter()
-        .map(|setting| time_setting(setting, sensor, &state, (area, level), runs));
+        .map(|setting| time_setting(setting, sensor, &state, shown, runs));
     let mut times: Vec<PreviewTimes> = times.collect::<Result<_, _>>()?;
     if has_wipe {
-        times.push(time_selecting(sensor, &state, (area, level), runs)?);
+        times.push(time_selecting(sensor, &state, shown, runs)?);
     }
     Ok(times)
+}
+
+/// What is shown of the photo.
+#[derive(Debug, Clone, Copy)]
+struct Shows {
+    /// The width and height of its area, in physical pixels.
+    area: Size,
+    level: Level,
+    has_wipe: bool,
 }
 
 /// Selects the steps before the last in turn, each of which needs another left side.
 fn time_selecting(
     sensor: &Arc<SensorValues>,
     state: &State,
-    shown: (Size, Level),
+    shown: Shows,
     runs: usize,
 ) -> Result<PreviewTimes, MeasureError> {
     let look = Look::from(state);
@@ -238,7 +250,7 @@ fn time_setting(
     setting: &Setting,
     sensor: &Arc<SensorValues>,
     state: &State,
-    (area, level): (Size, Level),
+    shown: Shows,
     runs: usize,
 ) -> Result<PreviewTimes, MeasureError> {
     // Each movement goes to a place where the control was not yet.
@@ -251,7 +263,7 @@ fn time_setting(
         set.map(|()| Look::from(&state))
     });
     let mut next = || looks.next().ok_or(MeasureError::NoPreview)?;
-    let mut window = Measured::open(sensor, next()?, setting.step, (area, level))?;
+    let mut window = Measured::open(sensor, next()?, setting.step, shown)?;
     let mut first = None;
     let (mut quick, mut half) = (Vec::new(), Vec::new());
     if setting.moves() {
@@ -259,7 +271,7 @@ fn time_setting(
         for _ in 0..runs {
             quick.push(window.quick(next()?, false)?);
         }
-        if !level.is_full_size() {
+        if !shown.level.is_full_size() {
             window.quick(next()?, true)?;
             for _ in 0..runs.saturating_sub(1) {
                 half.push(window.quick(next()?, true)?);
@@ -287,6 +299,7 @@ struct Measured {
     selected: Step,
     view: View,
     is_full_size: bool,
+    has_wipe: bool,
 }
 
 impl Measured {
@@ -294,7 +307,11 @@ impl Measured {
         sensor: &Arc<SensorValues>,
         look: Look,
         selected: Step,
-        (area, level): (Size, Level),
+        Shows {
+            area,
+            level,
+            has_wipe,
+        }: Shows,
     ) -> Result<Self, MeasureError> {
         let work = ExactWork {
             sensor: Arc::clone(sensor),
@@ -310,22 +327,32 @@ impl Measured {
         );
         let mut zoom = Zoom::default();
         zoom.zoom_to(level, full, area);
+        // In the middle, as for a photo that was just opened.
+        let has_left = has_wipe && finished.look.after(selected).is_some();
+        let line = Wipe::default().line(&zoom.place(full, area), area);
+        let line = line.filter(|_| has_left).map(|line| line.x);
         Ok(Self {
             sensor: Arc::clone(sensor),
             stage: finished.stage,
             kept: KeptImages::default(),
             previews: Previews::new(finished.look),
             selected,
-            view: zoom.view(full, area).ok_or(MeasureError::NoPreview)?,
+            view: zoom.view(full, area, line).ok_or(MeasureError::NoPreview)?,
             is_full_size: level.is_full_size(),
+            has_wipe,
         })
+    }
+
+    /// How the left side of the wipe is to look, if it is shown.
+    fn left_look(&self, look: &Look) -> Option<Look> {
+        look.after(self.selected).filter(|_| self.has_wipe)
     }
 
     /// The jobs for this look.
     fn next(&mut self, look: &Look, is_moving: bool) -> Vec<Job> {
         let wanted = Wanted {
             edits: look.clone(),
-            left: look.after(self.selected),
+            left: self.left_look(look),
             is_moving,
             is_costly: !self.stage.suits(&look.sensor_stage),
             view: Some(self.view),
@@ -342,7 +369,6 @@ impl Measured {
             Job::Quick(ticket, view, _) => Some((ticket, view)),
             _ => None,
         });
-        let has_left = look.after(self.selected).is_some();
         let (ticket, view) = job.ok_or(MeasureError::NoPreview)?;
         let work = QuickWork {
             sensor: Arc::clone(&self.sensor),
@@ -352,7 +378,6 @@ impl Measured {
             selected: self.selected,
             view,
             is_half,
-            has_left,
             room: 1_000_000_000,
         };
         let done = on_thread(move || work.run(&Workers::all()))??;

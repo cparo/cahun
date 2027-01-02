@@ -507,12 +507,16 @@ impl KeptImages {
         room: usize,
         workers: &Workers,
     ) -> Result<QuickImage, Abandoned> {
-        let (image, _) = self.render_sides(stage, quick, false, room, workers)?;
+        let (image, _) = self.render_sides(stage, quick, None, room, workers)?;
         Ok(image)
     }
 
-    /// The same, and with `has_selected` also a quick preview of the image after the selected step: the one that the
-    /// chain would give if it were cut off there. Both are made in one go, and show the same part in the same size.
+    /// The same, and with `sides` also a quick preview of the image after the selected step: the one that the chain would
+    /// give if it were cut off there. Both are made in one go, in the same size.
+    ///
+    /// `sides` are the parts to show, first of the image after the selected step and then of the finished one. Both must
+    /// lie in the part that `quick` asks for. Bringing colors into sRGB can take most of the time, so what is not seen
+    /// of a side is left out.
     ///
     /// # Errors
     ///
@@ -521,11 +525,11 @@ impl KeptImages {
         &mut self,
         stage: &KeptStage,
         quick: &Quick<'_>,
-        has_selected: bool,
+        sides: Option<[Part; 2]>,
         room: usize,
         workers: &Workers,
     ) -> Result<(QuickImage, Option<QuickImage>), Abandoned> {
-        let to_selected = has_selected.then(|| quick.edits_to_selected());
+        let to_selected = sides.map(|_| quick.edits_to_selected());
         self.selected = quick.place();
         self.room = room;
         let plans = [quick.size, half(quick.size)].map(|size| quick.plan(stage, size));
@@ -533,11 +537,14 @@ impl KeptImages {
             .retain(|image| image.is_useful(quick, &plans, stage));
         let plan = &plans[usize::from(quick.is_half)];
         let visible = plan.parts[plan.parts.len() - 1];
-        let shown = |image| -> Result<QuickImage, Abandoned> {
+        let [left, right] = sides.map_or([visible; 2], |sides| {
+            sides.map(|part| part.resized(quick.size, plan.size))
+        });
+        let shown = |image, part| -> Result<QuickImage, Abandoned> {
             Ok(QuickImage {
                 image: fit_to_srgb(image, workers)?,
                 photo: plan.size,
-                part: visible,
+                part,
             })
         };
         // The image after so many edits, if that is the selected step. It is a copy of its own, which no edit gets.
@@ -545,8 +552,8 @@ impl KeptImages {
             if to_selected != Some(edits) {
                 return Ok(None);
             }
-            let image = image.part(&visible.within(&plan.parts[edits]), workers)?;
-            shown(image).map(Some)
+            let image = image.part(&left.within(&plan.parts[edits]), workers)?;
+            shown(image, left).map(Some)
         };
         let most = to_selected.unwrap_or(usize::MAX);
         let (mut image, done) = match self.longest(plan.size, most) {
@@ -575,7 +582,10 @@ impl KeptImages {
                 after_selected = selected(&image, number + 1)?;
             }
         }
-        Ok((shown(image)?, after_selected))
+        if right != visible {
+            image = image.part(&right.within(&visible), workers)?;
+        }
+        Ok((shown(image, right)?, after_selected))
     }
 
     /// The image of this size after the most edits, but at most this many, which part of the photo it is, and how many edits those are. Only
@@ -963,13 +973,28 @@ mod tests {
                         ..quick(&settings, &chain, step)
                     };
                     let room = usize::MAX;
-                    let found = images.render_sides(&stage, &sides, true, room, &workers)?;
-                    let whole = KeptImages::default().render(&stage, &sides, 0, &workers)?;
-                    let cut = Quick {
-                        chain: &cut,
-                        ..sides
+                    // Each side only where it is seen, with a column that both have.
+                    let middle = part.width / 2;
+                    let left = Part {
+                        width: middle + 1,
+                        ..part
                     };
-                    let cut = KeptImages::default().render(&stage, &cut, 0, &workers)?;
+                    let right = Part {
+                        left: part.left + middle,
+                        width: part.width - middle,
+                        ..part
+                    };
+                    let both = Some([left, right]);
+                    let found = images.render_sides(&stage, &sides, both, room, &workers)?;
+                    let alone = |chain, part| {
+                        let quick = Quick {
+                            chain,
+                            part,
+                            ..sides
+                        };
+                        KeptImages::default().render(&stage, &quick, 0, &workers)
+                    };
+                    let (whole, cut) = (alone(&chain, right)?, alone(&cut, left)?);
                     assert!(found == (whole, Some(cut)), "{step:?}, {size:?}, {is_half}");
                 }
             }
