@@ -199,12 +199,16 @@ fn test_everything_kept_for_a_long_chain_stays_within_the_limit() -> Result<(), 
     let room = developed.room_for_reduced(&photo.sensor, limit);
     assert!(room > 0 && all.kept.bytes() > room);
     let some = QuickWork { room, ..work }.run(&Workers::all())?;
-    assert_eq!(some.picture, all.picture);
-    let pictures: usize = developed.previews.pictures().map(|p| p.bytes().len()).sum();
+    assert_eq!(some.pictures, all.pictures);
+    let sides = developed.previews.pictures();
+    let pictures = sides.flat_map(|sides| sides.left.into_iter().chain([sides.right]));
+    let pictures: usize = pictures.map(|picture| picture.bytes().len()).sum();
+    let left = developed.left.as_ref().ok_or("no left side")?;
     let images = [
         photo.sensor.values().len() * 2,
         2 * 12 * 8 * 12,
         developed.finished.pixels().len() * 12,
+        left.1.pixels().len() * 12,
         pictures,
         developed.steps.bytes(),
         some.kept.bytes(),

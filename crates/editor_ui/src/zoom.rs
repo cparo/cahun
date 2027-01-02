@@ -3,6 +3,8 @@
 //!
 //! Sizes and places on the screen are in physical pixels, and places are counted from the area's top left corner.
 
+use std::ops::Range;
+
 use editor_core::part::Part;
 use editor_core::reduce::fitted_size;
 
@@ -167,15 +169,29 @@ impl Zoom {
     }
 
     /// What to calculate of a photo of the size `full` for an area of the size `room`. `None` without any room.
-    pub fn view(&self, full: Size, room: Size) -> Option<View> {
+    ///
+    /// With the wipe, `line` is the first column of the area to the right of its line. Each side then gets its columns, and
+    /// at least one.
+    pub fn view(&self, full: Size, room: Size, line: Option<i64>) -> Option<View> {
         let place = self.place(full, room);
         let size = if self.level.is_full_size() {
             full
         } else {
             place.size
         };
-        let part = place.visible(size, room, 0)?;
-        Some(View { size, part })
+        let view = View::new(size, place.visible(size, room, 0)?);
+        let Some(line) = line else {
+            return Some(view);
+        };
+        let width = i64::from(room.0);
+        let start = place.corner.0.max(0);
+        let end = (place.corner.0 + i64::from(place.size.0)).min(width);
+        let side = |columns| place.part_between(size, columns, 0..i64::from(room.1));
+        Some(View {
+            left: Some(side(start..line.max(start + 1))?),
+            right: side(line.min(end - 1)..end)?,
+            ..view
+        })
     }
 }
 
@@ -216,19 +232,31 @@ impl Place {
     /// The part that is visible of a picture of the whole photo that has this size, if it is drawn here in an area of
     /// the size `room`, or up to `beyond` pixels outside it. `None` if nothing is.
     pub fn visible(&self, picture: Size, room: Size, beyond: i64) -> Option<Part> {
-        let line = |corner: i64, side: u32, picture: u32, room: u32| {
+        let line = |room: u32| -beyond..i64::from(room) + beyond;
+        let is_any = room.0 > 0 && room.1 > 0;
+        is_any.then(|| self.part_between(picture, line(room.0), line(room.1)))?
+    }
+
+    /// The part of such a picture that is drawn in these columns and rows of the area. `None` if nothing is.
+    pub fn part_between(
+        &self,
+        picture: Size,
+        columns: Range<i64>,
+        rows: Range<i64>,
+    ) -> Option<Part> {
+        let line = |corner: i64, side: u32, picture: u32, shown: Range<i64>| {
             let (side, picture) = (i64::from(side), i64::from(picture));
-            let start = (-beyond - corner).max(0);
-            let end = (i64::from(room) + beyond - corner).min(side);
+            let start = (shown.start - corner).max(0);
+            let end = (shown.end - corner).min(side);
             // The same rounding as in the shader.
             let pixel = |at: i64| at * picture / side;
-            (room > 0 && start < end).then(|| {
+            (start < end).then(|| {
                 let (first, last) = (pixel(start), pixel(end - 1));
                 (first as usize, (last + 1 - first) as usize)
             })
         };
-        let (left, width) = line(self.corner.0, self.size.0, picture.0, room.0)?;
-        let (top, height) = line(self.corner.1, self.size.1, picture.1, room.1)?;
+        let (left, width) = line(self.corner.0, self.size.0, picture.0, columns)?;
+        let (top, height) = line(self.corner.1, self.size.1, picture.1, rows)?;
         Some(Part {
             left,
             top,
@@ -261,7 +289,7 @@ mod tests {
 
     /// The left and top edge, the width and the height of what is visible.
     fn visible(zoom: &Zoom, full: Size, room: Size) -> Option<(Size, [usize; 4])> {
-        let View { size, part } = zoom.view(full, room)?;
+        let View { size, part, .. } = zoom.view(full, room, None)?;
         Some((size, [part.left, part.top, part.width, part.height]))
     }
 
@@ -388,7 +416,32 @@ mod tests {
                         assert!(corner <= (gap + 1) / 2, "{level:?}, {room}: {corner}");
                         assert!(corner + side >= room - (gap + 1) / 2, "{level:?}, {room}");
                     }
-                    assert!(zoom.view(FULL, room).is_some());
+                    // Both sides of the wipe together have all that is visible, wherever the line is.
+                    let Some(whole) = zoom.view(FULL, room, None) else {
+                        panic!("nothing is visible");
+                    };
+                    assert_eq!((whole.left, whole.right), (None, whole.part));
+                    for line in [0, 1, i64::from(room.0) / 3, i64::from(room.0)] {
+                        let view = zoom.view(FULL, room, Some(line));
+                        let sides = view.and_then(|view| Some((view.left?, view.right)));
+                        let Some((left, right)) = sides else {
+                            panic!("a side has nothing");
+                        };
+                        assert_eq!(left.left, whole.part.left);
+                        assert_eq!(right.right(), whole.part.right());
+                        assert!(left.right() >= right.left, "{level:?}, {room:?}, {line}");
+                        // At most the two columns that an edge can cut through, and the one that a side has at least.
+                        assert!(
+                            left.right() - right.left <= 2,
+                            "{level:?}, {room:?}, {line}"
+                        );
+                        for side in [left, right] {
+                            assert_eq!(
+                                (side.top, side.height),
+                                (whole.part.top, whole.part.height)
+                            );
+                        }
+                    }
                 }
                 // The window goes back to its size, and the view to its place.
                 let mut same = at(level);

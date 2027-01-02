@@ -156,10 +156,20 @@ selected step, and right of it the finished image.
 
 - Both sides must use the finished image's angle and frame, so that they line up.
 - It must start in the center for each photo, and keep its position when another step is selected.
+- Its position must be a share of the part of the photo that is in view, so that it can be reached at every zoom level.
+- A press on the line or its handle must take hold of it, and a press elsewhere of the photo. `editor_ui::wipe` must decide that, without
+  drawing.
+- While the user holds the line, and for 5 seconds after, the labels "at step" and "final image" must be in the top left and top right corner
+  of the visible photo. A label that does not fit on its own side of the line must be left out.
+- Both sides count as the same if no edit after the selected step has an effect (`Edit::has_effect`): each is skipped, or has settings that
+  change nothing.
 - It must be hidden when both sides would be the same, and while [compose](compose.md#composing-in-the-window) or the white
   balance picker is in use. The finished image is then shown alone, except as [compose](compose.md#compose-overlays) requires.
 
-([ADR-0060](../adrs/0060-a-wipe-compares-the-image-at-the-selected-step.md))
+[Step pictures, histogram and wipe](preview.md#step-pictures-histogram-and-wipe) has what each side is made from.
+
+([ADR-0060](../adrs/0060-a-wipe-compares-the-image-at-the-selected-step.md),
+[ADR-0143](../adrs/0143-both-sides-of-the-wipe-are-always-made-from-the.md))
 
 ## Undo
 

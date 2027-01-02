@@ -10,11 +10,13 @@
 //! - `strip`: where the steps are in the strip under the photo, and what the pointer does to them.
 //! - `previews`: which preview to calculate next, and which to show.
 //! - `zoom`: how large the photo is shown, and where it is in its area.
+//! - `wipe`: where the line between two images is, and what a press on the photo takes hold of.
 //! - `view`: what it looks like.
 //! - `controls`: the controls of the selected step, beside the photo.
 //! - `curve_changes`: what a tone curve becomes when a point or a handle of it changes.
 //! - `curve_pointer`: what the pointer is on in the curve's grid, and what it does there.
 //! - `curve_view`: draws the curve, its points and handles, and the histogram behind it.
+//! - `shapes`: draws lines and knobs with the graphics processor.
 //! - `strip_view`: what the strip looks like.
 //! - `unseen`: a drawing of nothing, for widgets that only listen.
 //! - `typing`: keeps shortcuts out of the fields that the user types in.
@@ -50,6 +52,7 @@ mod previews;
 mod rendering;
 #[cfg(test)]
 mod screen;
+mod shapes;
 mod state;
 mod step_picture;
 mod strip;
@@ -58,6 +61,7 @@ mod system;
 mod typing;
 mod unseen;
 mod view;
+mod wipe;
 mod work;
 mod zoom;
 

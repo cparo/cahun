@@ -67,6 +67,24 @@ Developing the photo takes about a second on a fast Mac, and longer on others. A
 - If a file cannot be opened, a message in the middle of the window says why. **OK** or Escape closes it.
 - A project with an edit, setting or version that this Cahun does not know cannot be opened yet. The message lists them.
 
+### Comparing a step with the finished photo
+
+A line with a round handle divides the photo. To its left, you see the photo as it is after the step that is selected in
+[the strip](projects.md#the-strip), and to its right the finished photo. Use it to see what the later steps do. It works with or without a project.
+
+- Drag the line or its handle to move it. It starts in the middle for each photo, and stays where you put it when you select another step,
+  zoom or move the photo.
+- While you hold the line, and for about 5 seconds after, the labels **at step** and **final image** say which side is which. A label is left
+  out if its side is too narrow for it.
+- To see the whole finished photo, drag the line to the left edge, or select the last step.
+- The line is hidden when both sides would be the same: if no step follows the selected one, or if those that follow are skipped or
+  have settings that change nothing, such as an exposure of 0. It is also hidden while you pick a [gray place](projects.md#white-balance).
+- Both sides follow when you change a setting. When you select another step, its picture takes a moment to appear.
+- The left side is shown with the same colors as an exported photo. Highlights that a later step brings back can still look plain white
+  there.
+
+Moving the line changes nothing in the photo.
+
 ### Edit menu
 
 - **Undo** (Cmd+Z) and **Redo** (Shift+Cmd+Z) – [take back changes](projects.md#undo), and make them again.

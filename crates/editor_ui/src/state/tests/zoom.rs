@@ -11,7 +11,7 @@ fn seen(state: &State) -> Result<(View, (i64, i64)), String> {
         return Err("no photo".to_owned());
     };
     let room = physical_room(state.room, state.scale);
-    let view = photo.zoom.view(photo.full, room).ok_or("no room")?;
+    let view = photo.zoom.view(photo.full, room, None).ok_or("no room")?;
     Ok((view, photo.zoom.place(photo.full, room).corner))
 }
 
@@ -108,6 +108,10 @@ fn test_moving_control_calculates_only_what_is_visible() -> Result<(), Box<dyn S
     };
     let part = Part::whole((6, 4));
     assert_eq!((work.view.size, work.view.part), ((12, 8), part));
+    // The line of the wipe is in the middle, and each side is made only where it is seen.
+    let left = Part { width: 3, ..part };
+    let right = Part { left: 3, ..left };
+    assert_eq!((work.view.left, work.view.right), (Some(left), right));
     // The photo moves while it is being made.
     state.handle(Event::PhotoScrolled(-2.0, 0.0));
     let done = work.run(&Workers::all())?;
@@ -116,9 +120,14 @@ fn test_moving_control_calculates_only_what_is_visible() -> Result<(), Box<dyn S
         return Err("no photo".into());
     };
     // It says which part it has, and the exact picture of everything is under it.
-    let parts: Vec<Part> = photo.pictures.iter().map(|one| one.part()).collect();
-    assert_eq!(parts, [Part::whole((12, 8)), part]);
-    assert!(photo.pictures.iter().all(|one| one.photo() == (12, 8)));
+    let parts: Vec<Part> = photo.pictures.iter().map(|one| one.right.part()).collect();
+    assert_eq!(parts, [Part::whole((12, 8)), right]);
+    assert!(
+        photo
+            .pictures
+            .iter()
+            .all(|one| one.right.photo() == (12, 8))
+    );
     let next = due(&mut state);
     let [Action::MakeQuick(_, _, work)] = next.as_slice() else {
         return Err(format!("{next:?}").into());

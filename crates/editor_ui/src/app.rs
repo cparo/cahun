@@ -121,9 +121,8 @@ impl App {
             Action::Develop(id, work) => work::develop(id, work),
             Action::MakeQuick(id, ticket, work) => work::quick(id, ticket, work),
             Action::MakeExact(id, ticket, work, switch) => work::exact(id, ticket, work, &switch),
-            Action::Reduce(id, ticket, image, size, switch) => {
-                work::reduce(id, ticket, image, size, &switch)
-            }
+            Action::Reduce(id, ticket, work, switch) => work::reduce(id, ticket, work, &switch),
+            Action::MakeLeft(id, ticket, work, switch) => work::left(id, ticket, work, &switch),
             Action::Start(id, raw, state, place) => work::start(id, raw, state, place),
             Action::Save(id, save) => work::save(id, save),
             Action::ScrollStrip(place) => return strip_view::scroll_to(place),

@@ -5,7 +5,7 @@
 //! ```
 //!
 //! The photo is only read. The width and height are those of the photo area in physical pixels, 2560 x 1600 unless
-//! given. They are measured with the whole photo in view, and at 100%. This is the benchmark for "Stay responsive" in `docs/architecture/constraints.md`.
+//! given. They are measured with the whole photo in view and at 100%, each without the wipe and with it. This is the benchmark for "Stay responsive" in `docs/architecture/constraints.md`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,8 +31,11 @@ fn main() -> Result<()> {
     let sensor = Arc::new(sensor);
     println!("Milliseconds, minimum / median / maximum of {RUNS}, for {area:?}.");
     for (name, level) in [("fit", Level::Fit), ("100%", Level::Full)] {
-        println!("\nZoom: {name}\n");
-        print_times(editor_ui::time_previews(&sensor, area, level, RUNS)?);
+        for (wipe, has_wipe) in [("hidden", false), ("shown", true)] {
+            println!("\nZoom: {name}. Wipe: {wipe}.\n");
+            let times = editor_ui::time_previews(&sensor, area, level, has_wipe, RUNS)?;
+            print_times(times);
+        }
     }
     Ok(())
 }

@@ -20,9 +20,13 @@ use crate::files::{Opened, Project, RawPhoto, SaveError, Source, StartError};
 use crate::kinds::{self, NewEdit};
 use crate::numbers::Number;
 use crate::picture::Picture;
-use crate::previews::{Job, Previews, Size, Ticket, Wanted};
-use crate::rendering::{ExactWork, Finished, Look, QuickDone, QuickWork, StepPictures};
+use crate::previews::{Job, Previews, Sides, Size, Ticket, Wanted};
+use crate::rendering::{
+    ExactWork, Finished, Left, LeftDone, LeftWork, Look, QuickDone, QuickWork, ReduceWork, Reduced,
+    StepPictures,
+};
 use crate::strip::{Scroll, Strip, StripStep, step_at};
+use crate::wipe::{Labels, Wipe};
 use crate::zoom::{Level, Zoom, physical_room};
 
 /// The most memory that everything kept for an open photo may take, in bytes: 2 GB.
@@ -78,7 +82,9 @@ pub enum Event {
     /// A finished image was made, or says why it could not be.
     ExactMade(PhotoId, Ticket, Result<Finished, String>),
     /// An exact preview was made from the finished image, if nothing went wrong.
-    Reduced(PhotoId, Ticket, Option<Arc<Picture>>),
+    Reduced(PhotoId, Ticket, Option<Reduced>),
+    /// The left side of the wipe was made for the finished image that is shown, if nothing went wrong.
+    LeftMade(PhotoId, Ticket, Option<LeftDone>),
     /// The user wants to start a project for the raw file.
     StartProject,
     /// A project was started, or says why not.
@@ -157,6 +163,14 @@ pub enum Event {
     PhotoDragged(f32, f32),
     /// The same in physical pixels.
     PhotoScrolled(f32, f32),
+    /// The user moved the wipe's line to this place.
+    WipeMoved(Wipe),
+    /// The user took hold of the wipe's line.
+    WipeHeld,
+    /// The user let go of it at this time.
+    WipeReleased(Instant),
+    /// The labels of the wipe have been there for long enough since then.
+    WipeLabelsOver,
     /// The area for the photo has this width and height, in logical pixels.
     Room(f32, f32),
     /// A logical pixel is now this many physical pixels wide.
@@ -182,8 +196,10 @@ pub enum Action {
     MakeQuick(PhotoId, Ticket, QuickWork),
     /// Make the finished image again, with its exact preview: [`Event::ExactMade`]. The switch abandons it.
     MakeExact(PhotoId, Ticket, ExactWork, AbandonSwitch),
-    /// Make the exact preview of this size from the finished image: [`Event::Reduced`]. The switch abandons it.
-    Reduce(PhotoId, Ticket, Arc<Image<LinearSrgb>>, Size, AbandonSwitch),
+    /// Make the exact preview from the finished image: [`Event::Reduced`]. The switch abandons it.
+    Reduce(PhotoId, Ticket, ReduceWork, AbandonSwitch),
+    /// Make only the left side of the wipe: [`Event::LeftMade`]. The switch abandons it.
+    MakeLeft(PhotoId, Ticket, LeftWork, AbandonSwitch),
     /// Start a project with this state, at this place if there is one: [`Event::Started`].
     Start(PhotoId, Arc<dyn RawPhoto>, PhotoState, Option<PathBuf>),
     /// Save the project: [`Event::Saved`].
@@ -261,6 +277,10 @@ struct Photo {
     developed: Option<Developed>,
     /// How large it is shown, and which part of it.
     zoom: Zoom,
+    /// Where the line of the wipe is, also while it is hidden.
+    wipe: Wipe,
+    /// When its labels show. They are hidden with the line.
+    labels: Labels,
 }
 
 /// What is kept of a photo once it is developed.
@@ -270,6 +290,9 @@ struct Developed {
     stage: Arc<KeptStage>,
     /// The finished image, with the edits of the last exact preview.
     finished: Arc<Image<LinearSrgb>>,
+    /// The full-size image after a step, with how it looks, if one was needed for the left side of the wipe. It is made
+    /// again if it is missing, so dropping it only costs time.
+    left: Option<(Look, Arc<Image<LinearSrgb>>)>,
     /// The strip's pictures, made with it.
     steps: StepPictures,
     /// The reduced images that quick previews start from. Empty while one is being made, which has them.
@@ -360,7 +383,13 @@ pub enum Content {
 #[derive(Debug, Clone)]
 pub struct ShownPhoto {
     /// The pictures of it, each over those before it. The last can have only a part of it.
-    pub pictures: Vec<Arc<Picture>>,
+    pub pictures: Vec<Sides<Arc<Picture>>>,
+    /// Where the line of the wipe is. `None` while it is hidden, and only the right sides are to be drawn.
+    pub wipe: Option<Wipe>,
+    /// When the labels of the wipe show.
+    pub labels: Labels,
+    /// Where the label of each side is now, by its top left corner in logical pixels. `None` for one that is hidden.
+    pub label_places: [Option<(f32, f32)>; 2],
     /// The width and height of the full-size photo.
     pub full: Size,
     /// How large it is shown, and which part of it.
@@ -485,6 +514,7 @@ impl State {
                         photo.developed = Some(Developed {
                             stage: finished.stage,
                             finished: finished.image,
+                            left: None,
                             steps: finished.steps,
                             kept: Some(KeptImages::default()),
                             // Anything that has changed since it was opened is drawn next.
@@ -504,28 +534,43 @@ impl State {
             }
             Event::QuickMade(id, ticket, done, ended) => {
                 let developed = self.developed_mut(id)?;
-                let (kept, picture, stage) = match done {
-                    Some(done) => (done.kept, Some(done.picture), Some(done.stage)),
+                let (kept, pictures, stage) = match done {
+                    Some(done) => (done.kept, Some(done.pictures), Some(done.stage)),
                     // Without one, the last stays. What was kept is made again when it is needed.
                     None => (KeptImages::default(), None, None),
                 };
                 developed.kept = Some(kept);
-                if developed.previews.quick_ended(ticket, picture, ended) {
+                if developed.previews.quick_ended(ticket, pictures, ended) {
                     let last = stage.map(|stage| std::mem::replace(&mut developed.stage, stage));
                     self.update_warnings(last);
                 }
             }
             Event::ExactMade(id, ticket, result) => {
+                let wanted = self.photo.as_ref().and_then(Photo::left_look);
                 let developed = self.developed_mut(id)?;
-                let picture = result.as_ref().map(|finished| finished.picture.clone());
+                let pictures = result.as_ref().map(|finished| {
+                    let left = finished.left.as_ref();
+                    let left = left.map(|left| Arc::clone(&left.picture));
+                    let right = finished.picture.clone()?;
+                    Some(Sides { left, right })
+                });
                 if !developed
                     .previews
-                    .exact_ended(ticket, picture.map_err(|_| ()))
+                    .exact_ended(ticket, pictures.map_err(|_| ()))
                 {
                     return None;
                 }
                 match result {
                     Ok(finished) => {
+                        // If none was made, the last one may still be the one to have.
+                        match finished.left {
+                            Some(left) => developed.keep_left(left),
+                            None => {
+                                let kept = developed.left.take();
+                                developed.left =
+                                    kept.filter(|(look, _)| wanted.as_ref() == Some(look));
+                            }
+                        }
                         developed.finished = finished.image;
                         developed.steps = finished.steps;
                         let last = std::mem::replace(&mut developed.stage, finished.stage);
@@ -538,11 +583,25 @@ impl State {
                     }
                 }
             }
-            Event::Reduced(id, ticket, picture) => {
+            Event::Reduced(id, ticket, reduced) => {
                 // Without one, the last stays.
-                let picture = picture.map(Some).ok_or(());
+                let pictures = reduced.as_ref().ok_or(()).map(|reduced| {
+                    let left = reduced.left.as_ref();
+                    let left = left.map(|done| Arc::clone(&done.left.picture));
+                    let right = Arc::clone(&reduced.picture);
+                    Some(Sides { left, right })
+                });
                 let previews = &mut self.developed_mut(id)?.previews;
-                previews.exact_ended(ticket, picture);
+                if previews.exact_ended(ticket, pictures) {
+                    self.take_left(id, reduced?.left?)?;
+                }
+            }
+            Event::LeftMade(id, ticket, done) => {
+                let picture = done.as_ref().map(|done| Arc::clone(&done.left.picture));
+                let previews = &mut self.developed_mut(id)?.previews;
+                if previews.left_ended(ticket, picture) {
+                    self.take_left(id, done?)?;
+                }
             }
             Event::StartProject => return self.start(None),
             Event::Started(id, result) => {
@@ -680,6 +739,16 @@ impl State {
             Event::PhotoScrolled(right, down) => {
                 self.zoom(|zoom, full, room| zoom.move_by((right, down), full, room))?;
             }
+            Event::WipeMoved(wipe) => self.photo.as_mut()?.wipe = wipe,
+            Event::WipeHeld => self.photo.as_mut()?.labels = Labels::Held,
+            Event::WipeReleased(now) => self.photo.as_mut()?.labels = Labels::released(now),
+            Event::WipeLabelsOver => {
+                let labels = &mut self.photo.as_mut()?.labels;
+                // The user may have taken the line again meanwhile.
+                if *labels != Labels::Held {
+                    *labels = Labels::Hidden;
+                }
+            }
             Event::Room(width, height) => self.room = (width, height),
             Event::Scale(scale) => self.scale = scale,
             Event::ErrorDismissed => self.error = None,
@@ -783,6 +852,16 @@ impl State {
     /// What is kept of the open photo, if it is the one with this number and developed.
     fn developed_mut(&mut self, id: PhotoId) -> Option<&mut Developed> {
         self.photo_mut(id)?.developed.as_mut()
+    }
+
+    /// Keeps what was made for the left side of the wipe.
+    fn take_left(&mut self, id: PhotoId, done: LeftDone) -> Option<()> {
+        let developed = self.developed_mut(id)?;
+        developed.keep_left(done.left);
+        // It is another one only if the last quick preview had a sensor stage of its own.
+        let last = std::mem::replace(&mut developed.stage, done.stage);
+        self.update_warnings(Some(last));
+        Some(())
     }
 
     /// The open project, if there is one.
@@ -968,6 +1047,7 @@ impl State {
             look: Look::from(&state),
             // The first preview comes from the finished image, once that tells how large it can be.
             size: None,
+            left: None,
         };
         self.photo = Some(Photo {
             id,
@@ -976,6 +1056,8 @@ impl State {
             sensor: opened.sensor,
             developed: None,
             zoom: Zoom::default(),
+            wipe: Wipe::default(),
+            labels: Labels::default(),
         });
         Action::Develop(id, work)
     }
@@ -1014,14 +1096,25 @@ impl State {
             };
         };
         let shown = photo.developed.as_ref().and_then(|developed| {
-            let pictures: Vec<_> = developed.previews.pictures().cloned().collect();
+            let pictures = developed.previews.pictures().map(|sides| Sides {
+                left: sides.left.cloned(),
+                right: Arc::clone(sides.right),
+            });
+            let pictures: Vec<_> = pictures.collect();
             let (full, zoom) = (developed.full(), photo.zoom);
-            let can_move = zoom.can_move(full, physical_room(self.room, self.scale));
+            let room = physical_room(self.room, self.scale);
+            let can_move = zoom.can_move(full, room);
+            let wipe = developed.previews.is_wipe_shown().then_some(photo.wipe);
+            let labeled = wipe.filter(|_| photo.labels != Labels::Hidden);
+            let line = labeled.and_then(|wipe| wipe.line(&zoom.place(full, room), room));
             let is_picking = self
                 .editing()
                 .is_some_and(|editing| editing.picker().is_some());
             (!pictures.is_empty()).then_some(ShownPhoto {
                 pictures,
+                wipe,
+                labels: photo.labels,
+                label_places: line.map_or([None; 2], |line| line.labels(self.scale)),
                 full,
                 zoom,
                 can_move,
@@ -1190,8 +1283,20 @@ impl Photo {
         }
     }
 
+    /// How the image on the left of the wipe is to look. `None` while the wipe is hidden: if both sides would be the
+    /// same, or while the white balance picker is in use.
+    fn left_look(&self) -> Option<Look> {
+        let is_picking = match &self.file {
+            PhotoFile::Raw(_) => false,
+            PhotoFile::Project(editing) => editing.picker().is_some(),
+        };
+        let look = (!is_picking).then(|| Look::from(self.file.state()));
+        look?.after(self.file.selected())
+    }
+
     /// The previews to make now for an area of this size, in physical pixels.
     fn next_previews(&mut self, room: Size, now: Instant) -> Vec<Action> {
+        let left = self.left_look();
         let Some(developed) = &mut self.developed else {
             return Vec::new();
         };
@@ -1201,19 +1306,37 @@ impl Photo {
             PhotoFile::Raw(_) => false,
             PhotoFile::Project(editing) => editing.is_moving(),
         };
+        let full = developed.full();
+        let line = left.as_ref().and_then(|_| {
+            let line = self.wipe.line(&self.zoom.place(full, room), room)?;
+            Some(line.x)
+        });
         let wanted = Wanted {
             edits: look.clone(),
+            left: left.clone(),
             is_moving,
             is_costly: !developed.stage.suits(&look.sensor_stage),
-            view: self.zoom.view(developed.full(), room),
+            view: self.zoom.view(full, room, line),
             is_full_size: self.zoom.level().is_full_size(),
         };
         let jobs = developed.previews.next(wanted, now);
+        developed.limit_left(&self.sensor, MAX_KEPT);
         let for_reduced = developed.room_for_reduced(&self.sensor, MAX_KEPT);
         if let Some(kept) = &mut developed.kept {
             kept.limit_to(for_reduced);
         }
-        let actions = jobs.into_iter().map(|job| match job {
+        let left_work = |developed: &Developed, size| {
+            let look = left.clone()?;
+            let kept = developed.left.as_ref().filter(|(kept, _)| *kept == look);
+            Some(LeftWork {
+                sensor: Arc::clone(&self.sensor),
+                stage: Arc::clone(&developed.stage),
+                image: kept.map(|(_, image)| Arc::clone(image)),
+                look,
+                size,
+            })
+        };
+        let actions = jobs.into_iter().filter_map(|job| match job {
             Job::Quick(ticket, view, is_half) => {
                 let work = QuickWork {
                     sensor: Arc::clone(&self.sensor),
@@ -1225,20 +1348,29 @@ impl Photo {
                     is_half,
                     room: for_reduced,
                 };
-                Action::MakeQuick(self.id, ticket, work)
+                Some(Action::MakeQuick(self.id, ticket, work))
             }
-            Job::Exact(ticket, size, switch) => {
+            Job::Exact(ticket, size, has_left, switch) => {
                 let work = ExactWork {
                     sensor: Arc::clone(&self.sensor),
                     stage: Some(Arc::clone(&developed.stage)),
                     look: look.clone(),
                     size,
+                    left: has_left.then_some(selected),
                 };
-                Action::MakeExact(self.id, ticket, work, switch)
+                Some(Action::MakeExact(self.id, ticket, work, switch))
             }
-            Job::Reduce(ticket, size, switch) => {
-                let image = Arc::clone(&developed.finished);
-                Action::Reduce(self.id, ticket, image, size, switch)
+            Job::Reduce(ticket, size, has_left, switch) => {
+                let work = ReduceWork {
+                    image: Arc::clone(&developed.finished),
+                    size,
+                    left: left_work(developed, size).filter(|_| has_left),
+                };
+                Some(Action::Reduce(self.id, ticket, work, switch))
+            }
+            Job::Left(ticket, size, switch) => {
+                let work = left_work(developed, size)?;
+                Some(Action::MakeLeft(self.id, ticket, work, switch))
             }
         });
         actions.collect()
@@ -1251,15 +1383,32 @@ impl Developed {
         (self.finished.width() as u32, self.finished.height() as u32)
     }
 
+    /// Keeps this full-size image for the left side of the wipe, in place of the last.
+    fn keep_left(&mut self, left: Left) {
+        self.left = Some((left.look, left.image));
+    }
+
+    /// How much memory everything but the reduced images takes, in bytes.
+    fn bytes(&self, sensor: &SensorValues) -> usize {
+        let sides = self.previews.pictures();
+        let pictures = sides.flat_map(|sides| sides.left.into_iter().chain([sides.right]));
+        let pictures: usize = pictures.map(|picture| picture.bytes().len()).sum();
+        let left = self.left.as_ref().map_or(0, |(_, image)| image.bytes());
+        let images = self.stage.bytes() + self.finished.bytes() + left;
+        sensor.bytes() + images + self.steps.bytes() + pictures
+    }
+
+    /// Drops the full-size image for the left side of the wipe if everything kept would take more than `most` bytes even
+    /// without any reduced images.
+    fn limit_left(&mut self, sensor: &SensorValues, most: usize) {
+        if self.bytes(sensor) > most {
+            self.left = None;
+        }
+    }
+
     /// How much memory is left for reduced images, in bytes, if everything kept for the photo may take `most`.
     fn room_for_reduced(&self, sensor: &SensorValues, most: usize) -> usize {
-        let pictures = self
-            .previews
-            .pictures()
-            .map(|picture| picture.bytes().len());
-        let images = self.stage.bytes() + self.finished.bytes();
-        let others = sensor.bytes() + images + self.steps.bytes();
-        most.saturating_sub(others + pictures.sum::<usize>())
+        most.saturating_sub(self.bytes(sensor))
     }
 }
 
@@ -1418,7 +1567,8 @@ pub(crate) mod tests {
         state.due(Instant::now())
     }
 
-    /// Does the only work that is due, which must be reducing the finished image, and gives what is due then.
+    /// Does the only work that is due, which must be reducing the finished image, and the left side of the wipe if that
+    /// is due then. Gives what is due after that.
     fn reduce(state: &mut State) -> Result<Vec<Action>, String> {
         let actions = due(state);
         reduce_with(state, actions)
@@ -1427,14 +1577,26 @@ pub(crate) mod tests {
     /// The same for work that was due before.
     fn reduce_with(state: &mut State, actions: Vec<Action>) -> Result<Vec<Action>, String> {
         match actions.as_slice() {
-            [Action::Reduce(id, ticket, image, size, _)] => {
-                let picture = Picture::new(image, *size, &Workers::all());
-                let picture = picture.map_err(|error| error.to_string())?;
-                state.handle(Event::Reduced(*id, *ticket, Some(Arc::new(picture))));
-                Ok(due(state))
+            [Action::Reduce(id, ticket, work, _)] => {
+                let reduced = work.clone().run(&Workers::all());
+                let reduced = reduced.map_err(|error| error.to_string())?;
+                state.handle(Event::Reduced(*id, *ticket, Some(reduced)));
+                let next = due(state);
+                make_left(state, next)
             }
             other => Err(format!("{other:?}")),
         }
+    }
+
+    /// Makes the left side of the wipe if that is the only work among these actions, and gives what is due then.
+    fn make_left(state: &mut State, actions: Vec<Action>) -> Result<Vec<Action>, String> {
+        let [Action::MakeLeft(id, ticket, work, _)] = actions.as_slice() else {
+            return Ok(actions);
+        };
+        let done = work.clone().run(&Workers::all());
+        let done = done.map_err(|error| error.to_string())?;
+        state.handle(Event::LeftMade(*id, *ticket, Some(done)));
+        Ok(due(state))
     }
 
     /// A window of 300 x 300 physical pixels that shows a photo of 600 x 400 from `first.raf`, with a warning.
@@ -1468,7 +1630,8 @@ pub(crate) mod tests {
             Content::Photo(photo) => {
                 let room = physical_room(state.room, state.scale);
                 let size = photo.zoom.place(photo.full, room).size;
-                photo.pictures.last().map(|picture| [picture.size(), size])
+                let last = photo.pictures.last();
+                last.map(|sides| [sides.right.photo(), size])
             }
             _ => None,
         }
@@ -1731,5 +1894,6 @@ pub(crate) mod tests {
     mod sensor_stage;
     mod strip;
     mod tone_curve;
+    mod wipe;
     mod zoom;
 }

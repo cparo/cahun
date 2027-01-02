@@ -47,6 +47,15 @@ impl EditKind {
             Self::Sharpening(_) => Sharpening::margin(reduction),
         }
     }
+
+    /// Whether the settings are such that the edit gives every image back as it was, to the bit.
+    fn changes_nothing(&self) -> bool {
+        match self {
+            Self::Exposure(exposure) => exposure.stops() == 0.0,
+            Self::ToneCurve(curve) => curve.changes_nothing(),
+            Self::Sharpening(sharpening) => sharpening.settings().amount == 0.0,
+        }
+    }
 }
 
 /// One entry in an edit chain.
@@ -66,6 +75,12 @@ impl Edit {
             kind,
             enabled: true,
         }
+    }
+
+    /// Whether the image after the edit can be another than before it. It is the same after one that is not enabled,
+    /// and after one whose settings change nothing.
+    pub fn has_effect(&self) -> bool {
+        self.enabled && !self.kind.changes_nothing()
     }
 }
 
@@ -108,6 +123,7 @@ mod tests {
     use std::error::Error;
 
     use super::*;
+    use crate::sharpening::SharpeningSettings;
 
     fn exposure(stops: f32) -> Result<Edit, Box<dyn Error>> {
         Ok(Edit::new(EditKind::Exposure(Exposure::new(1, stops)?)))
@@ -150,6 +166,39 @@ mod tests {
             with(true)?.apply(image()?, &Workers::all())?,
             without.apply(image()?, &Workers::all())?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_has_effect_is_false_only_where_the_image_stays_the_same() -> Result<(), Box<dyn Error>>
+    {
+        let sharpening = |amount| {
+            let settings = SharpeningSettings {
+                amount,
+                ..SharpeningSettings::default()
+            };
+            Sharpening::new(1, settings).map(|edit| Edit::new(EditKind::Sharpening(edit)))
+        };
+        let curve = |curve| Edit::new(EditKind::ToneCurve(curve));
+        let skipped = Edit {
+            enabled: false,
+            ..exposure(1.0)?
+        };
+        for (edit, expected) in [
+            (exposure(0.0)?, false),
+            (exposure(0.01)?, true),
+            (exposure(-5.0)?, true),
+            (curve(ToneCurve::default()), false),
+            (curve(ToneCurve::starting(0.72)), true),
+            (sharpening(0.0)?, false),
+            (sharpening(0.05)?, true),
+            (skipped, false),
+        ] {
+            assert_eq!(edit.has_effect(), expected, "{edit:?}");
+            let chain = EditChain { edits: vec![edit] };
+            let is_changed = chain.apply(image()?, &Workers::all())? != image()?;
+            assert_eq!(is_changed, expected, "{chain:?}");
+        }
         Ok(())
     }
 
