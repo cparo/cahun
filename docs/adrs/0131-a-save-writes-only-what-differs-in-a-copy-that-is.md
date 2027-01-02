@@ -1,7 +1,7 @@
-# ADR-0131 — A save writes only what differs in a copy that is made under a name nobody can guess
+# ADR-0131 — A save writes only what differs in a copy that is made under a name unlikely to result in a collision
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #114
 - **Architecture:** [Protecting the saved project](../architecture/projects.md#protecting-the-saved-project)
@@ -18,7 +18,8 @@ tell that somebody else changed the file. This was tried on APFS with a 50 MB fi
 
 ## Decision
 
-- The copy gets a hidden name with 128 random bits, such as `.cahun-save-….tmp`, which must not exist yet.
+- The copy gets a hidden name such as `.cahun-save-….tmp`, with 128 bits derived from the standard library's randomly seeded hasher. The
+  name must not exist yet.
 - Before copying, the old file is opened for writing, which changes nothing. If that is refused, the save fails.
 - The whole project is generated from memory and compared with the copy. Only the parts that differ are written.
 - Cahun remembers the length of the file, the time of its last change, and its last 64 KB, which hold the checksums of its entries. If

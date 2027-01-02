@@ -56,10 +56,10 @@ pub struct Temporary {
 }
 
 impl Temporary {
-    /// A hidden name in `folder` that nothing has and that nobody can guess. So no other file can get it, and
-    /// none is replaced or deleted, although copying would replace one.
+    /// A hidden name in `folder` that nothing has and that is unlikely to result in a collision. Copying would
+    /// replace a file that gets the same name meanwhile.
     pub fn new(folder: &Path) -> std::io::Result<Self> {
-        // Each of these starts from random numbers of its own.
+        // The standard library seeds these hashers randomly, and each has another key.
         let [one, other] = [(); 2].map(|()| RandomState::new().hash_one(std::process::id()));
         let path = folder.join(format!(".cahun-save-{one:016x}{other:016x}.tmp"));
         match std::fs::symlink_metadata(&path) {
