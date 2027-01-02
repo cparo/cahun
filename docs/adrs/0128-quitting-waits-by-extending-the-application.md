@@ -1,7 +1,7 @@
 # ADR-0128 — Quitting waits by extending the application delegate that winit sets
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #112
 - **Architecture:** [Closing and quitting](../architecture/window.md#closing-and-quitting)
