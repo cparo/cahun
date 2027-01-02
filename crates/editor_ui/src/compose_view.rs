@@ -1,16 +1,21 @@
-//! What lies over the photo while a compose edit is in use: its frame, and a shade over what is beyond it. This is where they
+//! What lies over the photo while a compose edit is in use: its frame, a shade over what is beyond it, and the protractor. This is where they
 //! are, and what of the frame a press takes hold of. Nothing here puts anything on the screen, so that all of it can be tested
 //! without a window.
 //!
 //! Unless it says otherwise, places are in physical pixels from the top left corner of the photo's area, as in `zoom`.
 
+use editor_core::frame::Frame;
 use editor_core::part::Part;
 use editor_core::placing::{End, Grip};
 use iced::Color;
 
 use crate::previews::Size;
 use crate::shapes::Shape;
-use crate::zoom::Place;
+use crate::zoom::Zoom;
+
+mod protractor;
+
+pub use protractor::Hand;
 
 /// How close to an edge of the frame a press takes it, on either side and in logical pixels.
 const EDGE_REACH: f32 = 9.0;
@@ -50,43 +55,58 @@ pub struct ComposeView {
     pub frame: Option<Part>,
     /// Whether the frame is not placed yet.
     pub is_proposal: bool,
+    /// The pivot, in the middle of the protractor. `None` while straightening is off.
+    pub pivot: Option<[f64; 2]>,
+    /// Whether the angle is changing, so that the fine grid shows.
+    pub is_turning: bool,
+}
+
+/// Where this place of the whole upright photo is in a picture with this frame, in pixels from its top left corner.
+pub fn picture_place(frame: &Frame, place: [f64; 2]) -> [f64; 2] {
+    let [x, y] = frame.pose().from_photo(place);
+    [x - frame.part().left as f64, y - frame.part().top as f64]
 }
 
 /// How a picture lies on the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Screen {
-    /// Where all of it is.
-    pub place: Place,
+    /// Where its top left corner is. This can be between two pixels while the photo turns.
+    corner: [f64; 2],
+    /// How many physical pixels there are for each of the picture, across and down.
+    steps: [f64; 2],
     /// How large it is at full size.
-    pub full: Size,
+    full: Size,
     /// How many physical pixels wide a logical one is.
-    pub scale: f32,
+    scale: f32,
 }
 
 impl Screen {
-    /// How many physical pixels there are for each of the picture, across and down.
-    fn steps(&self) -> [f64; 2] {
-        let step = |shown: u32, full: u32| f64::from(shown) / f64::from(full);
-        [
-            step(self.place.size.0, self.full.0),
-            step(self.place.size.1, self.full.1),
-        ]
+    /// That of a picture with this full size, in an area of the size `room`.
+    pub fn new(zoom: &Zoom, full: Size, room: Size, scale: f32) -> Self {
+        let (corner, steps) = zoom.exact_place(full, room);
+        Self {
+            corner,
+            steps,
+            full,
+            scale,
+        }
     }
 
     /// Where this place in the picture is.
-    fn of(&self, [x, y]: [f64; 2]) -> (f32, f32) {
-        let ([across, down], corner) = (self.steps(), self.place.corner);
-        let at = |corner: i64, at: f64| (corner as f64 + at) as f32;
-        (at(corner.0, x * across), at(corner.1, y * down))
+    fn exactly(&self, place: [f64; 2]) -> [f64; 2] {
+        [0, 1].map(|axis| self.corner[axis] + place[axis] * self.steps[axis])
+    }
+
+    /// The same as the graphics processor gets it.
+    fn of(&self, place: [f64; 2]) -> (f32, f32) {
+        let [x, y] = self.exactly(place);
+        (x as f32, y as f32)
     }
 
     /// Which place in the picture is here.
     pub fn picture_place(&self, (x, y): (f32, f32)) -> [f64; 2] {
-        let ([across, down], corner) = (self.steps(), self.place.corner);
-        [
-            (f64::from(x) - corner.0 as f64) / across,
-            (f64::from(y) - corner.1 as f64) / down,
-        ]
+        let at = [f64::from(x), f64::from(y)];
+        [0, 1].map(|axis| (at[axis] - self.corner[axis]) / self.steps[axis])
     }
 
     /// The two opposite corners of this part of the picture, on whole pixels.
@@ -161,10 +181,20 @@ impl ComposeView {
             };
             shapes.extend(drawing.around(whole, frame, shade));
         }
-        shapes.extend(drawing.beside(self.area.map(|corner| screen.of(corner)), surround));
+        let area = self.area.map(|corner| screen.of(corner));
+        shapes.extend(drawing.beside(area, surround));
+        let pivot = self.pivot.map(|pivot| screen.of(pivot));
         if let Some(frame) = frame {
+            if self.is_turning {
+                shapes.extend(drawing.grid(frame, pivot));
+            }
             shapes.extend(drawing.edges(frame, self.is_proposal));
-            shapes.extend(drawing.marks(frame));
+        }
+        match (pivot, frame) {
+            (Some(pivot), _) => shapes.extend(drawing.protractor(pivot, area)),
+            // Only without the protractor can the frame be dragged.
+            (None, Some(frame)) => shapes.extend(drawing.marks(frame)),
+            (None, None) => {}
         }
         shapes
     }
@@ -341,21 +371,19 @@ mod tests {
     use crate::shapes::Shapes;
 
     /// The color beside the photo.
-    const BESIDE: Color = Color::from_rgb(0.0, 0.0, 1.0);
+    pub(super) const BESIDE: Color = Color::from_rgb(0.0, 0.0, 1.0);
 
     /// A picture of 2000 x 1000 pixels at a fifth of its size, which starts 50 pixels from the left and 100 from the top.
-    fn screen(scale: f32) -> Screen {
+    pub(super) fn screen(scale: f32) -> Screen {
         Screen {
-            place: Place {
-                corner: (50, 100),
-                size: (400, 200),
-            },
+            corner: [50.0, 100.0],
+            steps: [0.2; 2],
             full: (2000, 1000),
             scale,
         }
     }
 
-    fn part(left: usize, top: usize, width: usize, height: usize) -> Part {
+    pub(super) fn part(left: usize, top: usize, width: usize, height: usize) -> Part {
         Part {
             left,
             top,
@@ -364,11 +392,13 @@ mod tests {
         }
     }
 
-    fn view(frame: Part) -> ComposeView {
+    pub(super) fn view(frame: Part) -> ComposeView {
         ComposeView {
             area: Part::whole((2000, 1000)).corners(),
             frame: Some(frame),
             is_proposal: false,
+            pivot: None,
+            is_turning: false,
         }
     }
 
@@ -440,7 +470,7 @@ mod tests {
     }
 
     /// Draws this over white, black or gray in a window of its own size. `None` without a graphics processor.
-    fn drawn(
+    pub(super) fn drawn(
         window: &mut Window<Shapes>,
         view: &ComposeView,
         screen: &Screen,
@@ -502,11 +532,11 @@ mod tests {
     fn test_shapes_are_few_however_large_the_picture_is() {
         let mut view = view(part(0, 0, 2000, 1000));
         view.is_proposal = true;
+        view.pivot = Some([1000.0, 400.0]);
+        view.is_turning = true;
         let screen = Screen {
-            place: Place {
-                corner: (-15_000, -9000),
-                size: (32_000, 24_000),
-            },
+            corner: [-15_000.0, -9000.0],
+            steps: [16.0, 24.0],
             ..screen(1.0)
         };
         assert!(view.shapes(&screen, (1000, 800), (0.0, 0.0), BESIDE).len() < 500);

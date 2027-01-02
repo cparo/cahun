@@ -49,6 +49,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Compose in starting chains and presets](compose.md#compose-in-starting-chains-and-presets)
   - [Guides](compose.md#guides)
   - [Composing in the window](compose.md#composing-in-the-window)
+  - [Straightening](compose.md#straightening)
   - [Compose overlays](compose.md#compose-overlays)
 - [Domain Constraints](constraints.md)
   - [Rules every change must respect](constraints.md#rules-every-change-must-respect)

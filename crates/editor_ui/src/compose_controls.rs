@@ -95,6 +95,27 @@ pub fn ratio<'a>(editing: &'a Editing, placing: &Placing) -> Element<'a, Message
     .into()
 }
 
+/// The button that shows the protractor, and what that does while it is there.
+pub fn straighten<'a>(editing: &Editing) -> Element<'a, Message> {
+    let is_on = editing.is_straightening();
+    let is_applied = editing.selected_edit().is_some_and(|edit| edit.enabled);
+    let style = if is_on {
+        button::primary
+    } else {
+        button::secondary
+    };
+    let button = button("Straighten")
+        .style(style)
+        .on_press_maybe(is_applied.then_some(Message::State(Event::StraighteningToggled)));
+    let words = is_on.then(|| {
+        note(
+            "Drag outside the ring to turn the photo around the cross. Drag inside it to move the cross, for example onto the \
+             horizon.",
+        )
+    });
+    column![button, words].spacing(8).into()
+}
+
 /// The buttons that turn the photo.
 pub fn quarter_turns<'a>() -> Element<'a, Message> {
     row![

@@ -36,7 +36,9 @@ whole upright photo.
 - The visible frame must be calculated from the placed frame and the angle, in the same way each time. That calculation belongs to
   the edit's [version](editing.md#edit-versions).
 - Moving or resizing the frame must make the frame then visible the placed one. Shrinking or shifting it to fit an angle must not.
-- Turning the image around a pivot must move the placed frame's center over the photo, so that the frame stays still on screen.
+- Turning the image around a pivot must turn the placed frame's center around it over the photo, by the same angle, and keep its size, so that
+  the frame stays still on screen. Turning back around the same pivot must give the same frame again. A frame as shot must stay not placed if the
+  pivot is within 3 pixels of its center.
 - An edit whose frame the user has not placed must be stored without a center and size.
 
 - The size is the width and height as the frame is seen, whatever the angle. The center may lie outside the photo, and the size may be larger
@@ -51,7 +53,8 @@ frame must lie inside the frame that the edit receives.
 
 - Dragging must start from the visible frame, and store the one then visible. A drag must be worked out from the edit as it was when the pointer
   was pressed. One that ends where it began must change nothing.
-- A ratio, swapping its sides and a quarter turn must start from the placed frame. Another angle must leave that as it is.
+- A ratio, swapping its sides and a quarter turn must start from the placed frame. Another angle must leave that as it is, except while
+  [straightening](#straightening) is on.
 - A dragged frame must stop at the limits of the area it can lie in. Dragging an edge or a corner must keep the opposite one in place.
 - Whatever changes an edit that [waits](#compose-in-starting-chains-and-presets) must place the proposal first. Selecting, leaving, skipping, removing
   and moving it must not.
@@ -89,9 +92,7 @@ The angle must run from -180° to +180°, positive clockwise, in steps of 0.1°,
   there, but none of it may be in the frame, a picture or a [histogram](preview.md#step-pictures-histogram-and-wipe).
 - `Pose` must turn places in the whole upright photo into places in the turned image, and back.
 - Buttons must turn the photo by 90° left or right, and turn the frame with it.
-- While [straightening](#composing-in-the-window) is on, a protractor must turn the image by dragging: outside its ring to
-  turn the image around the pivot, inside the ring to move the pivot. The frame must stay still on screen meanwhile, except where it must shrink or shift to stay
-  inside the photo. The pivot must not be stored.
+- While [straightening](#straightening) is on, a protractor must turn the image by dragging.
 
 ([ADR-0051](../adrs/0051-cropping-and-straightening-are-one-edit-compose.md),
 [ADR-0154](../adrs/0154-a-frame-shifts-before-it-shrinks-and-beyond-a.md))
@@ -170,13 +171,35 @@ cancel it.
 [ADR-0155](../adrs/0155-an-action-starts-from-the-frame-it-changes-a-drag.md),
 [ADR-0156](../adrs/0156-while-compose-is-in-use-the-preview-leaves-out-its.md))
 
+## Straightening
+
+While straightening is on, a press on the protractor's ring or outside it must turn the image around the pivot, and one inside the ring must
+move the pivot.
+
+- The image must turn by the angle between the directions from the pivot to where the pointer was pressed and to where it is, rounded to 1/10,000°.
+  Each movement must be worked out from the edit as it was at the press. On the pivot itself, the last angle must stay.
+- The slider and the field of the angle must turn the image around the pivot too.
+- The frame must stay still on screen, except where it must shrink or shift to stay inside the photo.
+- The pivot must start at the frame's center and stay on the photo. It must not be stored, and moving it must not change an image, be undone or
+  saved.
+- One turn must be one undo step. Escape must take back a turn, or a movement of the pivot, that is not finished.
+- Straightening must end when another step is selected, when its edit is removed, and when a preset is applied. A skipped edit must show no protractor.
+- While the angle changes, by the protractor or the slider, the scale must stay that at the start, and the pivot must stay where it is on
+  screen. Without a pivot, this goes for the frame's center. Zooming and scrolling must do nothing meanwhile.
+- Afterwards, the photo must be shown at its zoom level again, with the pivot as close to where it was as the photo's edges allow. The last picture
+  must stay where it is until there is one in the new size.
+
+([ADR-0109](../adrs/0109-a-project-keeps-the-frame-as-the-user-placed-it.md),
+[ADR-0157](../adrs/0157-turning-around-a-pivot-turns-the-placed-frame-and.md))
+
 ## Compose overlays
 
 - While compose is in use, the window must show the picture beyond the frame as well as inside it, told apart. A fine
-  grid must appear while the angle changes.
+  grid must appear inside the frame while the angle changes. Its lines are 32 px apart, and one in each direction goes through the pivot, or without
+  one through the frame's center.
 - The picture beyond the frame must be darkened. Beside the photo, and beside the frame of an earlier compose edit, the color around the photo must be
   drawn over the picture.
-- The frame's edges and the marks on them must be light with a dark line beside them. A proposal must have dashed edges and a lighter shade.
+- The frame's edges and the marks on them must be light with a dark line beside them. While the protractor is shown, the marks must be hidden. A proposal must have dashed edges and a lighter shade.
 - `editor_ui::compose_view` must decide where all of this is, without drawing.
 - The protractor must be a cross-hair through the pivot, with lines reaching the edges of the image, and a ring of
   128 px radius with a tick every 5°.

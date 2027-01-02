@@ -17,30 +17,30 @@ use super::*;
 use crate::compose_view::ComposeView;
 use crate::strip::Share;
 
-type Tested = Result<(), Box<dyn StdError>>;
+pub(super) type Tested = Result<(), Box<dyn StdError>>;
 
 /// The size of the photo in most of these tests.
 const PHOTO: Size = (72, 48);
 
-const INSIDE: Grip = Grip {
+pub(super) const INSIDE: Grip = Grip {
     across: None,
     down: None,
 };
 
-const CORNER: Grip = Grip {
+pub(super) const CORNER: Grip = Grip {
     across: Some(End::End),
     down: Some(End::End),
 };
 
 /// A window with a project of a photo of 72 x 48 pixels, in an area of the same size. It has exposure, this edit and sharpening, and
 /// the edit with this number is selected.
-fn with(edit: Edit, selected: usize) -> Result<State, Box<dyn StdError>> {
+pub(super) fn with(edit: Edit, selected: usize) -> Result<State, Box<dyn StdError>> {
     let sharpening = Edit::new(EditKind::Sharpening(Sharpening::default()));
     let chain = vec![exposure_of(0.5)?, edit, sharpening];
     with_all(chain, selected)
 }
 
-fn with_all(chain: Vec<Edit>, selected: usize) -> Result<State, Box<dyn StdError>> {
+pub(super) fn with_all(chain: Vec<Edit>, selected: usize) -> Result<State, Box<dyn StdError>> {
     let mut state = with_edits(photo_of(72, 48, (3, 2))?, chain)?;
     state.handle(Event::Room(72.0, 48.0));
     select(&mut state, selected)?;
@@ -48,26 +48,26 @@ fn with_all(chain: Vec<Edit>, selected: usize) -> Result<State, Box<dyn StdError
 }
 
 /// The compose edit with this place in the chain.
-fn edit_at(state: &State, at: usize) -> Result<Compose, Box<dyn StdError>> {
+pub(super) fn edit_at(state: &State, at: usize) -> Result<Compose, Box<dyn StdError>> {
     match edits(state)?.get(at).map(|edit| &edit.kind) {
         Some(EditKind::Compose(compose)) => Ok(*compose),
         other => Err(format!("{other:?}").into()),
     }
 }
 
-fn shown_photo(state: &State) -> Result<ShownPhoto, &'static str> {
+pub(super) fn shown_photo(state: &State) -> Result<ShownPhoto, &'static str> {
     match state.content() {
         Content::Photo(photo) => Ok(photo),
         _ => Err("no photo"),
     }
 }
 
-fn view(state: &State) -> Result<ComposeView, &'static str> {
+pub(super) fn view(state: &State) -> Result<ComposeView, &'static str> {
     let compose = shown_photo(state)?.compose;
     compose.map(|view| *view).ok_or("no compose edit in use")
 }
 
-fn part(left: usize, top: usize, width: usize, height: usize) -> Part {
+pub(super) fn part(left: usize, top: usize, width: usize, height: usize) -> Part {
     Part {
         left,
         top,
@@ -77,14 +77,14 @@ fn part(left: usize, top: usize, width: usize, height: usize) -> Part {
 }
 
 /// Drags this part of the frame so far, in two movements.
-fn drag(state: &mut State, grip: Grip, [right, down]: [f64; 2]) {
+pub(super) fn drag(state: &mut State, grip: Grip, [right, down]: [f64; 2]) {
     state.handle(Event::FramePressed(grip, [30.0, 20.0]));
     let half = [30.0 + right / 2.0, 20.0 + down / 2.0];
     state.handle(Event::FrameDragged(half));
     state.handle(Event::FrameReleased(Some([30.0 + right, 20.0 + down])));
 }
 
-fn can_undo(state: &State) -> bool {
+pub(super) fn can_undo(state: &State) -> bool {
     state.editing().is_some_and(Editing::can_undo)
 }
 
@@ -257,7 +257,8 @@ fn test_moving_the_angle_gives_quick_previews_with_their_own_frame() -> Tested {
         assert!(full.0 > 72 && full.1 > 48);
     }
     state.handle(Event::AdjustmentFinished);
-    assert_eq!(work_off(&mut state)?, ["save", "exact"]);
+    // It kept its size while it turned, and is now fitted into the area again.
+    assert_eq!(work_off(&mut state)?, ["save", "quick", "exact"]);
     state.handle(Event::Undo);
     assert!(!can_undo(&state));
     Ok(())

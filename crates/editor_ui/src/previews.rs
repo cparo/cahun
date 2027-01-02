@@ -84,7 +84,8 @@ pub struct Wanted<E> {
     pub left: Option<E>,
     /// Whether a control is moving, and was not let go yet.
     pub is_moving: bool,
-    /// Whether new edits get a quick preview even without a movement, since what is shown is no stand-in for them.
+    /// Whether new edits, or the last ones in another size, get a quick preview even without a movement, since what is shown is no
+    /// stand-in for them.
     pub is_urgent: bool,
     /// Whether there is no shortcut for a quick preview of these edits, so that it takes long at any size.
     pub is_costly: bool,
@@ -127,6 +128,7 @@ pub struct Previews<E, P> {
     version: u64,
     /// Whether this version is to get a quick preview, as a moving control gave it or it is urgent.
     has_quick: bool,
+    is_urgent: bool,
     is_costly: bool,
     /// The edits that the finished image was made with, and the last version in which they were wanted.
     finished: (E, u64),
@@ -215,6 +217,7 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
             left: None,
             version: 0,
             has_quick: false,
+            is_urgent: false,
             is_costly: false,
             adjustment: 0,
             is_moving: false,
@@ -237,6 +240,7 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
             self.adjustment += 1;
         }
         self.is_moving = wanted.is_moving;
+        self.is_urgent = wanted.is_urgent;
         self.is_costly = wanted.is_costly;
         self.is_full_size = wanted.is_full_size;
         if wanted.edits != self.edits {
@@ -275,8 +279,9 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
         let tried = tried.filter(|(version, _)| *version == self.version);
         // Moving around the photo, or the line of the wipe, can show a part that the last one does not have.
         let holds = tried.is_some_and(|(_, tried)| tried.holds(&view));
-        let is_due = if self.is_moving {
-            !holds || tried.is_some_and(|(_, tried)| tried.size != view.size)
+        let is_due = if self.is_moving || self.is_urgent {
+            let is_resized = tried.is_some_and(|(_, tried)| tried.size != view.size);
+            (!holds || is_resized) && (self.is_moving || !self.is_costly)
         } else {
             // The last position of a control that was let go. Without a shortcut, the exact preview is as fast.
             !holds && !self.is_costly

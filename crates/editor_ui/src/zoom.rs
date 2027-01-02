@@ -79,6 +79,18 @@ pub struct Zoom {
     /// The place as shares of the photo's width and height. The area's size may not allow it: then the closest that
     /// it allows is shown ([`allowed_middle`]).
     middle: [f64; 2],
+    /// What holds the photo instead of these while it is turned, with the place held, in pixels of the picture.
+    held: Option<(Anchor, [f64; 2])>,
+}
+
+/// What keeps a place of the photo where it is on the screen while the photo turns around it, and the photo as large as it was. The
+/// picture of a turned photo has another size at each angle, so without this the place would wander.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    /// How large a pixel of the photo is on the screen.
+    scale: f64,
+    /// How far the place is from the middle of the area, to the right and down.
+    from_middle: [f64; 2],
 }
 
 /// The whole photo at first.
@@ -87,6 +99,7 @@ impl Default for Zoom {
         Self {
             level: Level::Fit,
             middle: [0.5; 2],
+            held: None,
         }
     }
 }
@@ -140,6 +153,74 @@ impl Zoom {
         size.0 > room.0 || size.1 > room.1
     }
 
+    /// What keeps this place of the picture where it is now. That is in pixels of the picture, which has the size `full`.
+    pub fn anchor(&self, at: [f64; 2], full: Size, room: Size) -> Anchor {
+        let (corner, steps) = self.exact_place(full, room);
+        let scale = match (self.held, self.level) {
+            (Some((anchor, _)), _) => anchor.scale,
+            (None, Level::Half) => 0.5,
+            // The longer side was rounded less.
+            (None, _) if full.0 >= full.1 => steps[0],
+            (None, _) => steps[1],
+        };
+        let middle = [f64::from(room.0) / 2.0, f64::from(room.1) / 2.0];
+        let from_middle = [0, 1].map(|axis| corner[axis] + at[axis] * steps[axis] - middle[axis]);
+        Anchor { scale, from_middle }
+    }
+
+    /// The same level with the photo held there by this place of the picture, also where that leaves part of the area empty.
+    pub fn held_by(&self, anchor: Anchor, at: [f64; 2]) -> Self {
+        Self {
+            held: Some((anchor, at)),
+            ..*self
+        }
+    }
+
+    /// Shows a photo of the size `full` at the same level again, with this place as close to where the anchor held it as the
+    /// photo's edges allow.
+    pub fn let_go(&mut self, anchor: Anchor, at: [f64; 2], full: Size, room: Size) {
+        self.held = None;
+        let size = self.level.shown_size(full, room);
+        let middle = |axis: usize, full: u32, size: u32| {
+            let (full, size) = (f64::from(full), f64::from(size));
+            at[axis] / full - anchor.from_middle[axis] / size
+        };
+        self.middle = [middle(0, full.0, size.0), middle(1, full.1, size.1)];
+        self.middle = self.shown_middle(full, room);
+    }
+
+    /// How large a photo of the size `full` is on the screen.
+    fn shown_size(&self, full: Size, room: Size) -> Size {
+        let Some((anchor, _)) = self.held else {
+            return self.level.shown_size(full, room);
+        };
+        let side = |full: u32| (f64::from(full) * anchor.scale).round().max(1.0) as u32;
+        (side(full.0), side(full.1))
+    }
+
+    /// Where the photo's corner is, and how large its pixels are across and down. [`place`](Self::place) has the corner on a whole pixel.
+    /// For a photo that is held, this is where it is without that, so that what is drawn over it does not tremble.
+    pub fn exact_place(&self, full: Size, room: Size) -> ([f64; 2], [f64; 2]) {
+        let size = self.shown_size(full, room);
+        let steps = [
+            f64::from(size.0) / f64::from(full.0),
+            f64::from(size.1) / f64::from(full.1),
+        ];
+        let corner = match self.held {
+            Some((anchor, at)) => {
+                let corner = |axis: usize, room: u32| {
+                    f64::from(room) / 2.0 + anchor.from_middle[axis] - at[axis] * steps[axis]
+                };
+                [corner(0, room.0), corner(1, room.1)]
+            }
+            None => {
+                let (left, top) = self.place(full, room).corner;
+                [left as f64, top as f64]
+            }
+        };
+        (corner, steps)
+    }
+
     /// The place in the photo that is in the middle of the area.
     fn shown_middle(&self, full: Size, room: Size) -> [f64; 2] {
         let size = self.level.shown_size(full, room);
@@ -152,12 +233,19 @@ impl Zoom {
 
     /// Where a photo of the size `full` is, in an area of the size `room`.
     pub fn place(&self, full: Size, room: Size) -> Place {
+        // The small addition lets a half go the same way whatever was lost in calculating it.
+        let whole = |corner: f64| (corner + 0.5 + 1e-6).floor() as i64;
+        if self.held.is_some() {
+            let ([left, top], _) = self.exact_place(full, room);
+            return Place {
+                corner: (whole(left), whole(top)),
+                size: self.shown_size(full, room),
+            };
+        }
         let size = self.level.shown_size(full, room);
         let [across, along] = self.shown_middle(full, room);
         let corner = |middle: f64, side: u32, room: u32| {
-            let corner = f64::from(room) / 2.0 - middle * f64::from(side);
-            // The small addition lets a half go the same way whatever was lost in calculating it.
-            (corner + 0.5 + 1e-6).floor() as i64
+            whole(f64::from(room) / 2.0 - middle * f64::from(side))
         };
         Place {
             corner: (
@@ -339,6 +427,76 @@ mod tests {
         let place = zoom.place((99, 51), ROOM);
         let last = (place.corner.0 + 49, place.corner.1 + 25);
         assert_eq!(place.photo_pixel(last, (99, 51)), Some((98, 50)));
+    }
+
+    /// Where this place of a picture with this full size is on the screen.
+    fn seen(zoom: &Zoom, at: [f64; 2], full: Size) -> [f64; 2] {
+        let (corner, steps) = zoom.exact_place(full, ROOM);
+        [0, 1].map(|axis| corner[axis] + at[axis] * steps[axis])
+    }
+
+    fn distance(one: [f64; 2], other: [f64; 2]) -> f64 {
+        (one[0] - other[0]).hypot(one[1] - other[1])
+    }
+
+    #[test]
+    fn test_held_by_keeps_a_place_and_the_scale_in_a_picture_of_another_size() {
+        for level in [
+            Level::Fit,
+            Level::Half,
+            Level::Full,
+            Level::Double,
+            Level::Quadruple,
+        ] {
+            let mut zoom = at(level);
+            zoom.move_by((37.0, -21.0), FULL, ROOM);
+            let place = [4100.5, 1200.25];
+            let (anchor, start) = (zoom.anchor(place, FULL, ROOM), seen(&zoom, place, FULL));
+            // Nothing changes at first.
+            assert_eq!(
+                zoom.held_by(anchor, place).place(FULL, ROOM),
+                zoom.place(FULL, ROOM)
+            );
+            let (mut last, full) = (zoom, (7111, 5333));
+            for turned in [[4700.0, 900.0], [5000.0, 2000.5], [10.0, 5300.0]] {
+                let held = zoom.held_by(anchor, turned);
+                assert!(distance(seen(&held, turned, full), start) < 1e-6);
+                assert_eq!(held.level(), level);
+                let (size, before) = (held.place(full, ROOM).size, zoom.place(FULL, ROOM).size);
+                let scales = [size.0 as f64 / 7111.0, before.0 as f64 / 6000.0];
+                assert!((scales[0] - scales[1]).abs() * 6000.0 < 1.0, "{scales:?}");
+                // What is drawn lies on whole pixels, as close as they allow.
+                let (exact, place) = (held.exact_place(full, ROOM).0, held.place(full, ROOM));
+                let whole = [place.corner.0 as f64, place.corner.1 as f64];
+                assert!((0..2).all(|axis| (exact[axis] - whole[axis]).abs() <= 0.501));
+                // Holding what is held already changes nothing.
+                let again = held.anchor(turned, full, ROOM);
+                let held_again = zoom.held_by(again, turned);
+                assert!(distance(seen(&held_again, turned, full), start) < 1e-6);
+                last = held;
+            }
+            last.let_go(anchor, [5000.0, 2000.5], full, ROOM);
+            let moved = distance(seen(&last, [5000.0, 2000.5], full), start);
+            // Fitted again, or where it was, on whole pixels.
+            match level {
+                Level::Fit => assert_eq!(last.place(full, ROOM), at(level).place(full, ROOM)),
+                _ => assert!(moved < 0.75, "{level:?}: {moved}"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_let_go_stops_at_the_edges_of_the_photo() {
+        let mut zoom = at(Level::Full);
+        // The corner of the photo in the middle of the area.
+        let anchor = Anchor {
+            scale: 1.0,
+            from_middle: [0.0; 2],
+        };
+        let held = zoom.held_by(anchor, [0.0; 2]);
+        assert_eq!(held.place(FULL, ROOM).corner, (751, 500));
+        zoom.let_go(anchor, [0.0; 2], FULL, ROOM);
+        assert_eq!(zoom.place(FULL, ROOM).corner, (0, 0));
     }
 
     /// Where the photo is at this level, seen from its middle.

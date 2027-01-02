@@ -28,7 +28,7 @@ impl Editing {
     }
 
     /// Shows this compose edit in place of the selected one.
-    fn show_compose(&mut self, edit: Compose) {
+    pub(super) fn show_compose(&mut self, edit: Compose) {
         numbers::set_compose(&mut self.state, self.selected, edit);
     }
 

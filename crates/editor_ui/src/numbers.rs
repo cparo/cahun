@@ -221,10 +221,10 @@ impl Number {
         }
     }
 
-    /// The value as its field shows it: thirds of a stop with two decimals, the numbers of a curve's point with up to
-    /// two, and anything else exactly.
+    /// The value as its field shows it: thirds of a stop with two decimals, the numbers of a curve's point and an
+    /// angle with up to two, and anything else exactly.
     pub fn text(self, value: f32) -> String {
-        if self.axis().is_some() {
+        if self.axis().is_some() || self == Self::Angle {
             return format!("{}", (value * 100.0).round() / 100.0 + 0.0);
         }
         let thirds = value * 3.0;
@@ -603,6 +603,8 @@ mod tests {
             assert_eq!(Number::PointInput.text(stops), text);
         }
         assert_eq!(Number::DetailSize.text(1.0 / 3.0), "0.33333334");
+        assert_eq!(Number::Angle.text(-3.4567), "-3.46");
+        assert_eq!(Number::Angle.text(-0.001), "0");
         assert_eq!(Number::Temperature.text(5243.5), "5243.5");
     }
 
