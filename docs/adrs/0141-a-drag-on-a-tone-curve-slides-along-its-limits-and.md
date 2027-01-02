@@ -1,7 +1,7 @@
 # ADR-0141 — A drag on a tone curve slides along its limits and changes no other point
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #119
 - **Architecture:** [Tone curve editor](../architecture/window.md#tone-curve-editor)

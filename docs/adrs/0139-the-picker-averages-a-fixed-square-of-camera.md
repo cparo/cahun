@@ -1,7 +1,7 @@
 # ADR-0139 — The picker averages a fixed square of camera colors and refuses what it cannot make neutral
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #118
 - **Architecture:** [White balance](../architecture/sensor-stage.md#white-balance)

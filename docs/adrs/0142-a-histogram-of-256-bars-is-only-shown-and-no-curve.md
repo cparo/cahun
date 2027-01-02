@@ -1,7 +1,7 @@
 # ADR-0142 — A histogram of 256 bars is only shown and no curve comes from it
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #119
 - **Architecture:** [Step pictures, histogram and wipe](../architecture/preview.md#step-pictures-histogram-and-wipe)
