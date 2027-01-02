@@ -22,5 +22,5 @@ Each rule must have the test named with it by the time the code it governs is fi
   must update within 100 ms on a full X-E3 photo, on the reference machine (an Apple M4 Pro). It may be
   approximate and at a lower resolution until the control is released. The noise reduction amount is
   exempt, and so is an edit followed by a long chain; both must still update as often as they can.
-  *Test:* a benchmark of each control with the starting chain plus sharpening, once there is a preview
+  *Test:* a [benchmark](preview.md#benchmark) of each control with the starting chain plus sharpening
   ([ADR-0070](../adrs/0070-the-100-ms-rule-allows-an-approximate-preview-and.md)).

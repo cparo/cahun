@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use editor_core::edit::EditKind;
 use editor_core::exposure::Exposure;
-use editor_core::state::State;
+use editor_core::state::{State, Step};
 
 use crate::files::{Project, SaveError};
 
@@ -18,10 +18,10 @@ pub struct Editing {
     project: Arc<dyn Project>,
     /// What the controls show, which changes while one moves.
     state: State,
-    /// The state after the last adjustment that was finished, which is what is saved and drawn.
+    /// Whether a control has moved and was not let go yet.
+    is_moving: bool,
+    /// The state after the last adjustment that was finished, which is what is saved.
     finished: State,
-    /// How often an adjustment was finished.
-    revision: u64,
     /// What the user has typed for the exposure and not entered yet.
     typed: Option<String>,
     /// Whether that was entered and is not allowed.
@@ -61,7 +61,7 @@ impl Editing {
             project,
             finished: state.clone(),
             state,
-            revision: 0,
+            is_moving: false,
             typed: None,
             is_typed_wrong: false,
             is_unsaved: false,
@@ -79,14 +79,21 @@ impl Editing {
         &self.project
     }
 
-    /// The state after the last adjustment that was finished.
-    pub fn finished(&self) -> &State {
-        &self.finished
+    /// The state that the controls show, in the middle of an adjustment too.
+    pub fn state(&self) -> &State {
+        &self.state
     }
 
-    /// Goes up with every adjustment that is finished.
-    pub fn revision(&self) -> u64 {
-        self.revision
+    /// Whether a control has moved and was not let go yet.
+    pub fn is_moving(&self) -> bool {
+        self.is_moving
+    }
+
+    /// The step whose controls are shown: so far that of the exposure.
+    pub fn selected(&self) -> Step {
+        let mut edits = self.state.chain.edits.iter();
+        let at = edits.position(|edit| edit.enabled && matches!(edit.kind, EditKind::Exposure(_)));
+        at.map_or(Step::SensorStage, Step::Edit)
     }
 
     /// The exposure that the control is for: that of the first exposure edit that is not skipped. `None` if the
@@ -126,7 +133,7 @@ impl Editing {
     /// The slider moved to this number of steps from 0.
     pub fn move_exposure(&mut self, steps: f32) {
         self.clear_typed();
-        self.set_exposure(steps / STEPS_PER_STOP);
+        self.is_moving |= self.set_exposure(steps / STEPS_PER_STOP);
     }
 
     /// The field for the exposure now holds this.
@@ -156,11 +163,11 @@ impl Editing {
         self.finish();
     }
 
-    /// The control was let go. If that changed anything, it is to be saved and drawn.
+    /// The control was let go. If that changed anything, it is to be saved.
     pub fn finish(&mut self) {
+        self.is_moving = false;
         if self.state != self.finished {
             self.finished = self.state.clone();
-            self.revision += 1;
             self.is_unsaved = true;
             self.is_due = true;
         }
@@ -310,16 +317,17 @@ pub(crate) mod tests {
             editing.move_exposure(steps);
             assert!(editing.next_save().is_none());
         }
-        assert_eq!((editing.revision(), editing.is_unsaved()), (0, false));
+        assert!(editing.is_moving() && !editing.is_unsaved());
         editing.finish();
-        assert_eq!((editing.revision(), editing.is_unsaved()), (1, true));
+        assert!(!editing.is_moving() && editing.is_unsaved());
         assert_eq!(exposure_of(editing.next_save()), Some(4.0 / 3.0));
+        editing.saved(Ok(None));
         // Back where it was before it was let go, or let go twice.
         editing.move_exposure(5.0);
         editing.move_exposure(4.0);
         editing.finish();
         editing.finish();
-        assert_eq!(editing.revision(), 1);
+        assert!(editing.next_save().is_none() && !editing.is_unsaved());
     }
 
     #[test]
@@ -364,11 +372,13 @@ pub(crate) mod tests {
         let mut editing = editing();
         editing.move_exposure(1.0);
         editing.finish();
+        assert!(editing.next_save().is_some());
+        editing.saved(Ok(None));
         assert_eq!(editing.exposure_text(), "0.33");
         editing.type_exposure("0.33".to_owned());
         editing.enter_typed();
         assert_eq!(editing.exposure(), Some(1.0 / 3.0));
-        assert_eq!(editing.revision(), 1);
+        assert!(editing.next_save().is_none());
     }
 
     #[test]
@@ -400,10 +410,11 @@ pub(crate) mod tests {
         };
         let mut editing = Editing::new(Arc::new(NoProject("")), state);
         assert_eq!(editing.exposure(), Some(2.0));
+        assert_eq!(editing.selected(), Step::Edit(1));
         editing.move_exposure(0.0);
         editing.finish();
         let edits = vec![edit(1.0, false)?, edit(0.0, true)?, edit(3.0, true)?];
-        assert_eq!(editing.finished().chain.edits, edits);
+        assert_eq!(editing.state().chain.edits, edits);
         Ok(())
     }
 
@@ -415,7 +426,7 @@ pub(crate) mod tests {
         editing.finish();
         editing.type_exposure("1".to_owned());
         editing.enter_typed();
-        assert_eq!(*editing.finished(), State::default());
+        assert_eq!(*editing.state(), State::default());
         assert!(editing.next_save().is_none() && !editing.is_unsaved());
     }
 

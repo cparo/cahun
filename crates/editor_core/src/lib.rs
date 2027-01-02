@@ -19,7 +19,8 @@
 //! - `near_black`: how much of a change in lightness colors follow close to black.
 //! - `starting_curve`: the tone curves that photos open with.
 //! - `bezier`: the segments that a tone curve is made of.
-//! - [`reduce`]: making a finished image smaller, to show it.
+//! - [`reduce`]: making an image smaller, to show it.
+//! - [`preview`]: the images kept for an open photo, and quick previews made from them.
 //! - [`export`]: the export settings.
 //! - [`state`]: everything about a photo that the user can change.
 //! - [`setting`]: what a setting may be.
@@ -50,6 +51,7 @@ pub mod metadata;
 mod near_black;
 mod noise;
 pub mod noise_reduction;
+pub mod preview;
 pub mod reduce;
 pub mod sensor;
 pub mod setting;

@@ -2,6 +2,7 @@
 
 use editor_core::Abandoned;
 use editor_core::image::{Image, LinearSrgb};
+use editor_core::preview::QuickImage;
 use editor_core::reduce::reduce;
 use editor_core::workers::Workers;
 
@@ -13,7 +14,7 @@ pub const BYTES_PER_PIXEL: u32 = 8;
 pub struct Picture {
     width: u32,
     height: u32,
-    bytes: Vec<u8>,
+    pixels: Vec<[u8; BYTES_PER_PIXEL as usize]>,
 }
 
 impl Picture {
@@ -28,14 +29,39 @@ impl Picture {
         workers: &Workers,
     ) -> Result<Self, Abandoned> {
         let reduced = reduce(image, width as usize, height as usize, workers)?;
-        // Reducing can take values a little beyond the range of sRGB.
-        let values = reduced.pixels().iter().flat_map(|[red, green, blue]| {
-            [*red, *green, *blue, 1.0].map(|value| half_bits(value.clamp(0.0, 1.0)))
-        });
+        let size = (reduced.width(), reduced.height());
+        Self::from_pixels(size, reduced.pixels(), workers)
+    }
+
+    /// A quick preview.
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned.
+    pub fn quick(image: &QuickImage, workers: &Workers) -> Result<Self, Abandoned> {
+        Self::from_pixels((image.width(), image.height()), image.pixels(), workers)
+    }
+
+    fn from_pixels(
+        (width, height): (usize, usize),
+        colors: &[[f32; 3]],
+        workers: &Workers,
+    ) -> Result<Self, Abandoned> {
+        let mut pixels = vec![[0; BYTES_PER_PIXEL as usize]; colors.len()];
+        workers.share_runs(&mut pixels, |first, run| {
+            for (pixel, [red, green, blue]) in run.iter_mut().zip(&colors[first..]) {
+                // Reducing can take values a little beyond the range of sRGB.
+                let halves =
+                    [*red, *green, *blue, 1.0].map(|value| half_bits(value.clamp(0.0, 1.0)));
+                for (bytes, half) in pixel.as_chunks_mut().0.iter_mut().zip(halves) {
+                    *bytes = half.to_ne_bytes();
+                }
+            }
+        })?;
         Ok(Self {
-            width: reduced.width() as u32,
-            height: reduced.height() as u32,
-            bytes: values.flat_map(u16::to_ne_bytes).collect(),
+            width: width as u32,
+            height: height as u32,
+            pixels,
         })
     }
 
@@ -46,7 +72,7 @@ impl Picture {
 
     /// Red, green, blue and an opaque alpha of every pixel, row by row from the top left.
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        self.pixels.as_flattened()
     }
 }
 

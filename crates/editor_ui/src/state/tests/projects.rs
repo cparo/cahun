@@ -5,9 +5,8 @@ use super::*;
 /// Lets the exposure go at this number of steps, and gives the work that follows.
 fn adjust(state: &mut State, steps: f32) -> Vec<Action> {
     assert!(state.handle(Event::ExposureMoved(steps)).is_none());
-    assert!(state.due().is_empty());
     assert!(state.handle(Event::AdjustmentFinished).is_none());
-    state.due()
+    due(state)
 }
 
 /// The save among these actions. There must be at most one.
@@ -33,11 +32,10 @@ fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
     state.handle(Event::Room(300.0, 300.0));
     let id = open(&mut state, "a.cahun")?;
     let photo = project_photo("a.cahun", PhotoState::starting(0.72))?;
-    let action = state.handle(Event::Read(id, Ok(photo)));
-    assert!(matches!(action, Some(Action::Develop(..))));
-    let action = state.handle(Event::Developed(id, finished(600, 400, &[])));
-    assert!(reduce(&mut state, action)?.is_none());
-    assert!(state.due().is_empty());
+    let (_, work) = developing(state.handle(Event::Read(id, Ok(photo))))?;
+    state.handle(Event::Developed(id, finished(work, 600, 400)));
+    assert!(reduce(&mut state)?.is_empty());
+    state.handle(Event::WarningsDismissed);
     Ok((state, id))
 }
 
@@ -46,7 +44,7 @@ fn with_failed_save(problem: SaveError) -> Result<(State, PhotoId), Box<dyn StdE
     let (mut state, id) = with_project()?;
     save_in(adjust(&mut state, 1.0)).ok_or("no save")?;
     assert!(state.handle(Event::Saved(id, Err(problem))).is_none());
-    assert!(state.due().is_empty());
+    assert!(due(&mut state).is_empty());
     Ok((state, id))
 }
 
@@ -75,7 +73,7 @@ fn test_raw_file_offers_a_project_and_no_controls() -> Result<(), Box<dyn StdErr
     assert!(state.opening_panel().is_none());
     assert_eq!(state.photo_name(), Some("first-2.cahun"));
     // It was just saved, and the photo is as it was.
-    assert!(state.due().is_empty());
+    assert!(due(&mut state).is_empty());
     assert!(shown(&state).is_some());
     assert!(save_in(adjust(&mut state, 3.0)).is_some());
     Ok(())
@@ -126,8 +124,9 @@ fn test_start_asks_for_a_place_if_the_folder_takes_no_project() -> Result<(), Bo
 #[test]
 fn test_opening_a_project_writes_nothing() -> Result<(), Box<dyn StdError>> {
     let (mut state, _) = with_project()?;
+    state.handle(Event::Room(200.0, 200.0));
+    assert!(reduce(&mut state)?.is_empty());
     for event in [
-        Event::Room(200.0, 200.0),
         Event::Save,
         Event::AdjustmentFinished,
         Event::ExposureEntered,
@@ -135,7 +134,7 @@ fn test_opening_a_project_writes_nothing() -> Result<(), Box<dyn StdError>> {
         Event::AdjustmentFinished,
     ] {
         state.handle(event);
-        assert!(state.due().is_empty());
+        assert!(due(&mut state).is_empty());
     }
     let answer = state.handle(Event::QuitAsked);
     assert!(matches!(answer, Some(Action::AnswerQuit(true))));
@@ -146,55 +145,21 @@ fn test_opening_a_project_writes_nothing() -> Result<(), Box<dyn StdError>> {
 fn test_finished_adjustment_is_saved_and_drawn() -> Result<(), Box<dyn StdError>> {
     let (mut state, id) = with_project()?;
     let mut actions = adjust(&mut state, 2.0);
-    let Some(Action::Render(_, revision, _, chain, _)) = actions.pop() else {
+    let Some(Action::MakeExact(_, ticket, work, _)) = actions.pop() else {
         return Err("not drawn".into());
     };
     let save = save_in(actions).ok_or("not saved")?;
-    assert_eq!(save.state.chain, chain);
+    assert_eq!(save.state.chain, work.look.chain);
     assert_eq!(steps(&save.state), Some(2.0));
-    let before = shown(&state);
-    let image = finished(300, 200, &[])?.image;
-    let action = state.handle(Event::Rendered(id, revision, Ok(image)));
     // The last picture stays until the next is ready.
-    assert!(shown(&state).is_some() && before.is_some());
-    assert!(reduce(&mut state, action)?.is_none());
-    Ok(())
-}
-
-#[test]
-fn test_new_image_of_the_same_size_is_shown() -> Result<(), Box<dyn StdError>> {
-    let (mut state, id) = with_project()?;
-    // The window changes size, and then a new image comes, while the old one is being reduced.
-    let old = state.handle(Event::Room(200.0, 200.0));
-    adjust(&mut state, 2.0);
-    let image = finished(600, 400, &[])?.image;
-    let action = state.handle(Event::Rendered(id, 1, Ok(Arc::clone(&image))));
-    assert!(action.is_none());
-    let next = reduce(&mut state, old)?;
-    assert!(
-        matches!(&next, Some(Action::Reduce(_, reduced, _)) if Arc::ptr_eq(reduced, &image)),
-        "{next:?}"
-    );
-    assert!(reduce(&mut state, next)?.is_none());
-    Ok(())
-}
-
-#[test]
-fn test_newer_adjustment_abandons_the_drawing_of_the_last() -> Result<(), Box<dyn StdError>> {
-    let (mut state, id) = with_project()?;
-    let first = adjust(&mut state, 1.0);
-    let Some(Action::Render(_, _, _, chain, switch)) = first.last() else {
-        return Err("not drawn".into());
-    };
-    adjust(&mut state, 2.0);
-    let image = Image::new(1, vec![[0.5, 0.0, 0.0]]).ok_or("no image")?;
-    let workers = Workers::all().abandoned_by(switch);
-    assert!(chain.apply(image, &workers).is_err());
-    // Neither its error nor its image counts any more.
-    state.handle(Event::Rendered(id, 1, Err("abandoned".into())));
+    assert_eq!(shown(&state), Some([(300, 200); 2]));
+    let finished = finished(work, 600, 400)?;
+    let picture = finished.picture.clone().ok_or("no picture")?;
+    state.handle(Event::ExactMade(id, ticket, Ok(finished)));
+    assert!(due(&mut state).is_empty());
+    assert!(matches!(state.content(), Content::Photo(shown, _) if Arc::ptr_eq(&shown, &picture)));
+    // What the sensor stage warns about was said when the photo was opened.
     assert!(state.warnings().is_empty());
-    let late = finished(60, 40, &[])?.image;
-    assert!(state.handle(Event::Rendered(id, 1, Ok(late))).is_none());
     Ok(())
 }
 
@@ -203,11 +168,14 @@ fn test_adjustment_before_the_photo_is_developed_is_drawn_after() -> Result<(), 
     let mut state = State::new();
     let id = open(&mut state, "a.cahun")?;
     let photo = project_photo("a.cahun", PhotoState::starting(0.72))?;
-    state.handle(Event::Read(id, Ok(photo)));
+    let (_, work) = developing(state.handle(Event::Read(id, Ok(photo))))?;
     let actions = adjust(&mut state, 1.0);
     assert!(matches!(actions.as_slice(), [Action::Save(..)]));
-    state.handle(Event::Developed(id, finished(60, 40, &[])));
-    assert!(matches!(state.due().as_slice(), [Action::Render(..)]));
+    state.handle(Event::Developed(id, finished(work, 60, 40)));
+    assert!(matches!(
+        due(&mut state).as_slice(),
+        [Action::MakeExact(..)]
+    ));
     Ok(())
 }
 
@@ -222,7 +190,7 @@ fn test_changes_during_a_save_go_into_the_next() -> Result<(), Box<dyn StdError>
     assert!(state.is_waiting_for_save());
     assert!(state.handle(Event::Saved(id, Ok(None))).is_none());
     assert_eq!(state.photo_name(), Some("a.cahun"));
-    let save = save_in(state.due()).ok_or("no second save")?;
+    let save = save_in(due(&mut state)).ok_or("no second save")?;
     assert_eq!(steps(&save.state), Some(3.0));
     assert!(state.handle(Event::Saved(id, Ok(None))).is_none());
     assert!(matches!(state.content(), Content::Empty));
@@ -244,7 +212,7 @@ fn test_quitting_waits_for_the_last_save() -> Result<(), Box<dyn StdError>> {
         let mut save = None;
         for ask in asks {
             assert!(state.handle(ask).is_none());
-            save = save.or(save_in(state.due()));
+            save = save.or(save_in(due(&mut state)));
         }
         let save = save.ok_or("no save")?;
         assert_eq!(steps(&save.state), Some(4.0));
@@ -266,9 +234,9 @@ fn test_quitting_waits_for_the_last_save() -> Result<(), Box<dyn StdError>> {
 fn test_quitting_keeps_a_value_that_was_typed() -> Result<(), Box<dyn StdError>> {
     let (mut state, _) = with_project()?;
     state.handle(Event::ExposureTyped("1".to_owned()));
-    assert!(state.due().is_empty());
+    assert!(due(&mut state).is_empty());
     assert!(state.handle(Event::QuitAsked).is_none());
-    let save = save_in(state.due()).ok_or("no save")?;
+    let save = save_in(due(&mut state)).ok_or("no save")?;
     assert_eq!(steps(&save.state), Some(3.0));
     // One that is not allowed holds nothing up.
     let (mut state, _) = with_project()?;
@@ -314,7 +282,7 @@ fn test_failed_save_warns_until_one_succeeds() -> Result<(), Box<dyn StdError>> 
     assert!(save_in(adjust(&mut state, 2.0)).is_some());
     state.handle(Event::Saved(id, Err(no_room())));
     state.handle(Event::Save);
-    let save = save_in(state.due()).ok_or("no save")?;
+    let save = save_in(due(&mut state)).ok_or("no save")?;
     assert_eq!(steps(&save.state), Some(2.0));
     state.handle(Event::Saved(id, Ok(None)));
     assert!(state.save_warning().is_none());
@@ -344,7 +312,7 @@ fn test_leaving_after_a_failed_save_asks_first() -> Result<(), Box<dyn StdError>
 
         state.handle(leave.clone());
         let after = state.handle(Event::CloseWithoutSaving);
-        assert!(state.photo_name().is_none() && state.due().is_empty());
+        assert!(state.photo_name().is_none() && due(&mut state).is_empty());
         let quits = matches!(after, Some(Action::Quit));
         assert_eq!(quits, !matches!(leave, Event::Close), "{after:?}");
     }
@@ -365,7 +333,7 @@ fn test_saving_elsewhere_goes_on_with_leaving() -> Result<(), Box<dyn StdError>>
     state.handle(Event::SaveElsewhere);
     let next = state.handle(Event::PlaceChosen(id, Some("b.cahun".into())));
     assert!(next.is_none() && state.question().is_none());
-    let save = save_in(state.due()).ok_or("no save")?;
+    let save = save_in(due(&mut state)).ok_or("no save")?;
     assert_eq!(save.place, Some("b.cahun".into()));
     let project = Arc::new(NoProject("b.cahun"));
     let next = state.handle(Event::Saved(id, Ok(Some(project))));
@@ -391,13 +359,13 @@ fn test_somebody_else_s_change_is_not_replaced_without_asking() -> Result<(), Bo
         state.handle(Event::Escaped);
         assert!(state.question().is_none() && state.save_warning().is_some());
         state.handle(Event::SaveAnyway);
-        assert!(state.due().is_empty());
+        assert!(due(&mut state).is_empty());
         let save = save_in(adjust(&mut state, 2.0)).ok_or("no save")?;
         assert!(!save.may_replace);
         state.handle(Event::Saved(id, Err(problem)));
         assert!(state.question().is_some());
         state.handle(Event::SaveAnyway);
-        assert!(save_in(state.due()).is_some_and(|save| save.may_replace));
+        assert!(save_in(due(&mut state)).is_some_and(|save| save.may_replace));
         state.handle(Event::Saved(id, Ok(None)));
         assert!(state.question().is_none() && state.save_warning().is_none());
     }
@@ -414,7 +382,7 @@ fn test_opening_another_photo_waits_for_the_last_save() -> Result<(), Box<dyn St
             .handle(Event::Read(second, Ok(raw_photo()?)))
             .is_none()
     );
-    assert!(save_in(state.due()).is_some());
+    assert!(save_in(due(&mut state)).is_some());
     assert_eq!(state.photo_name(), Some("a.cahun"));
     let next = state.handle(Event::Saved(first, Ok(None)));
     assert!(matches!(next, Some(Action::Develop(id, ..)) if id == second));
@@ -468,8 +436,12 @@ fn test_project_read_before_the_last_save_is_read_again() -> Result<(), Box<dyn 
 #[test]
 fn test_photo_that_cannot_be_drawn_again_stays_open() -> Result<(), Box<dyn StdError>> {
     let (mut state, id) = with_project()?;
-    adjust(&mut state, 1.0);
-    state.handle(Event::Rendered(id, 1, Err("something went wrong".into())));
+    let Some(Action::MakeExact(_, ticket, ..)) = adjust(&mut state, 1.0).pop() else {
+        return Err("not drawn".into());
+    };
+    let failed = Err("something went wrong".into());
+    state.handle(Event::ExactMade(id, ticket, failed));
+    assert!(save_in(due(&mut state)).is_none());
     assert_eq!(state.warnings().len(), 1);
     assert!(shown(&state).is_some() && state.editing().is_some());
     Ok(())

@@ -112,25 +112,31 @@ impl Sharpening {
     }
 
     /// The image with this edit applied. No value is limited.
+    ///
+    /// For the quick preview, `image` is a reduced one, each of whose pixels is `reduction` pixels of the
+    /// full-size image wide and high. Scales too fine for it are then left out. Otherwise `reduction` is 1.
     pub(crate) fn apply(
         &self,
         image: Image<Oklab>,
+        reduction: f32,
         workers: &Workers,
     ) -> Result<Image<Oklab>, Abandoned> {
         if self.settings.amount == 0.0 {
             return Ok(image);
         }
-        let added = self.added_lightness(&image, workers)?;
+        let added = self.added_lightness(&image, reduction, workers)?;
         image.map_with(&added, workers, change)
     }
 
     /// How much lightness to add to each pixel.
     ///
-    /// Patent condition (ADR-0090): this reads the one image it is given. An image reduced for the preview
-    /// must never be compared or combined with the full-size one here.
+    /// Patent condition (ADR-0090): this reads the one image it is given. An image reduced for the quick
+    /// preview must never be compared or combined with the full-size one. Only the number `reduction` may come
+    /// from that.
     fn added_lightness(
         &self,
         image: &Image<Oklab>,
+        reduction: f32,
         workers: &Workers,
     ) -> Result<Vec<f32>, Abandoned> {
         let width = image.width();
@@ -142,7 +148,9 @@ impl Sharpening {
         })?;
         let mut smoother = vec![0.0; smoothed.len()];
         let mut added = vec![0.0; smoothed.len()];
-        for (scale, step) in self.scales().iter().zip([1, 2, 4, 8, 16]) {
+        let steps = [1, 2, 4, 8, 16].map(|step| reduced_step(step, reduction));
+        for (scale, step) in self.scales().iter().zip(steps) {
+            let Some(step) = step else { continue };
             let smoothing = Smoothing {
                 values: &smoothed,
                 width,
@@ -222,6 +230,18 @@ impl Scale {
         let limited = excess / (1.0 + excess / self.limit);
         (self.strength * limited).copysign(detail)
     }
+}
+
+/// How far apart the pixels that make up a scale are in an image reduced by this factor, if they are `step`
+/// apart at full size. `None` for a scale too fine for the reduced image.
+///
+/// Patent condition (ADR-0090): a scale that a reduced image cannot hold is left out. What it would add is never
+/// taken from the full-size image.
+fn reduced_step(step: usize, reduction: f32) -> Option<usize> {
+    /// The closest that they may be before rounding. Any closer, and two scales could be rounded to the same.
+    const CLOSEST: f32 = 0.75;
+    let reduced = step as f32 / reduction;
+    (reduced >= CLOSEST).then(|| reduced.round() as usize)
 }
 
 /// Smoothing with the kernel `[1, 4, 6, 4, 1] / 16`, down and then across, over values that are `step`
@@ -333,7 +353,7 @@ mod tests {
         image: Image<Oklab>,
         settings: SharpeningSettings,
     ) -> Result<Image<Oklab>, Box<dyn Error>> {
-        Ok(Sharpening::new(1, settings)?.apply(image, &Workers::all())?)
+        Ok(Sharpening::new(1, settings)?.apply(image, 1.0, &Workers::all())?)
     }
 
     /// What the edit must add to each lightness, written out as plainly as possible.
@@ -504,6 +524,54 @@ mod tests {
             let others = strengths.iter().filter(|strength| **strength < 1.75);
             assert_eq!(others.count(), 4);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_reduced_step_leaves_out_what_is_too_fine_and_keeps_scales_apart() {
+        let steps = |reduction| [1, 2, 4, 8, 16].map(|step| reduced_step(step, reduction));
+        assert_eq!(steps(1.0), [1, 2, 4, 8, 16].map(Some));
+        assert_eq!(steps(2.0), [None, Some(1), Some(2), Some(4), Some(8)]);
+        assert_eq!(steps(2.5), [None, Some(1), Some(2), Some(3), Some(6)]);
+        assert_eq!(steps(100.0), [None; 5]);
+        for reduction in (100..3000).map(|hundredths| hundredths as f32 / 100.0) {
+            let kept: Vec<usize> = steps(reduction).into_iter().flatten().collect();
+            assert!(kept.windows(2).all(|pair| pair[0] < pair[1]), "{reduction}");
+            assert!(kept.first().is_none_or(|step| *step > 0), "{reduction}");
+        }
+    }
+
+    #[test]
+    fn test_apply_to_a_reduced_image_matches_coarse_scales_and_leaves_out_fine_ones()
+    -> Result<(), Box<dyn Error>> {
+        // Only the scales after the finest, each with its pixels half as far apart.
+        let wave = |row: usize, column: usize| {
+            let lightness = 0.5 + 0.1 * (row as f32 / 5.0).sin() * (column as f32 / 7.0).cos();
+            [lightness, 0.0, 0.0]
+        };
+        let full = image([128, 128], wave)?;
+        let half = image([64, 64], |row, column| wave(2 * row, 2 * column))?;
+        let settings = SharpeningSettings {
+            detail_size: 2.0,
+            noise_threshold: 0.0,
+            ..SharpeningSettings::default()
+        };
+        let sharpening = Sharpening::new(1, settings)?;
+        let sharp = sharpening.apply(full, 1.0, &Workers::all())?;
+        let quick = sharpening.apply(half.clone(), 2.0, &Workers::all())?;
+        let mut largest = 0.0_f32;
+        for (at, (quick, before)) in quick.pixels().iter().zip(half.pixels()).enumerate() {
+            let (row, column) = (at / 64, at % 64);
+            let same = sharp.pixels()[2 * row * 128 + 2 * column];
+            if (16..48).contains(&row) && (16..48).contains(&column) {
+                assert!((quick[0] - same[0]).abs() < 0.003, "{quick:?}, {same:?}");
+            }
+            largest = largest.max((same[0] - before[0]).abs());
+        }
+        assert!(largest > 0.015, "{largest}");
+        // An image too small for every scale stays as it is.
+        let tiny = sharpening.apply(half.clone(), 100.0, &Workers::all())?;
+        assert_eq!(tiny, half);
         Ok(())
     }
 

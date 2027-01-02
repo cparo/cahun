@@ -8,7 +8,7 @@ use crate::sensor::Turn;
 use crate::workers::Workers;
 
 /// A color space that an [`Image`] can be in, which says what its three numbers mean.
-pub trait ColorSpace {}
+pub trait ColorSpace: Send + Sync {}
 
 /// The camera's own colors after white balance, linear. White is (1, 1, 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,12 @@ pub struct Oklab;
 /// Standard sRGB, with its tone encoding, so not linear. White is (1, 1, 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EncodedSrgb;
+
+/// A color space whose values are proportional to light, so that averaging pixels mixes their light.
+pub trait Linear: ColorSpace {}
+
+impl Linear for LinearCamera {}
+impl Linear for LinearSrgb {}
 
 impl ColorSpace for LinearCamera {}
 impl ColorSpace for LinearSrgb {}
@@ -92,6 +98,20 @@ impl<S: ColorSpace> Image<S> {
     /// The pixels, row by row from the top left.
     pub fn pixels(&self) -> &[[f32; 3]] {
         &self.pixels
+    }
+
+    /// How much memory the pixels take, in bytes.
+    pub fn bytes(&self) -> usize {
+        size_of_val(self.pixels.as_slice())
+    }
+
+    /// A copy of the image, made on several cores.
+    pub(crate) fn copied(&self, workers: &Workers) -> Result<Self, Abandoned> {
+        let mut pixels = vec![[0.0; 3]; self.pixels.len()];
+        workers.share_runs(&mut pixels, |first, run| {
+            run.copy_from_slice(&self.pixels[first..][..run.len()]);
+        })?;
+        Ok(Self::from_complete_rows(self.width, pixels))
     }
 
     /// The image with `change` applied to every pixel, which gives values in the color space `T`.

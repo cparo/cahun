@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
@@ -92,7 +93,7 @@ impl App {
             Message::State(event) => event,
         };
         let next = self.state.handle(event);
-        let due = self.state.due();
+        let due = self.state.due(Instant::now());
         Task::batch(next.into_iter().chain(due).map(|action| self.act(action)))
     }
 
@@ -105,11 +106,12 @@ impl App {
                 Task::perform(self.files.choose_place(&suggested), chosen)
             }
             Action::Read(id, path) => work::read(id, path, &self.files),
-            Action::Develop(id, sensor, state) => work::develop(id, sensor, state),
-            Action::Render(id, revision, stage, chain, switch) => {
-                work::render(id, revision, stage, chain, &switch)
+            Action::Develop(id, work) => work::develop(id, work),
+            Action::MakeQuick(id, ticket, work) => work::quick(id, ticket, work),
+            Action::MakeExact(id, ticket, work, switch) => work::exact(id, ticket, work, &switch),
+            Action::Reduce(id, ticket, image, size, switch) => {
+                work::reduce(id, ticket, image, size, &switch)
             }
-            Action::Reduce(id, image, size) => work::reduce(id, image, size),
             Action::Start(id, raw, state, place) => work::start(id, raw, state, place),
             Action::Save(id, save) => work::save(id, save),
             Action::Quit => return iced::exit(),

@@ -27,20 +27,39 @@ While a control moves, the window must show a quick preview. When an adjustment 
 - The exact preview must run the whole chain at full size, and only then reduce the result to the size shown. Kept
   full-size images may be reused. It should finish within 1 second on the reference machine, an Apple M4 Pro.
 - Moving a control must abandon an exact preview that is not finished.
-- Export must never use an image made for a quick preview.
+- Export must never use an image made for a quick preview. Quick previews must have a type that exporting does not accept.
+- A picture must never replace one of newer edits, nor a quick one an exact one of the same edits. Results for a photo that was
+  closed must be dropped.
+- If a quick preview is still running when the control is released, the last position must get a quick preview too. A typed value
+  gets only an exact one.
+- `editor_ui::previews` must decide what to calculate next, without threads, a clock or drawing.
 
-([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md))
+([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
+[ADR-0134](../adrs/0134-the-newest-edits-are-previewed-next-and-no-older.md))
 
 ## Shortcuts in the quick preview
 
 - **White balance:** the change must be applied to the kept, demosaiced camera colors, before highlights are limited, without
   demosaicing again.
 - **Noise reduction:** there is no shortcut. The last image must stay, with a sign that work is going on, until the next is
-  ready.
-- **Sharpening:** scales finer than the reduced image can hold must be left out, and the others matched to its size. A note
-  beside the controls must suggest judging sharpening at 100%.
+  ready. It must not drop to half size. The same goes for any other setting of the sensor stage without a shortcut.
+- **Sharpening:** scales finer than the reduced image can hold must be left out, and the others matched to its size: the distance
+  over which a scale smooths is divided by the reduction and rounded to whole pixels, and the scale is left out below 0.75
+  pixels. Strengths, thresholds and limits stay the same. The reduced image must never be compared or combined with the full-size
+  one ([Sharpening](editing.md#sharpening)). A note beside the controls must suggest judging sharpening at 100%.
+- **Highlights and sRGB:** highlights may be limited, and colors fitted to sRGB, on the reduced image.
 
-([ADR-0069](../adrs/0069-white-balance-is-previewed-by-re-tinting-and-noise.md))
+([ADR-0069](../adrs/0069-white-balance-is-previewed-by-re-tinting-and-noise.md),
+[ADR-0133](../adrs/0133-a-quick-preview-is-reduced-before-anything-else.md))
+
+## Benchmark
+
+`cargo run --release -p cahun --example preview_times -- PHOTO.RAF` must time the previews of every setting, with the starting chain
+plus sharpening, from a new setting to the picture that the graphics processor gets. It is the test of
+[Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on the reference machine after a
+change that could slow the previews. A new setting must be added to it. Photos used for it must stay out of the repository.
+
+([ADR-0070](../adrs/0070-the-100-ms-rule-allows-an-approximate-preview-and.md))
 
 ## Zoom
 
@@ -65,6 +84,8 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
 ## Memory
 
 The images kept for an open photo must take at most 2 GB. When a long chain would pass that, the reduced images furthest from
-the selected step must be dropped first, and calculated again when needed.
+the selected step must be dropped first, and calculated again when needed. The limit must count the raw values, the sensor stage's
+images, the finished image and the pictures shown as well. What is kept must never change a result.
 
-([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md))
+([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
+[ADR-0134](../adrs/0134-the-newest-edits-are-previewed-next-and-no-older.md))
