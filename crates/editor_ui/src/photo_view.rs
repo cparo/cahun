@@ -11,7 +11,7 @@ use iced::widget::shader::{self, Action, Viewport};
 use iced::{Point, Rectangle, mouse, wgpu, window};
 
 use crate::app::Message;
-use crate::compose_view;
+use crate::compose_view::{self, Hand};
 use crate::photo_texture::{PhotoTexture, stride};
 use crate::picture::{BYTES_PER_PIXEL, Picture};
 use crate::previews::Size;
@@ -28,7 +28,7 @@ const NOTCH: f32 = 60.0;
 /// unsteady click still picks one.
 const DRAG_START: f32 = 5.0;
 
-/// The same before it moves the frame of a compose edit.
+/// The same before it moves the frame of a compose edit, or the protractor.
 const FRAME_DRAG_START: f32 = 3.0;
 
 /// The photo in the area it is given.
@@ -51,6 +51,10 @@ pub enum Hold {
     Press(Grip, Point),
     /// The same once the pointer has moved far enough to drag it.
     Frame(Grip),
+    /// The protractor, pressed here.
+    ProtractorPress(Hand, Point),
+    /// The same once the pointer has moved far enough.
+    Protractor(Hand),
 }
 
 impl PhotoView {
@@ -87,17 +91,25 @@ impl PhotoView {
     /// How the photo lies on the screen.
     fn screen(&self, room: Size, scale: f32) -> compose_view::Screen {
         let ShownPhoto { full, zoom, .. } = self.0;
-        compose_view::Screen {
-            place: zoom.place(full, room),
-            full,
-            scale,
-        }
+        compose_view::Screen::new(&zoom, full, room, scale)
     }
 
     /// Which place of the picture is under the pointer, which is at this place in the window. It can be beside the photo.
     fn picture_place(&self, pointer: Point, bounds: Rectangle) -> [f64; 2] {
         let screen = self.screen(self.room(bounds), self.0.scale);
         screen.picture_place(self.area_pixel(pointer, bounds))
+    }
+
+    /// Where the pointer, which is at this place in the window, is for this part of the protractor, as the events say it. `None` while it is not
+    /// shown.
+    fn protractor_place(&self, hand: Hand, pointer: Point, bounds: Rectangle) -> Option<[f64; 2]> {
+        let screen = self.screen(self.room(bounds), self.0.scale);
+        let at = self.area_pixel(pointer, bounds);
+        let from_pivot = self.0.compose.as_ref()?.beside_pivot(&screen, at)?;
+        Some(match hand {
+            Hand::Turn => from_pivot,
+            Hand::Pivot => screen.picture_place(at),
+        })
     }
 
     /// What of a compose edit's frame a press takes hold of with the pointer at this place in the window.
@@ -109,8 +121,12 @@ impl PhotoView {
 
     /// What a press takes hold of with the pointer at this place in the window.
     fn under(&self, pointer: Point, bounds: Rectangle) -> Under {
-        // While a compose edit is in use, drags are for its frame.
-        if self.0.compose.is_some() {
+        // While a compose edit is in use, drags are for the protractor or the frame.
+        if let Some(compose) = &self.0.compose {
+            let screen = self.screen(self.room(bounds), self.0.scale);
+            if let Some(hand) = compose.hand(&screen, self.area_pixel(pointer, bounds)) {
+                return Under::Protractor(hand);
+            }
             let grip = self.grip(pointer, bounds);
             return grip.map_or(Under::Nothing, Under::Frame);
         }
@@ -137,6 +153,15 @@ fn shape_for(grip: Grip, is_held: bool) -> mouse::Interaction {
         (Some(_), Some(_)) => mouse::Interaction::ResizingDiagonallyUp,
         (None, None) if is_held => mouse::Interaction::Grabbing,
         (None, None) => mouse::Interaction::Grab,
+    }
+}
+
+/// The pointer's shape for this part of the protractor.
+fn shape_of(hand: Hand, is_held: bool) -> mouse::Interaction {
+    match hand {
+        Hand::Turn if is_held => mouse::Interaction::Grabbing,
+        Hand::Turn => mouse::Interaction::Grab,
+        Hand::Pivot => mouse::Interaction::Move,
     }
 }
 
@@ -174,6 +199,7 @@ impl shader::Program<Message> for PhotoView {
                     Under::Place => Some(Hold::Place(at)),
                     Under::Photo => Some(Hold::Photo(at)),
                     Under::Frame(grip) => Some(Hold::Press(grip, at)),
+                    Under::Protractor(hand) => Some(Hold::ProtractorPress(hand, at)),
                     Under::Nothing => None,
                 });
                 // The pointer's shape changes, and the line gets labels.
@@ -203,6 +229,18 @@ impl shader::Program<Message> for PhotoView {
                         let at = self.picture_place(now, bounds);
                         return Some(publish(Event::FrameDragged(at)));
                     }
+                    Hold::ProtractorPress(_, at) if now.distance(at) < FRAME_DRAG_START => {
+                        return None;
+                    }
+                    Hold::ProtractorPress(hand, at) => {
+                        *hold = Hold::Protractor(hand);
+                        let at = self.protractor_place(hand, at, bounds)?;
+                        return Some(publish(Event::ProtractorPressed(hand, at)));
+                    }
+                    Hold::Protractor(hand) => {
+                        let at = self.protractor_place(hand, now, bounds)?;
+                        return Some(publish(Event::ProtractorDragged(hand, at)));
+                    }
                     Hold::Place(at) if now.distance(at) < DRAG_START => return None,
                     Hold::Place(last) | Hold::Photo(last) => last,
                 };
@@ -217,6 +255,11 @@ impl shader::Program<Message> for PhotoView {
                         let at = cursor.land().position();
                         let at = at.map(|at| self.picture_place(at, bounds));
                         return Some(publish(Event::FrameReleased(at)));
+                    }
+                    Hold::Protractor(hand) => {
+                        let at = cursor.land().position();
+                        let at = at.and_then(|at| self.protractor_place(hand, at, bounds));
+                        return Some(publish(Event::ProtractorReleased(hand, at)));
                     }
                     // The picker may have been put away meanwhile.
                     Hold::Place(at) if self.0.is_picking => self.photo_pixel(at, bounds),
@@ -251,6 +294,9 @@ impl shader::Program<Message> for PhotoView {
             Some(Hold::Photo(_)) if self.0.can_move => return mouse::Interaction::Grabbing,
             Some(Hold::Line(_)) => return mouse::Interaction::ResizingHorizontally,
             Some(Hold::Frame(grip) | Hold::Press(grip, _)) => return shape_for(*grip, true),
+            Some(Hold::Protractor(hand) | Hold::ProtractorPress(hand, _)) => {
+                return shape_of(*hand, true);
+            }
             _ => {}
         }
         let under = cursor
@@ -261,6 +307,7 @@ impl shader::Program<Message> for PhotoView {
             Some(Under::Place) => mouse::Interaction::Crosshair,
             Some(Under::Photo) => mouse::Interaction::Grab,
             Some(Under::Frame(grip)) => shape_for(grip, false),
+            Some(Under::Protractor(hand)) => shape_of(hand, false),
             Some(Under::Nothing) | None => mouse::Interaction::None,
         }
     }
@@ -1084,6 +1131,8 @@ mod tests {
                 height: 68,
             }),
             is_proposal: false,
+            pivot: None,
+            is_turning: false,
         }));
         let mut held = None;
         // An unsteady click moves nothing.
@@ -1123,6 +1172,97 @@ mod tests {
         let wheel = mouse::Event::WheelScrolled { delta };
         let scrolled = pass_on(&view, &mut held, wheel, Some((15.0, 50.0)));
         assert!(matches!(scrolled, Some(Event::PhotoScrolled(3.0, 0.0))));
+    }
+
+    #[test]
+    fn test_press_on_the_protractor_moves_the_pivot_or_turns_the_photo() {
+        let bounds = area(10.0, 20.0, 500.0, 500.0);
+        let pass_on = |view: &PhotoView, held: &mut Option<Hold>, event, at: Option<(f32, f32)>| {
+            let cursor = at.map_or(mouse::Cursor::Unavailable, |(x, y)| {
+                mouse::Cursor::Available(Point::new(x, y))
+            });
+            let action = view.update(held, &iced::Event::Mouse(event), bounds, cursor);
+            match action?.into_inner() {
+                (Some(Message::State(event)), ..) => Some(event),
+                _ => None,
+            }
+        };
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+        let position = Point::ORIGIN;
+        let moved = mouse::Event::CursorMoved { position };
+        // Shown 500 x 250 pixels large, from 145 to 395 in the window. The pivot is at (260, 270) there.
+        let mut view = view(&[], Zoom::default());
+        view.0.full = (1000, 500);
+        view.0.compose = Some(Box::new(compose_view::ComposeView {
+            area: Part::whole((1000, 500)).corners(),
+            frame: Some(Part::whole((1000, 500))),
+            is_proposal: false,
+            pivot: Some([500.0, 250.0]),
+            is_turning: false,
+        }));
+        let shape = |view: &PhotoView, held: &Option<Hold>, (x, y)| {
+            let cursor = mouse::Cursor::Available(Point::new(x, y));
+            view.mouse_interaction(held, bounds, cursor)
+        };
+        let mut held = None;
+        for (start, near, far, hand, [from, to]) in [
+            // Inside the ring, by places in the picture.
+            (
+                (260.0, 270.0),
+                (262.0, 271.0),
+                (300.0, 260.0),
+                Hand::Pivot,
+                [[500.0, 250.0], [580.0, 230.0]],
+            ),
+            // Near the edge of the frame, which cannot be dragged now, by the distance from the pivot.
+            (
+                (506.0, 270.0),
+                (506.0, 272.0),
+                (460.0, 470.0),
+                Hand::Turn,
+                [[246.0, 0.0], [200.0, 200.0]],
+            ),
+            // Beside the photo.
+            (
+                (260.0, 50.0),
+                (261.0, 50.0),
+                (20.0, 30.0),
+                Hand::Turn,
+                [[0.0, -220.0], [-240.0, -240.0]],
+            ),
+        ] {
+            // An unsteady click does nothing.
+            assert!(pass_on(&view, &mut held, press, Some(start)).is_none());
+            assert!(pass_on(&view, &mut held, moved, Some(near)).is_none());
+            assert!(pass_on(&view, &mut held, release, Some(near)).is_none());
+            assert!(held.is_none());
+            let (free, taken) = match hand {
+                Hand::Pivot => (mouse::Interaction::Move, mouse::Interaction::Move),
+                Hand::Turn => (mouse::Interaction::Grab, mouse::Interaction::Grabbing),
+            };
+            assert_eq!(shape(&view, &held, start), free);
+            // Once it moves far enough, it counts from where it was pressed.
+            pass_on(&view, &mut held, press, Some(start));
+            let Some(Event::ProtractorPressed(pressed, at)) =
+                pass_on(&view, &mut held, moved, Some(far))
+            else {
+                panic!("not taken");
+            };
+            assert_eq!((pressed, at), (hand, from));
+            let Some(Event::ProtractorDragged(dragged, at)) =
+                pass_on(&view, &mut held, moved, Some(far))
+            else {
+                panic!("not dragged");
+            };
+            assert_eq!((dragged, at), (hand, to));
+            assert_eq!(shape(&view, &held, far), taken);
+            let released = pass_on(&view, &mut held, release, None);
+            assert!(
+                matches!(released, Some(Event::ProtractorReleased(released, None)) if released == hand)
+            );
+            assert!(held.is_none());
+        }
     }
 
     #[test]

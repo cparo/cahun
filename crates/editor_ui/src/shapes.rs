@@ -1,4 +1,4 @@
-//! Draws lines, round knobs and rectangles with Cahun's own code for the graphics processor. iced's own way to draw lines
+//! Draws lines, circles, round knobs and rectangles with Cahun's own code for the graphics processor. iced's own way to draw lines
 //! needs crates that nothing else here does (ADR-0126).
 
 use iced::widget::shader::{self, Viewport};
@@ -9,10 +9,10 @@ use crate::photo_view::{render_pipeline, shader_with_srgb};
 /// A place in logical pixels to the right of and below the top left corner of what is drawn.
 pub type Place = (f32, f32);
 
-/// A line with round ends, or with a radius of zero a rectangle between two opposite corners.
+/// A line with round ends, a circle, or with a radius of zero a rectangle between two opposite corners.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
-    /// One end, or a corner.
+    /// One end, the middle of a circle, or a corner.
     pub from: Place,
     /// The other end, or the opposite corner.
     pub to: Place,
@@ -20,11 +20,13 @@ pub struct Shape {
     pub color: Color,
     /// Half the width of the line.
     pub radius: f32,
+    /// The radius of the circle that the line makes. It is zero for a straight one.
+    pub ring: f32,
 }
 
 impl Shape {
     /// How many numbers the graphics processor gets for it.
-    const NUMBERS: usize = 9;
+    const NUMBERS: usize = 10;
 
     /// A rectangle between two opposite corners.
     pub fn rectangle(from: Place, to: Place, color: Color) -> Self {
@@ -38,6 +40,15 @@ impl Shape {
             to,
             color,
             radius,
+            ring: 0.0,
+        }
+    }
+
+    /// A circle around this place, drawn with a line that is twice `radius` wide.
+    pub fn circle(middle: Place, ring: f32, radius: f32, color: Color) -> Self {
+        Self {
+            ring,
+            ..Self::line(middle, middle, radius, color)
         }
     }
 
@@ -54,6 +65,7 @@ impl Shape {
             blue,
             opacity,
             self.radius,
+            self.ring,
         ]
     }
 }
@@ -142,7 +154,7 @@ impl shader::Pipeline for Pipeline {
                 count: None,
             }],
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x2];
         let shape = wgpu::VertexBufferLayout {
             array_stride: (Shape::NUMBERS * size_of::<f32>()) as u64,
             step_mode: wgpu::VertexStepMode::Instance,

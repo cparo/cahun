@@ -6,6 +6,7 @@
 //! - A ratio, swapping the sides and a quarter turn start from the stored one. So going back and forth between two ratios does not make
 //!   the frame smaller each time, although only a smaller one may fit meanwhile.
 //! - Another angle leaves the stored one as it is, so that the frame is back with the angle.
+//! - Turning the photo around a pivot moves the center of the stored one over the photo (`pivot`).
 //!
 //! An edit that waits for its frame has a proposal, which counts as the frame that is seen. Whatever changes the edit places it.
 
@@ -18,6 +19,8 @@ use crate::part::Part;
 use crate::route::Route;
 use crate::sensor::AspectRatio;
 use crate::turning::{Angle, Pose};
+
+mod pivot;
 
 /// Angles that come from a quarter turn are rounded to this part of a degree, since 95.3 - 90 is not quite 5.3 for a computer.
 const ANGLE_PARTS: f64 = 10_000.0;
@@ -102,11 +105,20 @@ impl Placing {
     /// ([`EditChain::opened`]). That picture can have been made for an angle that the edit had a moment ago. `None` if it is not one of
     /// this edit.
     pub fn frame_in(&self, shown: &Frame) -> Option<Frame> {
+        self.frame_for(shown, |angle| self.edit.with_angle(angle))
+    }
+
+    /// The same where `turned` gives the edit at the angle that the picture was made for.
+    fn frame_for(
+        &self,
+        shown: &Frame,
+        turned: impl FnOnce(f32) -> Result<Compose, EditError>,
+    ) -> Option<Frame> {
         let angle = shown.opened_angle()?;
         if opened(&self.before, angle) != *shown {
             return None;
         }
-        let edit = self.edit.with_angle(angle).ok()?;
+        let edit = turned(angle).ok()?;
         let frames = [self.with(edit).frame(), self.frame()];
         // If no frame fits, the edit does not turn the photo, whatever its angle is.
         let mut frames = frames.into_iter();
@@ -203,16 +215,7 @@ impl Placing {
 
     /// The edit with the photo and the frame on it turned by 90° more, clockwise or else counterclockwise.
     pub fn quarter_turned(&self, clockwise: bool) -> Compose {
-        let quarter = if clockwise { 90.0 } else { -90.0 };
-        let angle = f64::from(self.edit.angle()) + quarter;
-        let angle = if angle > 180.0 {
-            angle - 360.0
-        } else if angle < -180.0 {
-            angle + 360.0
-        } else {
-            angle
-        };
-        let angle = ((angle * ANGLE_PARTS).round() / ANGLE_PARTS) as f32;
+        let angle = self.angle_after(if clockwise { 90.0 } else { -90.0 });
         let accepted = self.accepted();
         // Always in range.
         let edit = accepted.with_angle(angle).unwrap_or(accepted);
@@ -236,6 +239,19 @@ impl Placing {
         } else {
             edit.with_placed(turned(self.base()))
         }
+    }
+
+    /// The edit's angle after turning the photo by this many degrees more, at most half a turn.
+    fn angle_after(&self, degrees: f64) -> f32 {
+        let angle = f64::from(self.edit.angle()) + degrees;
+        let angle = if angle > 180.0 {
+            angle - 360.0
+        } else if angle < -180.0 {
+            angle + 360.0
+        } else {
+            angle
+        };
+        ((angle * ANGLE_PARTS).round() / ANGLE_PARTS) as f32
     }
 
     /// What a ratio, a swap and a quarter turn start from: the frame that the user placed. Without one, it is the frame as shot, as
@@ -554,11 +570,11 @@ mod tests {
     use crate::compose::{ChosenRatio, Guide};
     use crate::edit::Edit;
 
-    type Tested = Result<(), Box<dyn Error>>;
+    pub(super) type Tested = Result<(), Box<dyn Error>>;
 
-    const PHOTO: (usize, usize) = (6000, 4000);
+    pub(super) const PHOTO: (usize, usize) = (6000, 4000);
 
-    fn framing(photo: (usize, usize)) -> Framing {
+    pub(super) fn framing(photo: (usize, usize)) -> Framing {
         let ratio = AspectRatio {
             width: 3,
             height: 2,
@@ -567,7 +583,7 @@ mod tests {
     }
 
     /// A single edit in a photo with this size.
-    fn alone(edit: Compose, photo: (usize, usize)) -> Result<Placing, Box<dyn Error>> {
+    pub(super) fn alone(edit: Compose, photo: (usize, usize)) -> Result<Placing, Box<dyn Error>> {
         let edits = vec![Edit::new(EditKind::Compose(edit))];
         let placing = Placing::new(&EditChain { edits }, 0, &framing(photo));
         Ok(placing.ok_or("no compose edit")?)
@@ -577,12 +593,12 @@ mod tests {
         Ok(Ratio::Of(ChosenRatio::parse(text).ok_or("no ratio")?))
     }
 
-    fn placed(center: [f64; 2], size: [f64; 2]) -> Result<Compose, Box<dyn Error>> {
+    pub(super) fn placed(center: [f64; 2], size: [f64; 2]) -> Result<Compose, Box<dyn Error>> {
         Ok(Compose::default().with_placed(Some(Placed::new(center, size)?)))
     }
 
     /// Numbers that look random, and are the same each time.
-    struct Dice(u64);
+    pub(super) struct Dice(pub(super) u64);
 
     impl Dice {
         fn below(&mut self, end: u64) -> u64 {
@@ -592,7 +608,7 @@ mod tests {
         }
 
         /// One between these.
-        fn between(&mut self, low: f64, high: f64) -> f64 {
+        pub(super) fn between(&mut self, low: f64, high: f64) -> f64 {
             low + (high - low) * self.below(1_000_001) as f64 / 1e6
         }
     }
@@ -615,7 +631,7 @@ mod tests {
     };
 
     /// Whether all corners of the frame are in the area, which is not upright in general.
-    fn is_inside(placing: &Placing) -> bool {
+    pub(super) fn is_inside(placing: &Placing) -> bool {
         let frame = placing.frame();
         let area = placing.before.part();
         let across = area.left as f64 - 1e-6..=area.right() as f64 + 1e-6;
@@ -645,7 +661,7 @@ mod tests {
             for _ in 0..120 {
                 let at = dice.below(chain.edits.len() as u64) as usize;
                 let placing = Placing::new(&chain, at, &framing).ok_or("no compose edit")?;
-                let edit = match dice.below(8) {
+                let edit = match dice.below(10) {
                     0..3 => {
                         let far = photo.0.max(photo.1) as f64 * [0.1, 1.5][dice.below(2) as usize];
                         let offset = [dice.between(-far, far), dice.between(-far, far)];
@@ -656,6 +672,12 @@ mod tests {
                     5 => placing
                         .with_angle((dice.between(-180.0, 180.0) * 10.0) as i32 as f32 / 10.0)?,
                     6 => placing.quarter_turned(dice.below(2) == 0),
+                    7 | 8 => {
+                        let far = photo.0.max(photo.1) as f64;
+                        let mut place = || [dice.between(-far, far), dice.between(-far, far)];
+                        let (pivot, from, to) = (placing.nearest(place()), place(), place());
+                        placing.turned_by(pivot, from, to).unwrap_or(placing.edit)
+                    }
                     _ => placing.accepted(),
                 };
                 // What a project would be refused for.

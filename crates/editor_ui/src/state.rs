@@ -18,7 +18,7 @@ use editor_core::state::{State as PhotoState, Step};
 use editor_core::white_balance::Light;
 use editor_core::workers::{AbandonSwitch, RightOfWay, Workers};
 
-use crate::compose_view::ComposeView;
+use crate::compose_view::{ComposeView, Hand};
 use crate::curve_pointer::Place;
 use crate::editing::{Editing, Save};
 use crate::exporting::{ExportPanel, Exporting};
@@ -189,6 +189,15 @@ pub enum Event {
     FrameDragged([f64; 2]),
     /// It was let go there, or else outside the window, where it has no place.
     FrameReleased(Option<[f64; 2]>),
+    /// The user wants the protractor, or no longer.
+    StraighteningToggled,
+    /// The pointer took hold of this part of the protractor: to turn the photo, at this place in pixels of the screen from the pivot, or to
+    /// move the pivot, at this place in pixels of the picture shown.
+    ProtractorPressed(Hand, [f64; 2]),
+    /// It was moved there, and may have left the picture.
+    ProtractorDragged(Hand, [f64; 2]),
+    /// It was let go there, or else outside the window, where it has no place.
+    ProtractorReleased(Hand, Option<[f64; 2]>),
     /// The user wants the frame that is proposed.
     FrameUsed,
     /// The user chose this ratio for the frame.
@@ -654,6 +663,7 @@ impl State {
                 if self.editing_mut().is_some_and(Editing::cancel_drag)
                     || self.editing_mut().is_some_and(Editing::cancel_curve)
                     || self.editing_mut().is_some_and(Editing::cancel_frame)
+                    || self.editing_mut().is_some_and(Editing::cancel_protractor)
                     || self.menu.take().is_some()
                 {
                     return None;
@@ -888,8 +898,11 @@ impl State {
             Event::AdjustmentFinished => {
                 self.keep_export_settings();
                 let editing = self.editing_mut()?;
-                // A key that ends the movement of a slider does not let go of a curve or a frame.
-                if !editing.is_holding_curve() && !editing.is_holding_frame() {
+                // A key that ends the movement of a slider does not let go of what the pointer holds.
+                if !editing.is_holding_curve()
+                    && !editing.is_holding_frame()
+                    && !editing.is_holding_protractor()
+                {
                     editing.finish();
                 }
             }
@@ -951,6 +964,23 @@ impl State {
                     editing.drag_frame(at);
                 }
                 editing.drop_frame();
+            }
+            Event::StraighteningToggled => self.change(Editing::toggle_straightening)?,
+            Event::ProtractorPressed(hand, at) => {
+                let at = self.protractor_place(hand, at)?;
+                self.editing_mut()?.press_protractor(hand, at);
+            }
+            Event::ProtractorDragged(hand, at) => {
+                let at = self.protractor_place(hand, at)?;
+                self.editing_mut()?.drag_protractor(hand, at);
+            }
+            Event::ProtractorReleased(hand, at) => {
+                let at = at.and_then(|at| self.protractor_place(hand, at));
+                let editing = self.editing_mut()?;
+                if let Some(at) = at {
+                    editing.drag_protractor(hand, at);
+                }
+                editing.drop_protractor();
             }
             Event::FrameUsed => self.change(Editing::use_frame)?,
             Event::RatioChosen(ratio) => self.change(|editing| editing.choose_ratio(ratio))?,
@@ -1213,8 +1243,16 @@ impl State {
         let room = physical_room(self.room, self.scale);
         let photo = self.photo.as_mut()?;
         let frame = photo.developed.as_ref()?.shown_frame();
-        change(photo.zoom_mut(&frame), full_size(frame), room);
+        change(photo.zoom_mut(&frame)?, full_size(frame), room);
         Some(())
+    }
+
+    /// The place that the pointer has for this part of the protractor: from the pivot, or for the pivot itself in the photo.
+    fn protractor_place(&self, hand: Hand, at: [f64; 2]) -> Option<[f64; 2]> {
+        match hand {
+            Hand::Turn => Some(at),
+            Hand::Pivot => self.photo.as_ref()?.photo_place(at),
+        }
     }
 
     /// The pointer was pressed this far into the visible part of the strip: selects the step there, and takes hold of
@@ -1580,7 +1618,7 @@ impl State {
             let pictures: Vec<_> = pictures
                 .filter(|sides| sides.right.frame() == frame)
                 .collect();
-            let (full, zoom) = (full_size(frame), photo.zoom_of(&frame));
+            let (full, zoom) = (full_size(frame), photo.shown_zoom(&frame));
             let room = physical_room(self.room, self.scale);
             let can_move = zoom.can_move(full, room);
             let wipe = developed.previews.is_wipe_shown().then_some(photo.wipe);
@@ -1612,7 +1650,7 @@ impl State {
     pub fn zoom_level(&self) -> Option<Level> {
         let photo = self.photo.as_ref()?;
         let frame = photo.developed.as_ref()?.shown_frame();
-        Some(photo.zoom_of(&frame).level())
+        Some(photo.shown_zoom(&frame).level())
     }
 
     /// Whether the photo shown stays behind its edits for so long that the user needs a sign of it.
@@ -1817,7 +1855,21 @@ impl Photo {
         let (left, look) = (self.left_look(), self.look());
         let selected = self.file.selected();
         let frame = look.frame(&self.framing());
-        let zoom = self.zoom_of(&frame);
+        if let Some(shown) = self.developed.as_ref().map(Developed::shown_frame) {
+            self.hold_while_turning(&shown, &frame, room);
+        }
+        let zoom = self.wanted_zoom(&frame);
+        // That of the image to make, which can have another frame than the last.
+        let full = full_size(frame);
+        let newest = self.developed.as_ref().and_then(|developed| {
+            let newest = &developed.previews.pictures().last()?.right;
+            Some((newest.frame(), newest.photo()))
+        });
+        let is_waiting = newest.is_some_and(|(shown, size)| {
+            let view = zoom.view(full, room, None);
+            let wanted = view.map_or(size, |view| view.size);
+            self.is_waiting_for((&shown, size), &frame, wanted)
+        });
         let Some(developed) = &mut self.developed else {
             return Vec::new();
         };
@@ -1825,11 +1877,10 @@ impl Photo {
             PhotoFile::Raw(_) => false,
             PhotoFile::Project(editing) => editing.is_moving(),
         };
-        // That of the image to make, which can have another frame than the last.
-        let full = full_size(frame);
-        // With and without the frame of a compose edit, or at another angle of one, the photo lies elsewhere.
+        // With and without the frame of a compose edit, or at another angle of one, the photo lies elsewhere. After a
+        // turn, it can also get another size.
         let shown = developed.shown_frame();
-        let is_urgent = shown != frame && (shown.is_open() || frame.is_open());
+        let is_urgent = is_waiting || shown != frame && (shown.is_open() || frame.is_open());
         let line = left.as_ref().and_then(|_| {
             let line = self.wipe.line(&zoom.place(full, room), room)?;
             Some(line.x)
@@ -2476,6 +2527,7 @@ pub(crate) mod tests {
     mod previews;
     mod projects;
     mod sensor_stage;
+    mod straightening;
     mod strip;
     mod tone_curve;
     mod wipe;

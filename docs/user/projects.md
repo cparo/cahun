@@ -46,7 +46,7 @@ the steps, but not change them.
 ## Undo
 
 **Undo** (Cmd+Z) takes back your last change, and **Redo** (Shift+Cmd+Z) makes it again. Both are also in the **Edit** menu. Each
-change counts as one: a slider, or a point of a tone curve or a [frame](#compose), moved and let go, a number or ratio entered, a ratio chosen, the photo turned by 90°, a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project),
+change counts as one: a slider, or a point of a tone curve or a [frame](#compose), moved and let go, a number or ratio entered, a ratio chosen, the photo turned by 90° or with the [protractor](#straightening), a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project),
 or an edit added, moved, removed, or turned on or off. Cahun selects the step that changes.
 
 - You can go back to how the photo was when you opened it. Once you close it, its earlier changes can no longer be undone.
@@ -82,11 +82,14 @@ back. To see the photo cut to its frame, select another step.
   - **1:1**, **5:4**, **4:3**, **3:2** or **16:9**. If the frame stands upright, the menu has **4:5** and so on instead.
 - **Another ratio** – type two whole numbers from 1 to 10,000, such as 7:5, and press Return. Neither can be more than 100 times the other.
 - **Swap landscape and portrait** – makes a lying frame stand, and a standing one lie.
+- **Straighten** – shows a protractor to [turn the photo](#straightening) with.
 - **90° left** and **90° right** – turn the photo together with its frame.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | **Angle** | -180 – 180° | 0° | How far the photo is turned. Positive numbers turn it clockwise. The slider moves in steps of 0.1°, and the field takes finer numbers. |
+
+While the slider moves, a fine red grid shows, to compare level and upright lines with.
 
 - No corner of the image can be empty. If the frame does not fit in the turned photo, it moves, and gets smaller only if it must. Cahun remembers the
   frame as you placed it, so it comes back when you set the angle back to 0. If you drag the frame after turning, the new one counts.
@@ -95,6 +98,24 @@ back. To see the photo cut to its frame, select another step.
 - If there are several compose edits, each has its frame inside the one before. The photo is then shown without the later ones.
 - **Use This Frame** – only there if the ratio came from a [preset](presets.md#compose) and has no frame yet. Cahun then proposes one with dashed edges.
   The photo keeps its frame as shot until you press this button or change the proposal. If you select another step instead, nothing changes.
+
+### Straightening
+
+Press **Straighten** to turn the photo with the pointer. A red cross with a ring around it, the protractor, shows over the photo. The ring has a mark
+every 5°. The frame cannot be dragged meanwhile.
+
+- **Turning the photo** – drag outside the ring, as if you held the photo there. It turns around the middle of the cross, and stops where you let
+  go. The further from the cross you drag, the finer you can turn. The frame stays where it is on the screen, and moves or gets smaller only if it would
+  leave the photo.
+- **Moving the cross** – drag inside the ring, for example to put the cross on the horizon. This does not change the photo.
+
+To level a horizon, put the cross on it at one side of the photo. Then drag from where the horizon is at the other side until it lies on the cross's level line.
+
+- **Angle** turns the photo around the cross too while the protractor shows. The number is there if you want to go back to 0°.
+- Press Escape before you let go to leave everything as it was.
+- At **Fit**, the photo keeps its size while you turn it, and is fitted into the window again once you let go.
+- When zoomed in, scroll until you see the cross before you turn. The photo cannot be scrolled or zoomed while you turn it.
+- Press **Straighten** again to drag the frame. Selecting another step hides the protractor too. The next time, the cross starts in the middle of the frame.
 
 ## Exposure
 

@@ -81,7 +81,8 @@ The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel mu
 - The graphics processor must get only the visible part, and when the photo moves, only what comes into view.
 - Each picture must say which part of the photo it has, and must be drawn only there. Where a quick preview does not reach, the last exact
   one must show.
-- Zooming must keep the middle of the view in place. The view must not go past the photo's edges, and a side that fits must be centered.
+- Zooming must keep the middle of the view in place. The view must not go past the photo's edges, and a side that fits must be centered, except
+  while the photo is [turned](compose.md#straightening).
 - The level must be chosen in a menu whose name shows it, and with Cmd+0 for fit, Cmd+1 for 100%, and Cmd+plus and Cmd+minus for the next level
   up and down. The photo must move by dragging and scrolling.
 - `editor_ui::zoom` must decide where the photo is, without drawing.
@@ -113,7 +114,7 @@ its angle, and with every later edit except compose edits (`EditChain::opened`).
 - That chain must not hold the frame, so that moving the frame calculates nothing again. An export must never use it.
 - Inside the frame, the pixels must be exactly those of the finished image, unless a later compose edit changes them.
 - The frame drawn over a picture must be the one for the angle that the picture was made with.
-- When the picture shown has another angle, or compose comes into use or is left, a quick preview must be made even though no control moves.
+- When the picture shown has another angle, or another size than the one to show after a [turn](compose.md#straightening), or compose comes into use or is left, a quick preview must be made even though no control moves.
 - The strip's pictures must be made of the same chain and drawn cut to the frame after their step. Where the picture was made for another angle, they must
   be cut to that of the selected edit until the next exact preview. They must have twice the width and height, unless the chain has more than 100 edits.
 

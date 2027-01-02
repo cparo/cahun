@@ -21,8 +21,10 @@ use crate::strip::Drag;
 
 mod compose;
 mod curve;
+mod straighten;
 
 use compose::HeldFrame;
+use straighten::Straightening;
 
 /// What the user types something into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,8 @@ pub struct Editing {
     hold: Option<Hold>,
     /// What it holds of the frame of a compose edit, if anything.
     frame: Option<HeldFrame>,
+    /// The protractor, and what turns the photo.
+    straightening: Straightening,
     /// The edit that the pointer holds in the strip, if any.
     drag: Option<Drag>,
     /// The finished changes.
@@ -117,6 +121,7 @@ impl Editing {
             point: None,
             hold: None,
             frame: None,
+            straightening: Straightening::default(),
             drag: None,
             history: History::default(),
             project,
@@ -177,6 +182,7 @@ impl Editing {
     fn go_to(&mut self, step: Step) {
         if step != self.selected {
             self.point = None;
+            self.straightening = Straightening::default();
         }
         self.selected = step;
         if step != Step::SensorStage {
@@ -267,8 +273,10 @@ impl Editing {
     pub fn move_number(&mut self, number: Number, place: f32) {
         self.leave_others(Field::Number(number));
         self.clear_typed();
-        let shown = self.shown();
-        let moved = number.move_to(&mut self.state, self.selected, shown, place);
+        let moved = self.set_number(number, true, |editing| {
+            let shown = editing.shown();
+            number.move_to(&mut editing.state, editing.selected, shown, place)
+        });
         self.is_moving |= moved.is_some();
     }
 
@@ -308,8 +316,11 @@ impl Editing {
     fn set_typed(&mut self, field: Field, text: &str) -> Option<()> {
         match field {
             Field::Number(number) => {
-                let (shown, value) = (self.shown(), parse_number(text)?);
-                number.set(&mut self.state, self.selected, shown, value)
+                let value = parse_number(text)?;
+                self.set_number(number, false, |editing| {
+                    let shown = editing.shown();
+                    number.set(&mut editing.state, editing.selected, shown, value)
+                })
             }
             Field::Ratio => self.set_ratio(text),
         }
@@ -320,6 +331,7 @@ impl Editing {
         self.is_moving = false;
         self.hold = None;
         self.frame = None;
+        self.straightening.let_go();
         if self.state != self.finished {
             let from = Look::from(&self.finished);
             self.history.add(from, self.selected, self.selected);
@@ -335,6 +347,7 @@ impl Editing {
         self.drag = None;
         self.hold = None;
         self.frame = None;
+        self.straightening.let_go();
     }
 
     /// Changes the chain as one step that can be undone. `before` is the step to select once it is undone. `change`
@@ -375,8 +388,9 @@ impl Editing {
     pub fn remove_edit(&mut self) {
         if let (Step::Edit(at), Some(_)) = (self.selected, self.selected_edit()) {
             self.settle();
-            // The next edit can be a tone curve too, and has the same place then.
+            // The next edit can be of the same kind, and has the same place then.
             self.point = None;
+            self.straightening = Straightening::default();
             self.change_chain(self.selected, |chain| {
                 chain.edits.remove(at);
                 let last = chain.edits.len().checked_sub(1);
@@ -526,8 +540,13 @@ impl Editing {
     /// Goes back or forth in the history.
     fn step_through(&mut self, go: impl FnOnce(&mut History, &mut State) -> Option<Step>) {
         let count = self.curve().map(|curve| curve.points().len());
+        let edits = self.state.chain.edits.len();
         if let Some(step) = go(&mut self.history, &mut self.state) {
             self.go_to(step);
+            if self.state.chain.edits.len() != edits || self.placing().is_none() {
+                // Another edit can have the same place now.
+                self.straightening = Straightening::default();
+            }
             self.keep_point_if(count);
             self.finished_changed();
         }
@@ -543,6 +562,7 @@ impl Editing {
         // They were about another curve and another white balance, even if the same step is selected.
         self.point = None;
         self.picker = None;
+        self.straightening = Straightening::default();
     }
 
     /// Exports the photo with these settings from now on. They are saved like an adjustment, but are no step to undo.

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use editor_core::placing::Grip;
 use iced::Color;
 
+use crate::compose_view::Hand;
 use crate::previews::Size;
 use crate::shapes::Shape;
 use crate::zoom::Place;
@@ -181,6 +182,8 @@ pub enum Under {
     Photo,
     /// This part of a compose edit's frame.
     Frame(Grip),
+    /// The protractor.
+    Protractor(Hand),
     /// Nothing.
     Nothing,
 }

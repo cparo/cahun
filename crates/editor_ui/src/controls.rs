@@ -11,7 +11,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill, Left, Right};
 
 use crate::app::Message;
-use crate::compose_controls::{proposal, quarter_turns, ratio};
+use crate::compose_controls::{proposal, quarter_turns, ratio, straighten};
 use crate::curve_changes::{allow_falling, is_between, join_handles};
 use crate::curve_pointer::{MARGIN, STOP, WIDGET};
 use crate::curve_view::CurveView;
@@ -62,6 +62,8 @@ pub fn controls<'a>(
         EditKind::Sharpening(_) => {
             Some("Judge sharpening at 100% zoom. At other sizes, the finest detail does not show.")
         }
+        // The protractor takes the drags, and has a note of its own.
+        EditKind::Compose(_) if editing.is_straightening() => None,
         EditKind::Compose(_) => Some(
             "Drag the frame to move it, and its edges and corners to change its size. Nothing outside it is lost. Select \
              another step to see the photo cut to it.",
@@ -74,7 +76,8 @@ pub fn controls<'a>(
         let controls = column![proposal(placing), ratio(editing, placing)];
         controls.spacing(16)
     });
-    let turns = placing.as_ref().map(|_| quarter_turns());
+    let turns =
+        (placing.as_ref()).map(|_| column![straighten(editing), quarter_turns()].spacing(16));
     let remove = button("Remove edit")
         .style(button::secondary)
         .on_press(Message::State(Event::EditRemoved));

@@ -23,6 +23,7 @@ use editor_core::state::{State, Step};
 use editor_core::white_balance::Light;
 use editor_core::workers::{RightOfWay, Workers};
 
+use crate::compose_view::picture_place;
 use crate::curve_changes::Side;
 use crate::curve_pointer::{Hold, STOP, handle_place, place};
 use crate::error::MeasureError;
@@ -31,7 +32,7 @@ use crate::picture::Picture;
 use crate::previews::{Job, Previews, Sides, Size, View, Wanted};
 use crate::rendering::{ExactWork, LeftWork, Look, QuickWork};
 use crate::wipe::Wipe;
-use crate::zoom::{Level, Zoom};
+use crate::zoom::{Anchor, Level, Zoom};
 
 /// How long the previews took that follow one setting.
 #[derive(Debug, Clone)]
@@ -69,6 +70,8 @@ enum Control {
     Slider(Number),
     /// The pointer, which drags this part of the tone curve's second point up by up to a stop.
     Curve(Part),
+    /// The pointer, which turns the photo with the protractor around a pivot beside the middle of the frame.
+    Protractor,
     /// A switch, which does not move.
     Switch(fn(&mut State, bool) -> Result<(), EditError>),
 }
@@ -88,7 +91,7 @@ const fn slider(name: &'static str, step: Step, number: Number) -> Setting {
 }
 
 /// Every setting that changes how a photo looks.
-const SETTINGS: [Setting; 13] = [
+const SETTINGS: [Setting; 14] = [
     slider("Exposure", EXPOSURE, Number::Exposure),
     Setting {
         name: "Tone curve: a point",
@@ -102,6 +105,11 @@ const SETTINGS: [Setting; 13] = [
     },
     slider("Tone curve: chroma", CURVE, Number::Chroma),
     slider("Compose: angle", COMPOSE, Number::Angle),
+    Setting {
+        name: "Compose: the protractor",
+        step: COMPOSE,
+        control: Control::Protractor,
+    },
     slider("Sharpening: amount", SHARPENING, Number::SharpeningAmount),
     slider("Sharpening: detail size", SHARPENING, Number::DetailSize),
     slider(
@@ -153,6 +161,7 @@ impl Setting {
             Control::Curve(part) => {
                 drag_curve(state, self.step, part, share).ok_or(MeasureError::NoPreview)
             }
+            Control::Protractor => turn(state, shown, share).ok_or(MeasureError::NoPreview),
             Control::Switch(set) => Ok(set(state, step % 2 == 1)?),
         }
     }
@@ -176,6 +185,27 @@ fn drag_curve(state: &mut State, step: Step, part: Part, share: f32) -> Option<(
     hold.moved_to((from.0, from.1 - STOP))?;
     let curve = hold.moved_to((from.0, from.1 - share * STOP))?;
     numbers::set_curve(state, step, curve)
+}
+
+/// The pivot of the protractor in a photo of this size: a third of the way from its top left corner.
+fn pivot((width, height): (usize, usize)) -> [f64; 2] {
+    [width as f64 / 3.0, height as f64 / 3.0]
+}
+
+/// Turns the photo around that pivot by this share of a quarter turn, as the pointer does it in the window.
+fn turn(state: &mut State, shown: Shown, share: f32) -> Option<()> {
+    let (framing, Step::Edit(at)) = (shown.framing?, COMPOSE) else {
+        return None;
+    };
+    let placing = Placing::new(&state.chain, at, &framing)?;
+    let (sin, cos) = (f64::from(share) * std::f64::consts::FRAC_PI_2).sin_cos();
+    let edit = placing.turned_by(
+        pivot(framing.size()),
+        [300.0, 0.0],
+        [300.0 * cos, 300.0 * sin],
+    );
+    state.chain.edits.get_mut(at)?.kind = EditKind::Compose(edit?);
+    Some(())
 }
 
 /// Measures the previews of a photo that has the chain it opens with, sharpening and another exposure edit, for a photo area of this width and
@@ -382,7 +412,14 @@ fn time_setting(
         Ok(Look::from(&state))
     });
     let mut next = || looks.next().ok_or(MeasureError::NoPreview)?;
-    let mut window = Measured::open(sensor, next()?, setting.step, shown.clone())?;
+    let opened = next()?;
+    let mut window = Measured::open(sensor, opened.clone(), setting.step, shown.clone())?;
+    if setting.step == COMPOSE {
+        let size = Framing::of(sensor).size();
+        let middle = [size.0 as f64 / 2.0, size.1 as f64 / 2.0];
+        let is_around = matches!(setting.control, Control::Protractor);
+        window.hold(&opened, if is_around { pivot(size) } else { middle });
+    }
     let mut first = None;
     let (mut quick, mut half) = (Vec::new(), Vec::new());
     if setting.moves() {
@@ -417,6 +454,8 @@ struct Measured {
     previews: Previews<Look, Arc<Picture>>,
     selected: Step,
     shown: Shows,
+    /// What keeps this place of the photo where it is during movements.
+    held: Option<(Anchor, [f64; 2])>,
 }
 
 impl Measured {
@@ -441,15 +480,34 @@ impl Measured {
             previews: Previews::new(finished.look),
             selected,
             shown,
+            held: None,
         })
     }
 
-    /// What is visible of the photo with this look. It is in the middle, as for a photo that was just opened.
-    fn view(&self, look: &Look) -> Option<View> {
+    /// From now on, this place of the photo stays during movements where it is with this look, as while the photo is turned.
+    fn hold(&mut self, look: &Look, place: [f64; 2]) {
+        let frame = look.frame(self.stage.framing());
+        let (zoom, full) = self.zoom(look);
+        let anchor = zoom.anchor(picture_place(&frame, place), full, self.shown.area);
+        self.held = Some((anchor, place));
+    }
+
+    /// The photo in the middle, as for one that was just opened, and its full size with this look.
+    fn zoom(&self, look: &Look) -> (Zoom, Size) {
         let (width, height) = look.frame(self.stage.framing()).size();
-        let (full, area) = ((width as u32, height as u32), self.shown.area);
+        let full = (width as u32, height as u32);
         let mut zoom = Zoom::default();
-        zoom.zoom_to(self.shown.level, full, area);
+        zoom.zoom_to(self.shown.level, full, self.shown.area);
+        (zoom, full)
+    }
+
+    /// What is visible of the photo with this look.
+    fn view(&self, look: &Look, is_moving: bool) -> Option<View> {
+        let ((mut zoom, full), area) = (self.zoom(look), self.shown.area);
+        if let Some((anchor, place)) = self.held.filter(|_| is_moving) {
+            let frame = look.frame(self.stage.framing());
+            zoom = zoom.held_by(anchor, picture_place(&frame, place));
+        }
         let line = Wipe::default().line(&zoom.place(full, area), area);
         let line = line.filter(|_| self.left_look(look).is_some());
         zoom.view(full, area, line.map(|line| line.x))
@@ -470,7 +528,7 @@ impl Measured {
             is_moving,
             is_urgent: false,
             is_costly: !self.stage.suits(&look.sensor_stage),
-            view: self.view(look),
+            view: self.view(look, is_moving),
             is_full_size: self.shown.level.is_full_size(),
         };
         self.previews.next(wanted, Instant::now())
