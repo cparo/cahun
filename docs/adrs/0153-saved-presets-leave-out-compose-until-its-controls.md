@@ -1,6 +1,6 @@
 # ADR-0153 — Saved presets leave out compose until its controls exist
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0163
 - **Decided by:** agent, unratified
 - **Date:** 2027-01-02
 - **Issue:** #125

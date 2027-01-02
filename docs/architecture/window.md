@@ -156,7 +156,10 @@ files only to a Cahun that runs from its [app bundle](releases.md#app-bundle).
 The strip must show the sensor stage first, then every edit in the order it is applied, from left to right.
 
 - Each step must show only its name and a picture of the image as it is after that step, plus the marks below.
-- An edit that needs the user's input must be highlighted, and a button must step from one to the next.
+- An edit that needs the user's input (`Edit::need`) must have a mark with words on its picture, which must be readable on every picture and beside the signs of a selected and of a
+  skipped step. A skipped edit must have none. The strip must not ask what kind of edit it is.
+- While there is such an edit, a button beside the strip must select the next one after the selected step in the order of the chain, and after the last the
+  first, and scroll to it. It must do no more than [selecting a step](#undo) does, and must not change the size of the photo's area.
 - A [skipped edit](editing.md#skipped-edits) must stay in its place, dimmed and marked "Skipped".
 - The user must be able to move an edit by dragging it. The sensor stage cannot be moved or removed.
 - Adding is offered at the end of the strip, where the new edit goes. Removing an edit needs no confirmation.
@@ -166,7 +169,8 @@ The strip must show the sensor stage first, then every edit in the order it is a
 - The strip's pictures must be drawn with Cahun's own GPU code.
 
 ([ADR-0059](../adrs/0059-the-window-shows-the-edit-chain-as-a-strip-of.md),
-[ADR-0135](../adrs/0135-the-strip-s-pictures-are-averaged-before-colors.md))
+[ADR-0135](../adrs/0135-the-strip-s-pictures-are-averaged-before-colors.md),
+[ADR-0164](../adrs/0164-an-edit-that-needs-input-has-a-mark-on-its-picture.md))
 
 ## Wipe
 

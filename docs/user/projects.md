@@ -40,6 +40,8 @@ the steps, but not change them.
   scroll. Press Escape before you let go to leave it where it was. The sensor stage always stays first.
 - **Enabled** (default on), beside the photo – turn it off to see the photo without the selected edit. The edit stays in the strip, marked
   **Skipped**, and keeps its settings.
+- **Next edit that needs input**, at the right of the strip – selects the next edit that waits for you, and starts again from the left after the last one. It is there only
+  while such an edit is marked **Needs input**, as one from a [preset](presets.md#placing-frames-for-a-preset) can be. Pressing it changes nothing in the photo.
 - **Remove edit**, beside the photo – removes the selected edit. So does the Delete key, except while you type in a field or a
   [point of a tone curve](#tone-curve) is selected.
 
@@ -97,7 +99,7 @@ While the slider moves, a fine red grid shows, to compare level and upright line
 - While a compose edit is selected, the photo starts at **Fit**. You can [zoom in](README.md#zoom-menu), and scroll to move around. When you select
   another step, the zoom you had before is back.
 - If there are several compose edits, each has its frame inside the one before. The photo is then shown without the later ones.
-- **Use This Frame** – only there if the ratio came from a [preset](presets.md#compose) and has no frame yet. Cahun then proposes one with dashed edges.
+- **Use This Frame** – only there if the ratio came from a [preset](presets.md#placing-frames-for-a-preset) and has no frame yet. Cahun then proposes one with dashed edges.
   The photo keeps its frame as shot until you press this button or change the proposal. If you select another step instead, nothing changes.
 
 ### Straightening

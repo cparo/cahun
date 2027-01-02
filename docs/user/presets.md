@@ -73,7 +73,7 @@ The folder is `~/Library/Application Support/Cahun/Presets`, in case you want to
 Choose **Apply Preset…** in the **File** menu, and then a preset. It replaces every edit in the project, the settings of its sensor stage and
 its export settings. Cahun also remembers it for the next raw file.
 
-If the preset has no [compose](#compose) edit, the project keeps its own, and so the photo its frame.
+If the preset has no [compose](#compose) edit, the project keeps its own, and so the photo its frame. If it has one, that replaces yours, also with the ratio **As shot**.
 
 **Undo** brings back the edits and the sensor stage in one step. The export settings stay as the preset set them.
 
@@ -83,12 +83,25 @@ To use a look on other photos, choose **Save Preset…** in the **File** menu wh
 [the presets folder](#the-presets-folder), and adds `.toml` to the name if it is missing. Saved there, the preset appears in the list. You can save it anywhere else too.
 
 - The preset holds every edit, the settings of the sensor stage and the export settings. [Skipped edits](projects.md#the-strip) are left out.
-- [Compose](#compose) edits are left out too for now. Each photo that gets the preset keeps its own frame.
+- Of a [compose](#compose) edit, the preset holds the ratio and the guide, but not the angle or the frame. With the ratio **As shot**, each photo gets the frame set in its
+  camera. With any other, [you place the frame](#placing-frames-for-a-preset) on each photo.
+- To save a look without a ratio, turn the compose edit off first, and on again afterwards. Each project that gets the preset then keeps its own frame.
 - The white balance stays as shot, so that each photo keeps its own, unless you set numbers or picked a gray place. Then those numbers are saved.
 - The project does not change, and the next raw file still opens with the preset you used last.
 
 If there is a file with that name already, the system asks whether to replace it. If that file has comments, or may have some, Cahun asks as well,
 since they will be lost: choose **Replace Preset**, or **Cancel** to keep the file.
+
+### Placing frames for a preset
+
+If a preset has a ratio other than as shot, the photo keeps its frame as shot at first. In [the strip](projects.md#the-strip), the compose edit is marked
+**Needs input**. In a project:
+
+1. Press **Next edit that needs input**, at the right of the strip. It selects the edit, and a dashed frame shows over the photo.
+2. Press **Use This Frame**, or [change the frame](projects.md#compose) first. The mark goes away.
+3. If the button is still there, another edit needs you. Press it again.
+
+A ratio lies or stands as the photo does, so 2:3 from a portrait photo becomes 3:2 on a landscape one. **Swap landscape and portrait** turns it.
 
 ### Presets with mistakes
 
@@ -139,8 +152,8 @@ guide = "golden ratio"
   - `"as shot"` – the frame that was set in the camera. Without one, that is the full image.
   - `"full image"` – everything that the sensor recorded.
   - `"free"`, or two numbers such as `"1:1"`, `"5:4"`, `"4:3"`, `"3:2"`, `"16:9"` or `"7:5"`. Each is a whole number from 1 to 10,000, and neither
-    can be more than 100 times the other. A photo taken upright gets `"2:3"` for `"3:2"`. You have to place such a frame on
-    each photo: [start a project](projects.md#starting-a-project), and select its [compose edit](projects.md#compose). Until then the photo keeps its
+    can be more than 100 times the other. A photo taken upright gets `"2:3"` for `"3:2"`. You have to
+    [place such a frame](#placing-frames-for-a-preset) on each photo. Until then the photo keeps its
     frame as shot, and `cahun develop` says so in a line that starts with `Warning:`.
 - **guide** (default `"golden ratio"`) – lines to help you compose: `"none"`, `"center lines"`, `"thirds"`, `"golden ratio"` or `"diagonals"`. See
   [Guides](projects.md#guides).

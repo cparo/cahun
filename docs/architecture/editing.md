@@ -150,7 +150,7 @@ depends on where things are in the image, such as composing, healing, cloning, d
 - A preset holds a positioned edit with its reusable settings only, such as a compose edit's ratio or a
   tool's size, and never where it was applied.
 - In the window, a photo opened with a preset must show the whole chain, with the edits that need the
-  user's input highlighted.
+  user's input [marked](window.md#strip).
 - The command line applies the sensor stage settings, global edits and as-shot compose edits only.
 
 ([ADR-0026](../adrs/0026-presets-keep-global-edits-whole-and-positioned.md),
