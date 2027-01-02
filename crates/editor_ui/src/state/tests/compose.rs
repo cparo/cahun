@@ -301,10 +301,14 @@ fn test_apply_keeps_the_compose_edit_of_the_project() -> Result<(), Box<dyn StdE
     // A preset with one of its own replaces it, and the ratio follows the photo.
     apply_edits(&mut state, vec![compose("2:3")?, brighter.clone()])?;
     assert_eq!(edits(&state)?, [compose("3:2")?, brighter.clone()]);
-    // A project without one gets that of the camera, as a new one does.
+    // A project without one gets that of the camera, as a new one does, with the guide last used.
     select(&mut state, 1)?;
     state.handle(Event::EditRemoved);
     apply_edits(&mut state, vec![brighter.clone()])?;
+    let EditKind::Compose(camera) = as_shot.kind else {
+        return Err("no compose edit".into());
+    };
+    let as_shot = Edit::new(EditKind::Compose(camera.with_guide(Guide::None)));
     assert_eq!(edits(&state)?, [brighter.clone(), as_shot]);
     assert_eq!(framed(&state)?, ((8, 8), SQUARE));
     // Nothing is added to a photo that was not cropped.

@@ -7,7 +7,7 @@ use editor_core::sensor::FilterLayout;
 use editor_core::state::State;
 use editor_core::tone_curve::{CurvePoint, Position};
 
-use crate::compose::write_compose;
+use crate::compose::{write_compose, write_guide};
 use crate::preset::{FORMAT_VERSION, Layout};
 use crate::text::{list, number, string};
 
@@ -71,6 +71,10 @@ fn write(state: &State, layout: &FilterLayout, file: Layout) -> String {
         state.export.jpeg.quality.get(),
         string(state.export.jpeg.chroma_subsampling.name()),
     ));
+    // It belongs to one photo, and so is never in a preset.
+    if let (Layout::Project, Some(guide)) = (file, state.last_guide) {
+        out.push_str(&format!("\n[last_guide]\n{}", write_guide(guide)));
+    }
     let edits = state.chain.edits.iter();
     let edits = edits.filter(|edit| file == Layout::Project || goes_in_preset(edit));
     out.extend(edits.map(|edit| write_edit(edit, file)));
@@ -223,6 +227,11 @@ pub mod tests {
                     chroma_subsampling: ChromaSubsampling::Ratio422,
                 },
             },
+            last_guide: Some(Guide::GoldenRatio(Some(Spiral {
+                quadrant: Quadrant::LowerLeft,
+                direction: Direction::Counterclockwise,
+                stretched: true,
+            }))),
         })
     }
 
@@ -287,6 +296,40 @@ pub mod tests {
             lines[index] = line.replacen(name, "x", 1);
             assert!(read(&lines.join("\n")).is_err(), "{line}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_state_reads_the_last_guide_and_a_preset_refuses_it() -> Result<(), Box<dyn Error>>
+    {
+        let text =
+            "[last_guide]\nguide = \"golden ratio\"\nspiral = { quadrant = \"upper right\" }\n";
+        let spiral = Spiral {
+            quadrant: Quadrant::UpperRight,
+            ..Spiral::default()
+        };
+        let expected = Some(Guide::GoldenRatio(Some(spiral)));
+        assert_eq!(read(text)?.last_guide, expected);
+        assert_eq!(read("")?.last_guide, None);
+        assert!(!write_state(&State::default(), &x_trans()?).contains("last_guide"));
+        for wrong in [
+            "[last_guide]\nguide = \"fourths\"\n",
+            "[last_guide]\nguide = \"thirds\"\nspiral = {}\n",
+            "[last_guide]\nguide = \"thirds\"\nangle = 1\n",
+            "last_guide = \"thirds\"\n",
+        ] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
+        let preset = format!("format_version = 1\n{text}");
+        let preset = parse_state(preset.as_bytes(), Layout::Preset);
+        let Err(PresetError::Mistakes(found)) = preset else {
+            return Err(format!("{preset:?}").into());
+        };
+        let found: Vec<String> = found.iter().map(ToString::to_string).collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].contains("\"last_guide\" is not allowed here, as it belongs to one photo")
+        );
         Ok(())
     }
 

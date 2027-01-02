@@ -170,7 +170,7 @@ impl State {
             // That is all it takes to use it there. A raw file's preset is used once it has a project or an export.
             PhotoFile::Project(editing) => {
                 self.presets.used(Some(preset.file.path));
-                (preset.state).applied_over(&editing.state().chain, &framing)
+                (preset.state).applied_over(editing.state(), &framing)
             }
         };
         self.give(&state);

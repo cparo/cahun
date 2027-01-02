@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use editor_core::compose::Ratio;
+use editor_core::compose::{Guide, Ratio};
 use editor_core::develop::{SensorStage, Warning};
 use editor_core::export::{ChromaSubsampling, ExportFormat};
 use editor_core::frame::{Frame, Framing};
@@ -206,6 +206,8 @@ pub enum Event {
     RatioTyped(String),
     /// The user wants a lying frame to stand, or a standing one to lie.
     RatioSwapped,
+    /// The user chose this guide to be drawn over the frame.
+    GuideChosen(Guide),
     /// The user wants the photo turned by 90 degrees, clockwise if this is true.
     QuarterTurned(bool),
     /// The user turned the selected edit on or off.
@@ -986,6 +988,7 @@ impl State {
             Event::RatioChosen(ratio) => self.change(|editing| editing.choose_ratio(ratio))?,
             Event::RatioTyped(text) => self.editing_mut()?.type_ratio(text),
             Event::RatioSwapped => self.change(Editing::swap_ratio)?,
+            Event::GuideChosen(guide) => self.change(|editing| editing.choose_guide(guide))?,
             Event::QuarterTurned(clockwise) => {
                 self.change(|editing| editing.turn_quarter(clockwise))?;
             }
@@ -2522,6 +2525,7 @@ pub(crate) mod tests {
     mod compose;
     mod composing;
     mod exporting;
+    mod guides;
     mod preset_saving;
     mod presets;
     mod previews;

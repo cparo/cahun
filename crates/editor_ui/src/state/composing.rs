@@ -204,6 +204,7 @@ impl Photo {
             area: area.map(|[x, y]| [x - left, y - top]),
             frame: shown.part_of(&frame).filter(|_| is_applied),
             is_proposal: placing.is_proposal(),
+            guide: placing.edit().guide(),
             pivot: editing.pivot().map(|pivot| picture_place(shown, pivot)),
             is_turning: editing.is_turning(),
         })

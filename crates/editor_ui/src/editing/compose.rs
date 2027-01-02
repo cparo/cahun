@@ -1,7 +1,7 @@
 //! Changing the compose edit that is in use, as the pointer, the menu, the field and the buttons ask for it. What becomes of its
 //! frame is for `editor_core::placing` to say.
 
-use editor_core::compose::{ChosenRatio, Compose, Ratio};
+use editor_core::compose::{ChosenRatio, Compose, Guide, Ratio};
 use editor_core::placing::{Grip, Placing};
 use editor_core::state::Step;
 
@@ -92,6 +92,19 @@ impl Editing {
     /// Makes a lying frame stand, or a standing one lie.
     pub fn swap_ratio(&mut self) {
         self.change_compose(Placing::swapped);
+    }
+
+    /// Shows this guide, which is then the last one used on the photo. That does not change the image, so a frame that is only proposed
+    /// stays so.
+    pub fn choose_guide(&mut self, guide: Guide) {
+        self.settle();
+        let placing = self.placing();
+        let edit = placing.map(|placing| *placing.edit());
+        if let Some(edit) = edit.filter(|edit| edit.guide() != guide) {
+            self.show_compose(edit.with_guide(guide));
+            self.state.last_guide = Some(guide);
+            self.finish();
+        }
     }
 
     /// Turns the photo and its frame by 90 degrees.

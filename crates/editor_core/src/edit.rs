@@ -3,7 +3,7 @@
 //! An edit of a new kind gets a module with its settings, versions and processing, and a place in
 //! [`EditKind`].
 
-use crate::compose::{Compose, Ratio};
+use crate::compose::{Compose, Guide, Ratio};
 use crate::error::Abandoned;
 use crate::exposure::Exposure;
 use crate::frame::{Frame, Framed, Framing};
@@ -11,7 +11,7 @@ use crate::image::{Image, Oklab};
 use crate::placing::Placing;
 use crate::route::Route;
 use crate::sharpening::Sharpening;
-use crate::state::Step;
+use crate::state::{State, Step};
 use crate::tone_curve::ToneCurve;
 use crate::turning::Turning;
 use crate::workers::Workers;
@@ -88,6 +88,14 @@ impl EditKind {
         matches!(self, Self::Compose(_))
     }
 
+    /// The guide that is drawn while the edit is in use. `None` if this kind of edit has none.
+    pub fn guide(&self) -> Option<Guide> {
+        match self {
+            Self::Exposure(_) | Self::ToneCurve(_) | Self::Sharpening(_) => None,
+            Self::Compose(compose) => Some(compose.guide()),
+        }
+    }
+
     /// Whether the settings are such that the edit gives every image back as it was, to the bit, and with its frame.
     fn changes_nothing(&self) -> bool {
         match self {
@@ -161,6 +169,24 @@ impl EditChain {
         self.edits.iter().any(|edit| edit.kind.sets_frame())
     }
 
+    /// The guide of the last compose edit, skipped ones included. `None` if there is no such edit.
+    pub(crate) fn guide(&self) -> Option<Guide> {
+        let mut edits = self.edits.iter().rev();
+        edits.find_map(|edit| edit.kind.guide())
+    }
+
+    /// The chain without any guide. It gives the same image, so chains that differ in nothing but their guides are the same
+    /// without them.
+    pub fn without_guides(&self) -> Self {
+        let mut chain = self.clone();
+        for edit in &mut chain.edits {
+            if let EditKind::Compose(compose) = &mut edit.kind {
+                *compose = compose.with_guide(Guide::None);
+            }
+        }
+        chain
+    }
+
     /// The frame after every enabled edit, of a photo with this framing.
     pub fn frame(&self, framing: &Framing) -> Frame {
         self.route(framing, Frame::whole(framing.size())).last()
@@ -229,19 +255,20 @@ impl EditChain {
     }
 
     /// The chain of a preset or a start, made to suit a photo with this framing. A ratio follows the photo's
-    /// orientation. If it has no compose edit, those of `own` are added at the end, as far as there is room. If there is none
-    /// either and the photo was cropped in the camera, one that is as shot is added.
-    pub(crate) fn suited_to(mut self, framing: &Framing, own: &Self) -> Self {
+    /// orientation. If it has no compose edit, those of the photo's state `own` are added at the end, as far as there is room. If there is
+    /// none either and the photo was cropped in the camera, one that is as shot is added, with the guide last used on the photo.
+    pub(crate) fn suited_to(mut self, framing: &Framing, own: &State) -> Self {
         for edit in &mut self.edits {
             if let EditKind::Compose(compose) = &mut edit.kind {
                 *compose = compose.suited_to(framing);
             }
         }
         if !self.has_compose() {
-            let own = own.edits.iter().filter(|edit| edit.kind.sets_frame());
-            let mut added: Vec<Edit> = own.cloned().collect();
+            let edits = own.chain.edits.iter();
+            let mut added: Vec<Edit> = edits.filter(|e| e.kind.sets_frame()).cloned().collect();
             if added.is_empty() && framing.is_cropped() {
-                added.push(Edit::new(EditKind::Compose(Compose::default())));
+                let compose = Compose::default().with_guide(own.next_guide());
+                added.push(Edit::new(EditKind::Compose(compose)));
             }
             // One edit more than allowed would make a project that cannot be opened.
             added.truncate(Self::MAX_EDITS.saturating_sub(self.edits.len()));
@@ -685,7 +712,7 @@ mod tests {
         let (cropped, plain) = (((60, 40), true), ((40, 40), false));
         for (size, is_cropped) in [cropped, plain] {
             let framing = Framing::new(size, SQUARE);
-            let none = EditChain::default();
+            let none = State::default();
             let suited = |edits| EditChain { edits }.suited_to(&framing, &none).edits;
             let mut with = vec![exposure(1.0)?];
             if is_cropped {
@@ -713,8 +740,11 @@ mod tests {
             enabled: false,
             ..compose("5:4")?
         };
-        let own = EditChain {
-            edits: vec![skipped.clone(), exposure(2.0)?, compose("2:3")?],
+        let edits = vec![skipped.clone(), exposure(2.0)?, compose("2:3")?];
+        let own = State {
+            chain: EditChain { edits },
+            last_guide: Some(Guide::Thirds),
+            ..State::default()
         };
         let suited = |edits| EditChain { edits }.suited_to(&framing, &own).edits;
         // They stay as they are, whatever the photo's orientation.
@@ -724,6 +754,28 @@ mod tests {
         assert_eq!(suited(vec![compose("2:3")?]), [compose("3:2")?]);
         let most = vec![exposure(1.0)?; EditChain::MAX_EDITS - 1];
         assert_eq!(suited(most).len(), EditChain::MAX_EDITS);
+        // One that is added as shot gets the guide last used on the photo.
+        let own = State {
+            last_guide: Some(Guide::Thirds),
+            ..State::default()
+        };
+        let suited = EditChain::default().suited_to(&framing, &own);
+        assert_eq!(suited.guide(), Some(Guide::Thirds));
+        Ok(())
+    }
+
+    #[test]
+    fn test_without_guides_makes_chains_equal_that_differ_in_them() -> Result<(), Box<dyn Error>> {
+        let chain = |guide| -> Result<EditChain, Box<dyn Error>> {
+            let compose = Compose::default().with_angle(3.0)?.with_guide(guide);
+            let compose = Edit::new(EditKind::Compose(compose));
+            let edits = vec![compose.clone(), exposure(1.0)?, compose];
+            Ok(EditChain { edits })
+        };
+        let (one, other) = (chain(Guide::Thirds)?, chain(Guide::Diagonals)?);
+        assert_ne!(one, other);
+        assert_eq!(one.without_guides(), other.without_guides());
+        assert_eq!(one.without_guides(), chain(Guide::None)?);
         Ok(())
     }
 }

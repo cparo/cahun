@@ -11,7 +11,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill, Left, Right};
 
 use crate::app::Message;
-use crate::compose_controls::{proposal, quarter_turns, ratio, straighten};
+use crate::compose_controls::{guide, proposal, quarter_turns, ratio, straighten};
 use crate::curve_changes::{allow_falling, is_between, join_handles};
 use crate::curve_pointer::{MARGIN, STOP, WIDGET};
 use crate::curve_view::CurveView;
@@ -78,12 +78,18 @@ pub fn controls<'a>(
     });
     let turns =
         (placing.as_ref()).map(|_| column![straighten(editing), quarter_turns()].spacing(16));
+    let guide = edit.kind.guide().map(guide);
     let remove = button("Remove edit")
         .style(button::secondary)
         .on_press(Message::State(Event::EditRemoved));
     let controls = column![text(kinds::name(&edit.kind)).size(18), enabled];
     let controls = controls.push(grid).push(frame).extend(numbers);
-    let controls = controls.push(turns).push(falling).push(note).push(remove);
+    let controls = controls
+        .push(turns)
+        .push(guide)
+        .push(falling)
+        .push(note)
+        .push(remove);
     panel(controls.spacing(16))
 }
 

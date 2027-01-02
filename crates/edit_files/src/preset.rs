@@ -24,7 +24,7 @@ use editor_core::white_balance::ChosenLight;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
-use crate::compose::{PHOTO_SETTINGS, read_compose};
+use crate::compose::{PHOTO_SETTINGS, read_compose, read_guide};
 use crate::curve::read_tone_curve;
 use crate::error::{Mistake, PresetError};
 use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
@@ -55,6 +55,7 @@ impl From<Preset> for State {
             sensor_stage: preset.sensor_stage,
             chain: preset.chain,
             export: preset.export,
+            last_guide: None,
         }
     }
 }
@@ -129,6 +130,9 @@ const EDITS: &[EditFormat] = &[
     },
 ];
 
+/// Why a preset may not have what only one photo has.
+const PHOTO_ONLY: &str = "as it belongs to one photo and a preset is for any";
+
 /// Which file the settings are in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
@@ -137,6 +141,9 @@ pub enum Layout {
     /// The state in a project, whose format version is elsewhere. Each edit says whether it is enabled.
     Project,
 }
+
+/// The table with the guide last used on a photo. Only a project has it.
+const LAST_GUIDE: &str = "last_guide";
 
 /// Every demosaicing method: its name, and each of its versions.
 const DEMOSAICING: &[(&str, &[(u32, Demosaicing)])] =
@@ -191,6 +198,8 @@ fn check(contents: &[u8]) -> Result<CheckedPreset, PresetError> {
         sensor_stage,
         chain,
         export,
+        // A preset that has one is faulty.
+        last_guide: _,
     } = state;
     let preset = Preset {
         sensor_stage,
@@ -283,6 +292,16 @@ fn read_file(
     state.export.jpeg = read_table(&mut table, mistakes, "jpeg_export", read_jpeg_settings);
     // It has no settings yet, but what does not belong there is still a mistake.
     read_table(&mut table, mistakes, "tiff_export", |_, _| ());
+    match layout {
+        Layout::Preset => table.refuse(mistakes, &[LAST_GUIDE], PHOTO_ONLY),
+        Layout::Project => {
+            state.last_guide = whole_or_default(mistakes, |mistakes| {
+                read_table(&mut table, mistakes, LAST_GUIDE, |table, mistakes| {
+                    Some(read_guide(table, mistakes))
+                })
+            });
+        }
+    }
     if let Some(value) = table.get("edit") {
         match value.get_ref() {
             DeValue::Array(edits) if edits.len() > MAX_EDITS => {
@@ -557,8 +576,7 @@ fn read_edit(
     let version = table.version(mistakes, format.versions)?;
     let enabled = layout == Layout::Preset || table.switch(mistakes, "enabled", true);
     if layout == Layout::Preset {
-        let reason = "as it belongs to one photo and a preset is for any";
-        table.refuse(mistakes, format.photo_settings, reason);
+        table.refuse(mistakes, format.photo_settings, PHOTO_ONLY);
     }
     let before = mistakes.count();
     let read = (format.read)(&mut table, mistakes, version, layout);

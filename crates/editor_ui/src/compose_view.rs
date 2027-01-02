@@ -1,9 +1,10 @@
-//! What lies over the photo while a compose edit is in use: its frame, a shade over what is beyond it, and the protractor. This is where they
+//! What lies over the photo while a compose edit is in use: its frame, a shade over what is beyond it, its guide and the protractor. This is where they
 //! are, and what of the frame a press takes hold of. Nothing here puts anything on the screen, so that all of it can be tested
 //! without a window.
 //!
 //! Unless it says otherwise, places are in physical pixels from the top left corner of the photo's area, as in `zoom`.
 
+use editor_core::compose::Guide;
 use editor_core::frame::Frame;
 use editor_core::part::Part;
 use editor_core::placing::{End, Grip};
@@ -13,6 +14,7 @@ use crate::previews::Size;
 use crate::shapes::Shape;
 use crate::zoom::Zoom;
 
+mod guides;
 mod protractor;
 
 pub use protractor::Hand;
@@ -39,6 +41,9 @@ const LIGHT: Color = Color::from_rgb(0.95, 0.95, 0.95);
 /// Beside them, so that they stand out from a bright photo.
 const DARK: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.7);
 
+/// The guides, the grid and the protractor: fully saturated red (`docs/architecture/compose.md` "Compose overlays").
+const RED: Color = Color::from_rgb(1.0, 0.0, 0.0);
+
 /// What lies over the photo beyond the frame.
 const SHADE: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.6);
 
@@ -55,6 +60,8 @@ pub struct ComposeView {
     pub frame: Option<Part>,
     /// Whether the frame is not placed yet.
     pub is_proposal: bool,
+    /// The lines inside the frame that help to place it.
+    pub guide: Guide,
     /// The pivot, in the middle of the protractor. `None` while straightening is off.
     pub pivot: Option<[f64; 2]>,
     /// Whether the angle is changing, so that the fine grid shows.
@@ -185,6 +192,7 @@ impl ComposeView {
         shapes.extend(drawing.beside(area, surround));
         let pivot = self.pivot.map(|pivot| screen.of(pivot));
         if let Some(frame) = frame {
+            shapes.extend(drawing.guide(frame, self.guide));
             if self.is_turning {
                 shapes.extend(drawing.grid(frame, pivot));
             }
@@ -397,6 +405,7 @@ mod tests {
             area: Part::whole((2000, 1000)).corners(),
             frame: Some(frame),
             is_proposal: false,
+            guide: Guide::None,
             pivot: None,
             is_turning: false,
         }

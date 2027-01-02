@@ -2,9 +2,9 @@
 
 use std::fmt;
 
-use editor_core::compose::{ChosenRatio, Ratio};
+use editor_core::compose::{ChosenRatio, Direction, Guide, Quadrant, Ratio, Spiral};
 use editor_core::placing::Placing;
-use iced::widget::{button, column, pick_list, row, text, text_input};
+use iced::widget::{button, column, pick_list, row, text, text_input, toggler};
 use iced::{Center, Element, Fill};
 
 use crate::app::Message;
@@ -14,6 +14,9 @@ use crate::state::Event;
 
 /// What tells the field of the ratio from the others in the window.
 pub const RATIO_FIELD: &str = "ratio";
+
+/// The width of a menu.
+const MENU_WIDTH: f32 = 170.0;
 
 /// The ratios of two numbers that the menu offers, lying.
 const COMMON: [(u32, u32); 5] = [(1, 1), (5, 4), (4, 3), (3, 2), (16, 9)];
@@ -33,6 +36,52 @@ impl fmt::Display for Choice {
     }
 }
 
+/// One of several settings, with the words that a menu shows for it.
+#[derive(Debug, Clone, Copy)]
+struct Named<T> {
+    words: &'static str,
+    value: T,
+}
+
+impl<T: PartialEq> PartialEq for Named<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl<T> fmt::Display for Named<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.words)
+    }
+}
+
+const fn named<T>(words: &'static str, value: T) -> Named<T> {
+    Named { words, value }
+}
+
+/// Every guide, without a spiral.
+const GUIDES: [Named<Guide>; 5] = [
+    named("None", Guide::None),
+    named("Center lines", Guide::CenterLines),
+    named("Thirds", Guide::Thirds),
+    named("Golden ratio", Guide::GoldenRatio(None)),
+    named("Diagonals", Guide::Diagonals),
+];
+
+/// Where the center of a spiral can lie.
+const QUADRANTS: [Named<Quadrant>; 4] = [
+    named("Upper left", Quadrant::UpperLeft),
+    named("Upper right", Quadrant::UpperRight),
+    named("Lower left", Quadrant::LowerLeft),
+    named("Lower right", Quadrant::LowerRight),
+];
+
+/// How a spiral can wind inward.
+const DIRECTIONS: [Named<Direction>; 2] = [
+    named("Clockwise", Direction::Clockwise),
+    named("Counterclockwise", Direction::Counterclockwise),
+];
+
 /// What the menu offers for this edit. The ratios of two numbers stand if its frame does.
 fn choices(placing: &Placing) -> Vec<Choice> {
     let (width, height) = placing.frame().size();
@@ -46,6 +95,80 @@ fn choices(placing: &Placing) -> Vec<Choice> {
     });
     let others = [Ratio::AsShot, Ratio::Free, Ratio::FullImage];
     others.into_iter().chain(common).map(Choice).collect()
+}
+
+/// A menu with words before it.
+fn line<'a>(words: &'a str, control: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let words = text(words).width(Fill);
+    row![words, control.into()]
+        .spacing(8)
+        .align_y(Center)
+        .into()
+}
+
+/// A menu with these choices, of which `chosen` is the one now. `guide` gives the guide with another one.
+fn menu<'a, T: Copy + PartialEq + 'a>(
+    words: &'a str,
+    choices: &'a [Named<T>],
+    chosen: T,
+    guide: impl Fn(T) -> Guide + 'a,
+) -> Element<'a, Message> {
+    let chosen = choices.iter().find(|choice| choice.value == chosen);
+    let menu = pick_list(choices, chosen.copied(), move |choice| {
+        Message::State(Event::GuideChosen(guide(choice.value)))
+    });
+    line(words, menu.width(MENU_WIDTH))
+}
+
+/// The menu for the guide, and the settings of the spiral if the guide is the one that can have it.
+pub fn guide<'a>(chosen: Guide) -> Element<'a, Message> {
+    let (without, spiral) = match chosen {
+        Guide::GoldenRatio(spiral) => (Guide::GoldenRatio(None), Some(spiral)),
+        other => (other, None),
+    };
+    let of_guide = menu("Guide", &GUIDES, without, move |guide| match guide {
+        // Choosing it again does not take the spiral away.
+        Guide::GoldenRatio(_) => Guide::GoldenRatio(spiral.flatten()),
+        other => other,
+    });
+    let of_spiral = spiral.map(|spiral| {
+        let switch = toggler(spiral.is_some())
+            .label("Golden spiral")
+            .on_toggle(|is_on| {
+                let spiral = is_on.then(Spiral::default);
+                Message::State(Event::GuideChosen(Guide::GoldenRatio(spiral)))
+            });
+        column![switch, spiral.map(spiral_settings)].spacing(8)
+    });
+    column![of_guide, of_spiral].spacing(8).into()
+}
+
+/// The settings of a spiral that is shown.
+fn spiral_settings<'a>(spiral: Spiral) -> Element<'a, Message> {
+    let with = |spiral| Guide::GoldenRatio(Some(spiral));
+    let quadrant = menu("Center", &QUADRANTS, spiral.quadrant, move |quadrant| {
+        with(Spiral { quadrant, ..spiral })
+    });
+    let direction = menu(
+        "Winds inward",
+        &DIRECTIONS,
+        spiral.direction,
+        move |direction| {
+            with(Spiral {
+                direction,
+                ..spiral
+            })
+        },
+    );
+    let stretched = toggler(spiral.stretched)
+        .label("Stretch to fill the frame")
+        .on_toggle(move |stretched| {
+            Message::State(Event::GuideChosen(with(Spiral {
+                stretched,
+                ..spiral
+            })))
+        });
+    column![quadrant, direction, stretched].spacing(8).into()
 }
 
 fn press(words: &str, event: Event) -> button::Button<'_, Message> {
@@ -81,13 +204,9 @@ pub fn ratio<'a>(editing: &'a Editing, placing: &Placing) -> Element<'a, Message
     let swap = button("Swap landscape and portrait")
         .style(button::secondary)
         .on_press_maybe(can_swap.then_some(Message::State(Event::RatioSwapped)));
-    let line = |words, control: Element<'a, Message>| {
-        let words = text(words).width(Fill);
-        row![words, control].spacing(8).align_y(Center)
-    };
     column![
-        line("Ratio", menu.width(150).into()),
-        line("Another ratio", field.into()),
+        line("Ratio", menu.width(MENU_WIDTH)),
+        line("Another ratio", field),
         editing.ratio_problem().map(text),
         swap,
     ]

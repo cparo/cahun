@@ -126,7 +126,7 @@ mod tests {
     use std::error::Error;
 
     use edit_files::Project;
-    use editor_core::compose::{Compose, Placed};
+    use editor_core::compose::{Compose, Direction, Guide, Placed, Quadrant, Spiral};
     use editor_core::develop::LeftOut;
     use editor_core::edit::{Edit, EditKind};
     use editor_core::export::{ChromaSubsampling, ExportFormat, JpegQuality};
@@ -450,13 +450,24 @@ mod tests {
 
     /// A TIFF file of a made-up photo with these compose edits, each as its angle, center and size, before sharpening.
     fn composed(edits: &[(f32, [f64; 2], [f64; 2])]) -> Result<Vec<u8>, Box<dyn Error>> {
+        composed_with(edits, Guide::None)
+    }
+
+    /// The same with this guide in every edit, which is also the one last used.
+    fn composed_with(
+        edits: &[(f32, [f64; 2], [f64; 2])],
+        guide: Guide,
+    ) -> Result<Vec<u8>, Box<dyn Error>> {
         let folder = TemporaryFolder::new()?;
         let file = |name: &str| folder.path().join(name);
         let (raw, project, output) = (file("a.raf"), file("a.cahun"), file("a"));
         std::fs::write(&raw, test_files::raw::raf())?;
-        let mut state = State::starting(0.72);
+        let mut state = State {
+            last_guide: Some(guide),
+            ..State::starting(0.72)
+        };
         for (angle, center, size) in edits {
-            let compose = Compose::default().with_angle(*angle)?;
+            let compose = Compose::default().with_guide(guide).with_angle(*angle)?;
             let compose = compose.with_placed(Some(Placed::new(*center, *size)?));
             let compose = EditKind::Compose(compose);
             state.chain.edits.push(Edit::new(compose));
@@ -487,6 +498,28 @@ mod tests {
         assert_eq!(tiff_size(&small)?, (1, 1));
         let inside = composed(&[(0.0, [1.0, 1.0], [2.0, 2.0]), (0.0, [9.0, 9.0], [1.0, 2.0])])?;
         assert_eq!(tiff_size(&inside)?, (1, 2));
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_gives_the_same_file_with_every_guide() -> Result<(), Box<dyn Error>> {
+        let edits = [(20.0, [2.0, 1.5], [2.0, 1.0])];
+        let expected = composed_with(&edits, Guide::None)?;
+        let spiral = Spiral {
+            quadrant: Quadrant::UpperLeft,
+            direction: Direction::Counterclockwise,
+            stretched: false,
+        };
+        for guide in [
+            Guide::CenterLines,
+            Guide::Thirds,
+            Guide::GoldenRatio(None),
+            Guide::GoldenRatio(Some(Spiral::default())),
+            Guide::GoldenRatio(Some(spiral)),
+            Guide::Diagonals,
+        ] {
+            assert!(composed_with(&edits, guide)? == expected, "{guide:?}");
+        }
         Ok(())
     }
 

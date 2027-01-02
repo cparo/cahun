@@ -27,6 +27,7 @@ fn without_left_out(state: &State) -> State {
     let mut state = state.clone();
     let edits = &mut state.chain.edits;
     edits.retain(|edit| edit.enabled && !matches!(edit.kind, EditKind::Compose(_)));
+    state.last_guide = None;
     state
 }
 
