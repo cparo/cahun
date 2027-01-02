@@ -97,6 +97,19 @@ pub enum ProjectError {
     /// The current state has these mistakes: all that were found, in the order of their lines.
     #[error("its edits or settings cannot be used:\n{}", list(.0))]
     Mistakes(Vec<Mistake>),
+    /// The current state has mistakes, and no snapshot can keep it as it is, for this reason. So it cannot be opened without
+    /// them either.
+    #[error(
+        "this Cahun cannot use some of its edits or settings, and cannot keep them in a snapshot to go on without them: \
+         {why}. What it cannot use:\n{}",
+        list(mistakes)
+    )]
+    CannotKeep {
+        /// What is in the way.
+        why: &'static str,
+        /// All mistakes, in the order of their lines.
+        mistakes: Vec<Mistake>,
+    },
     /// The system could not write the project.
     #[error("the project could not be written")]
     Write(#[source] std::io::Error),

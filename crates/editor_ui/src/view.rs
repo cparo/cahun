@@ -1,19 +1,20 @@
 //! What the window looks like.
 
 use iced::widget::{
-    button, center, column, container, mouse_area, opaque, pick_list, pin, row, scrollable, sensor,
-    shader, space, stack, text,
+    button, center, column, container, mouse_area, opaque, pick_list, pin, responsive, row,
+    scrollable, sensor, shader, space, stack, text,
 };
 use iced::{Center, Color, Element, Fill, Right, Shrink, Theme};
 
 use crate::app::Message;
 use crate::controls::{controls, export_panel, panel};
 use crate::editing::Editing;
+use crate::fault_view;
 use crate::photo_view::PhotoView;
 use crate::snapshot_view;
 use crate::state::{
-    CommentsQuestion, Content, Error, Event, Failure, Menu, OpeningPanel, PresetQuestion, Question,
-    SnapshotEvent, State,
+    CommentsQuestion, Content, Error, Event, Failure, Menu, OpeningPanel, Question, SnapshotEvent,
+    State,
 };
 use crate::strip_view;
 use crate::typing::ShortcutFilter;
@@ -32,14 +33,11 @@ const MENU_NAME_WIDTH: f32 = 50.0;
 /// The most height of an error with many lines, which scroll then.
 const MESSAGE_HEIGHT: f32 = 420.0;
 
-/// Up to so many lines of an error are shown without scrolling.
-const FEW_LINES: usize = 3;
+/// The height of everything in an error but its text, with a title of two lines.
+const AROUND_MESSAGE: f32 = 150.0;
 
-/// The most height of the question about a preset with mistakes. In a lower window, it is as high as that.
-const PRESET_QUESTION_HEIGHT: f32 = 560.0;
-
-/// Up to so many mistakes are shown without scrolling, which even the smallest window has room for.
-const FEW_MISTAKES: usize = 2;
+/// The height of a line of an error, and about the width of a character. Those that are not in ASCII can be twice as wide.
+const LINE: (f32, f32) = (21.0, 8.0);
 
 /// What a shortcut starts with on this system's keyboards.
 const COMMAND: &str = if cfg!(target_os = "macos") {
@@ -76,14 +74,18 @@ pub fn view(state: &State) -> Element<'_, Message> {
     ];
     let menu = state.menu().map(|menu| open_menu(state, menu));
     let export = state.export_panel().map(export_panel);
-    let preset = state.preset_question().map(preset_question);
+    let preset = state.preset_question().map(fault_view::preset);
     let comments = state.comments_question().map(comments_question);
     let snapshots = state.snapshot_dialog().map(snapshot_view::view);
+    let faults = state.project_faults().map(|(id, question)| {
+        let event = move |event| Event::ProjectFaults(id, event);
+        fault_view::view(fault_view::About::Project, question, event)
+    });
     let question = state.question().map(question);
     // The topmost gets the keys first. iced leaves out what has no size at all.
     let filter = shader(ShortcutFilter).width(1).height(1);
     stack![
-        window, menu, export, preset, comments, snapshots, question, filter
+        window, menu, export, preset, comments, snapshots, faults, question, filter
     ]
     .into()
 }
@@ -126,33 +128,6 @@ fn opening_panel(panel_state: OpeningPanel<'_>) -> Element<'_, Message> {
     let problem = problem.map(text);
     let project = column![carry_on, text(hint), start, problem].spacing(12);
     panel(column![preset, project].spacing(28))
-}
-
-/// The question what to do about a preset with mistakes. Nothing else can be pressed until it is answered.
-fn preset_question(question: PresetQuestion<'_>) -> Element<'_, Message> {
-    let PresetQuestion { file, mistakes } = question;
-    let skip = press("Skip Faulty Parts", Event::FaultsSkipped(true));
-    let not = press("Do Not Use Preset", Event::FaultsSkipped(false)).style(button::secondary);
-    let (height, most) = if mistakes.len() > FEW_MISTAKES {
-        (Fill, PRESET_QUESTION_HEIGHT)
-    } else {
-        (Shrink, f32::INFINITY)
-    };
-    let lines = mistakes.iter().map(|mistake| text(mistake).size(14).into());
-    let lines = column(lines).spacing(8).width(Fill);
-    let lines = container(lines).padding(iced::Padding::default().right(14));
-    let content = column![
-        text(format!("{file} has mistakes")).size(18),
-        text(
-            "You can use the preset without its faulty parts: a faulty edit is left out, and a faulty setting of the \
-             sensor stage or for exporting gets its default. The file stays as it is."
-        ),
-        scrollable(lines).height(height).width(Fill),
-        row![space().width(Fill), not, skip].spacing(8),
-    ];
-    let panel = container(content.spacing(16)).padding(20).max_width(560);
-    let panel = panel.max_height(most).style(container::bordered_box);
-    opaque(center(panel).padding(12))
 }
 
 /// The question whether to replace a preset and lose its comments. Nothing else can be pressed until it is answered.
@@ -475,17 +450,35 @@ fn error(error: &Error) -> Element<'_, Message> {
         }
         Failure::ShowingPresets => "The presets folder cannot be shown".to_owned(),
     };
-    let title = text(title).size(18);
-    // Many lines get only what is left, so that the button always has room.
-    let is_long = error.problem.lines().count() > FEW_LINES;
-    let (height, most) = if is_long {
-        (Fill, MESSAGE_HEIGHT)
-    } else {
-        (Shrink, f32::INFINITY)
-    };
-    let problem = scrollable(text(&error.problem)).height(height);
-    let dismiss = button("OK").on_press(Message::State(Event::ErrorDismissed));
-    let lines = column![title, problem, dismiss].spacing(12).align_x(Center);
-    let panel = container(lines).max_width(520).max_height(most);
-    center(panel.padding(20).style(container::bordered_box)).into()
+    responsive(move |room| {
+        // A text that needs more gets only what is left, so that the button always has room.
+        let width = room.width.min(520.0) - 40.0;
+        let is_long =
+            text_height(&error.problem, width) + AROUND_MESSAGE > room.height.min(MESSAGE_HEIGHT);
+        let (height, most, right) = if is_long {
+            (Fill, MESSAGE_HEIGHT, 14)
+        } else {
+            (Shrink, f32::INFINITY, 0)
+        };
+        let problem = container(text(&error.problem));
+        let problem = problem.padding(iced::Padding::default().right(right));
+        let problem = scrollable(problem).height(height);
+        let dismiss = button("OK").on_press(Message::State(Event::ErrorDismissed));
+        let title = text(title.clone()).size(18);
+        let lines = column![title, problem, dismiss].spacing(12).align_x(Center);
+        let panel = container(lines).max_width(520).max_height(most);
+        center(panel.padding(20).style(container::bordered_box)).into()
+    })
+    .into()
+}
+
+/// About the height of this text in lines of at most this width.
+fn text_height(text: &str, width: f32) -> f32 {
+    let (height, character) = LINE;
+    let rows = text.lines().map(|line| {
+        let wide = line.chars().filter(|sign| !sign.is_ascii()).count();
+        let length = (line.chars().count() + wide) as f32 * character;
+        (length / width.max(character)).ceil().max(1.0)
+    });
+    rows.sum::<f32>() * height
 }

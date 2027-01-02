@@ -50,9 +50,34 @@ If no snapshot has the photo exactly as it is now, Cahun asks first:
 - **Restore Anyway** – restores without keeping it.
 - **Cancel** – goes back to the list.
 
-A snapshot with an edit, setting or version that this Cahun does not know cannot be restored yet. A message lists them, and the photo stays as it is.
+If the snapshot has an edit or setting that Cahun cannot use, Cahun first asks [what to do about it](#edits-that-cahun-cannot-use). Only the photo
+changes then. The snapshot keeps everything it has.
 
 Creating, renaming and deleting snapshots is saved like any other change, but **Undo** does not take it back.
+
+## Edits that Cahun cannot use
+
+A project can have edits, settings or versions of them that your Cahun does not know, for example if it was made with a newer Cahun or changed by hand.
+Cahun then lists what it cannot use, each with its line, and asks what to do. Until you answer, nothing is saved, and a photo that was open stays open.
+
+- **Skip Faulty Parts** – go on without them. An edit that cannot be used is left out. A setting of the sensor stage or for exporting gets its
+  default.
+- **Use Current Versions** – only there if an edit or setting has a version that Cahun no longer has, but a newer one in its place. This can change how the photo looks.
+  What has no newer version is skipped, and Cahun says so.
+- **Cancel** – do not open the project. Its file stays as it is.
+
+If you go on, nothing is lost. Cahun first keeps everything the project had in a [snapshot](#snapshots), called "contains unrecognized edits which were ignored on load" or
+"contains edits which were updated on load". Restore it in a Cahun that knows the edits to get them back.
+
+Up to 200 mistakes are shown at a time. **Next** and **Previous** show the others.
+
+Some projects cannot be opened at all, and Cahun says why:
+
+- The file is damaged, or comes from a version of Cahun with a newer file format.
+- Its edits were changed by hand and are no valid TOML.
+- It has edits that Cahun cannot use, and no room to keep them in a snapshot, for example because there are 9999 already. Open it in a Cahun that knows the edits.
+
+`cahun develop` skips nothing. It lists the mistakes and creates no image, unless they are only in snapshots.
 
 ## If a project cannot be saved
 

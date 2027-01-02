@@ -182,16 +182,20 @@ What counts as a mistake is the same as [in a preset](presets.md#mistakes-in-pre
   use the current version where there is one, or cancel. Skipping a faulty sensor stage setting uses its default.
 - Before going on, it must keep the state as it was loaded, word for word, in a snapshot named "contains unrecognized edits
   which were ignored on load", or "contains edits which were updated on load" if current versions were used.
-- A snapshot's own mistakes must be reported only when it is restored, with the same choices. Until the window can skip them, an error must
-  list them, and nothing may change.
+- That snapshot must be saved in the same save as the state that the user goes on with. Nothing may be written, and the open photo must stay as it was, until
+  the user has answered. "Cancel" must leave it so.
+- "Use Current Versions" must be offered only if a faulty part has a version that was [removed](editing.md#removing-released-edits) and a current one. What is faulty all
+  the same must be skipped, and the question must say so.
+- If no snapshot can keep the state, because the project would be over a limit or the state has `name` or `time` outside its tables, the project must be refused, with the reason and the mistakes.
+- The question must list every mistake, at most 200 at a time.
+- A snapshot's own mistakes must be reported only when it is restored, with the same choices, before any question about the current state. The snapshot must stay as it is.
 - **Damage, invalid TOML or a newer `format_version`:** the project must not be opened, and the error must say why. An entry
   that is missing, repeated, unexpected, compressed, overlapping another or of the wrong size counts as damage, as does a
   wrong checksum, and any missing, unknown or wrong name in `project.toml` or `metadata.toml`.
 - No error may repeat a project's metadata.
-- Until the window can skip faulty edits, a project with any mistake in its current state must be refused, with all of them listed
-  ([ADR-0107](../adrs/0107-the-first-controls-wait-for-projects.md)).
 
-([ADR-0085](../adrs/0085-a-project-with-edits-cahun-cannot-use-opens-after.md))
+([ADR-0085](../adrs/0085-a-project-with-edits-cahun-cannot-use-opens-after.md),
+[ADR-0162](../adrs/0162-a-project-with-faulty-edits-is-kept-whole-before.md))
 
 ## Projects on the command line
 

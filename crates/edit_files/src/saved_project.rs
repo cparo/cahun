@@ -13,7 +13,9 @@ use crate::disk::{
     Differences, Disk, Existing, PlaceError, Seen, SystemDisk, Temporary, project_path,
 };
 use crate::error::{ProjectError, SaveError};
-use crate::project::{Project, read_project, write_project, write_with};
+use crate::known::Known;
+use crate::preset::KNOWN;
+use crate::project::{Faults, Project, check_project, write_project, write_with, write_with_text};
 
 /// An open project and its file.
 pub struct SavedProject {
@@ -21,8 +23,10 @@ pub struct SavedProject {
     path: PathBuf,
     /// The file itself.
     target: PathBuf,
-    /// What the file holds.
+    /// What the file holds. If its state has faults, they are left out here.
     project: Project,
+    /// The state as the file has it, until it is saved here.
+    text: Option<Arc<str>>,
     /// What the file looked like when it was last read or written here.
     left: Seen,
     disk: Arc<dyn Disk>,
@@ -37,16 +41,24 @@ impl fmt::Debug for SavedProject {
 }
 
 impl SavedProject {
-    /// Opens the project at `path`, and writes nothing.
+    /// Opens the project at `path`, and writes nothing. If its current state has faults, they are given as well, and left out
+    /// of the project. Before it is then saved for the first time, a snapshot has to keep the state as it was
+    /// ([`Faults::text`]).
     ///
     /// # Errors
     ///
-    /// Those of [`read_project`].
-    pub fn open(path: &Path) -> Result<Self, ProjectError> {
-        Self::open_on(Arc::new(SystemDisk), path)
+    /// When the file cannot be read, is no project, is damaged, or needs a newer Cahun. Also when its state has faults and no
+    /// snapshot can keep it.
+    pub fn open(path: &Path) -> Result<(Self, Option<Faults>), ProjectError> {
+        Self::open_on(Arc::new(SystemDisk), path, &KNOWN)
     }
 
-    fn open_on(disk: Arc<dyn Disk>, path: &Path) -> Result<Self, ProjectError> {
+    /// The same on this disk, for a Cahun that has these edits and versions.
+    fn open_on(
+        disk: Arc<dyn Disk>,
+        path: &Path,
+        known: &Known,
+    ) -> Result<(Self, Option<Faults>), ProjectError> {
         let is_link = std::fs::symlink_metadata(path)
             .map_err(ProjectError::Read)?
             .is_symlink();
@@ -58,15 +70,19 @@ impl SavedProject {
         let target = target.map_err(ProjectError::Read)?;
         // Taken first, so that a change while the file is read is noticed.
         let left = Seen::at(&target).map_err(ProjectError::Read)?;
-        let project = read_project(&target)?;
+        let checked = check_project(&target, known)?;
+        let text = Some(Arc::clone(&checked.text));
+        let (project, faults) = checked.with_faults()?;
         let gone = || ProjectError::Read(std::io::ErrorKind::NotFound.into());
-        Ok(Self {
+        let opened = Self {
             path: path.to_owned(),
             target,
             project,
+            text,
             left: left.ok_or_else(gone)?,
             disk,
-        })
+        };
+        Ok((opened, faults))
     }
 
     /// Saves a new project beside the raw file `raw`, under its name or the next free one.
@@ -156,6 +172,7 @@ impl SavedProject {
             path: path.to_owned(),
             target,
             project,
+            text: None,
             left,
             disk,
         })
@@ -204,6 +221,7 @@ impl SavedProject {
         };
         self.project.state = state.clone();
         self.project.snapshots = snapshots.clone();
+        self.text = None;
         Ok(())
     }
 
@@ -221,7 +239,10 @@ impl SavedProject {
         let compare = || -> Result<(), ProjectError> {
             let mut file = File::open(&self.target).map_err(ProjectError::Read)?;
             let mut comparison = Differences::find(&mut file).map_err(ProjectError::Read)?;
-            write_project(&self.project, &mut comparison)?;
+            match &self.text {
+                Some(text) => write_with_text(&self.project, text, &mut comparison)?,
+                None => write_project(&self.project, &mut comparison)?,
+            }
             comparison.finish().map_err(ProjectError::Read)
         };
         compare().is_ok()
@@ -310,5 +331,7 @@ fn fill(
     seen.map_err(ProjectError::Write)
 }
 
+#[cfg(test)]
+mod faults;
 #[cfg(test)]
 pub mod tests;

@@ -11,7 +11,7 @@ use super::projects::{adjust, no_room, save_in, steps, with_failed_save, with_pr
 use super::*;
 use crate::files::ReadSnapshot;
 
-const NOON: LocalTime = LocalTime {
+pub(super) const NOON: LocalTime = LocalTime {
     year: 2027,
     month: 1,
     day: 2,
@@ -21,24 +21,24 @@ const NOON: LocalTime = LocalTime {
     offset: 60,
 };
 
-const LATER: LocalTime = LocalTime { hour: 15, ..NOON };
+pub(super) const LATER: LocalTime = LocalTime { hour: 15, ..NOON };
 
-type Outcome = Result<(), Box<dyn StdError>>;
+pub(super) type Outcome = Result<(), Box<dyn StdError>>;
 
-fn snapshot(state: &mut State, event: SnapshotEvent) -> Option<Action> {
+pub(super) fn snapshot(state: &mut State, event: SnapshotEvent) -> Option<Action> {
     state.handle(Event::Snapshot(event))
 }
 
 /// The state of the open project.
-fn current(state: &State) -> Result<PhotoState, Box<dyn StdError>> {
+pub(super) fn current(state: &State) -> Result<PhotoState, Box<dyn StdError>> {
     Ok(state.editing().ok_or("no project")?.state().clone())
 }
 
-fn snapshots(state: &State) -> Result<Snapshots, Box<dyn StdError>> {
+pub(super) fn snapshots(state: &State) -> Result<Snapshots, Box<dyn StdError>> {
     Ok(state.editing().ok_or("no project")?.snapshots().clone())
 }
 
-fn names(snapshots: &Snapshots) -> Vec<&str> {
+pub(super) fn names(snapshots: &Snapshots) -> Vec<&str> {
     snapshots.all().iter().map(|one| &*one.name).collect()
 }
 
@@ -54,7 +54,7 @@ fn ask_to_take(state: &mut State, time: LocalTime) -> Outcome {
 }
 
 /// Takes one with this name.
-fn take(state: &mut State, name: &str, time: LocalTime) -> Outcome {
+pub(super) fn take(state: &mut State, name: &str, time: LocalTime) -> Outcome {
     ask_to_take(state, time)?;
     snapshot(state, SnapshotEvent::NameTyped(name.to_owned()));
     assert!(snapshot(state, SnapshotEvent::NameEntered).is_none());
@@ -63,7 +63,7 @@ fn take(state: &mut State, name: &str, time: LocalTime) -> Outcome {
 }
 
 /// Opens the list, selects the snapshot with this number, and gives what is then asked for to restore it.
-fn ask_to_restore(
+pub(super) fn ask_to_restore(
     state: &mut State,
     number: u16,
 ) -> Result<(PhotoId, WantedSnapshot), Box<dyn StdError>> {
@@ -79,12 +79,13 @@ fn ask_to_restore(
 fn answer(id: PhotoId, wanted: &WantedSnapshot) -> Result<Event, String> {
     let kept = |kept: &Kept| match kept {
         Kept::State(state) => Ok((**state).clone()),
-        Kept::Text(_) => Err("not taken here"),
+        Kept::Text(_) | Kept::Loaded(_) => Err("not taken here"),
     };
     let state = kept(&wanted.snapshot.kept)?;
     let all = wanted.snapshots.all().iter().map(|one| kept(&one.kept));
     let all = all.collect::<Result<Vec<_>, _>>()?;
     let read = ReadSnapshot {
+        faults: None,
         is_current: state == wanted.current,
         is_current_kept: all.contains(&wanted.current),
         state,
@@ -100,18 +101,18 @@ fn restore(state: &mut State, number: u16) -> Result<Option<Action>, Box<dyn Std
     Ok(state.handle(answer(id, &wanted)?))
 }
 
-fn is_asking(state: &State) -> bool {
+pub(super) fn is_asking(state: &State) -> bool {
     matches!(
         state.snapshot_dialog(),
         Some(SnapshotDialog::Restore { .. })
     )
 }
 
-fn is_list(state: &State) -> bool {
+pub(super) fn is_list(state: &State) -> bool {
     matches!(state.snapshot_dialog(), Some(SnapshotDialog::List { .. }))
 }
 
-fn can_undo(state: &State) -> bool {
+pub(super) fn can_undo(state: &State) -> bool {
     state.editing().is_some_and(Editing::can_undo)
 }
 

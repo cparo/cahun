@@ -68,6 +68,8 @@ opened with "Open…" in the File menu, by dropping a file on the window, with `
   not keep a list of recent files.
 - The new file must be read and checked before the open photo is closed. If it cannot be opened, the open photo and its undo
   history must stay as they were.
+- A project with [mistakes](projects.md#mistakes-in-projects) must ask what to do while the open photo stays. Opening another file, closing and quitting must drop the question, with
+  nothing written.
 - An error must appear in the middle of the window, name the file, say in plain words what is wrong, and stay until dismissed.
 - When several files are opened together, only the first may be opened, and a warning must name the others.
 - `cahun FILE` must take no preset.
@@ -128,7 +130,7 @@ read or write.
 - macOS must ask the window before Cmd+Q, Quit in the Dock's menu or logging out ends the program, and wait for its answer. The
   window must agree at once if nothing is pending, and otherwise when the work is done. `macos_platform` must leave winit's
   application delegate in place to do so.
-- While the question about a preset's comments, or about the present state before a snapshot is restored, is open, macOS must be told "no" at once, and the window must end the program after the user's
+- While the question about a preset's comments, about a snapshot's mistakes, or about the present state before a snapshot is restored, is open, macOS must be told "no" at once, and the window must end the program after the user's
   answer. "Cancel" must stop closing and quitting.
 - After each upgrade of `iced`, a person must try every way of quitting with work pending.
 - After a failed save, each of them must first ask as

@@ -11,6 +11,7 @@
 //! - `settings`: the settings file.
 //! - `compose`: reading and writing the settings of a compose edit.
 //! - `curve`: reading the settings of a tone curve.
+//! - `known`: which edits and versions this Cahun has, and which were removed.
 //! - `state`: writing the settings and edits that a project or a preset keeps.
 //! - `project`: a whole project, entry by entry.
 //! - `snapshot`: the snapshots in a project.
@@ -31,6 +32,7 @@ mod curve;
 mod description;
 mod disk;
 mod error;
+mod known;
 mod metadata;
 mod preset;
 mod preset_saving;
@@ -45,10 +47,10 @@ mod text;
 
 pub use disk::Existing;
 pub use error::{Mistake, PresetError, PresetSaveError, ProjectError, SaveError, SettingsError};
-pub use preset::{CheckedPreset, Preset, check_preset, read_preset};
+pub use preset::{CheckedPreset, CheckedState, Preset, UpdatedState, check_preset, read_preset};
 pub use preset_saving::{Comments, find_comments, write_preset};
 pub use presets_folder::{PresetList, PresetPlace, list_presets};
-pub use project::{Project, read_project, write_project};
+pub use project::{Faults, Project, read_project, write_project};
 pub use saved_project::SavedProject;
 pub use settings::{Settings, read_settings, write_settings};
 pub use snapshot::{is_kept, read_snapshot};

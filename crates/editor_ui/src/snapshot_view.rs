@@ -12,6 +12,7 @@ use iced::widget::{
 use iced::{Element, Fill, Task};
 
 use crate::app::Message;
+use crate::fault_view;
 use crate::state::{Event, SnapshotDialog, SnapshotEvent, shown_name};
 
 /// The name of the field for a snapshot's name.
@@ -69,6 +70,10 @@ pub fn view(dialog: SnapshotDialog<'_>) -> Element<'_, Message> {
             ]
             .spacing(8),
         ],
+        SnapshotDialog::Faults(question) => {
+            let event = |event| Event::Snapshot(SnapshotEvent::Faults(event));
+            return fault_view::view(fault_view::About::Snapshot, question, event);
+        }
         SnapshotDialog::Restore { snapshot, can_take } => restoring(snapshot, can_take),
     };
     let panel = container(content.spacing(16)).padding(20).max_width(560);

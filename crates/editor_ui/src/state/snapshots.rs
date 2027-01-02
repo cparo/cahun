@@ -6,8 +6,9 @@ use editor_core::printable::printable;
 use editor_core::snapshot::{LocalTime, Snapshot};
 use editor_core::state::State as PhotoState;
 
+use super::faults::{Asked, FaultEvent, FaultQuestion};
 use super::{Action, Error, Failure, PhotoFile, PhotoId, Quitting, State};
-use crate::files::{Project, ReadSnapshot, WantedSnapshot};
+use crate::files::{Faults, Project, ReadSnapshot, WantedSnapshot};
 
 /// The most characters of a name that the user types. A name in a file can be longer.
 const MAX_TYPED: usize = 200;
@@ -42,6 +43,8 @@ pub enum SnapshotEvent {
     RestoreAsked,
     /// The snapshot with this number was read, or says why it cannot be used. This is the time now.
     Read(PhotoId, u16, Result<ReadSnapshot, String>, LocalTime),
+    /// The user did this about what is faulty in it.
+    Faults(FaultEvent),
     /// The user wants to restore it although no snapshot has the photo as it is now. This says whether to take one first.
     RestoreConfirmed(bool),
     /// The user wants to go back, or to close the dialog if there is nothing to go back to.
@@ -87,8 +90,22 @@ enum ListStep {
     Deleting,
     /// It is being read, to restore it.
     Reading,
+    /// It has faults, and they are to say what to do about those. That comes before any question about the present state.
+    Faulty(Box<Asked<Faulty>>),
     /// It has this state, and they are to say what to do about the present one. It is this time now.
     Asking(Box<PhotoState>, LocalTime),
+}
+
+/// A snapshot with faults that was read.
+#[derive(Debug)]
+struct Faulty {
+    /// What it has without them.
+    state: PhotoState,
+    faults: Faults,
+    /// Whether any snapshot keeps the present state.
+    is_current_kept: bool,
+    /// The time now.
+    now: LocalTime,
 }
 
 /// The dialog about snapshots that is shown.
@@ -114,6 +131,8 @@ pub enum SnapshotDialog<'a> {
     },
     /// The question whether to delete this one.
     Delete(&'a Snapshot),
+    /// The question what to do about the faults of the one to restore.
+    Faults(FaultQuestion<'a>),
     /// The question what to do about the present state before this one is restored.
     Restore {
         /// The one to restore.
@@ -125,7 +144,12 @@ pub enum SnapshotDialog<'a> {
 
 /// What to call a snapshot in the window: the start of its name, on one line.
 pub fn shown_name(snapshot: &Snapshot) -> String {
-    let (name, is_cut) = cut(&snapshot.name, MAX_SHOWN);
+    shortened(&snapshot.name)
+}
+
+/// The start of this name, on one line.
+pub(super) fn shortened(name: &str) -> String {
+    let (name, is_cut) = cut(name, MAX_SHOWN);
     match (name.trim().is_empty(), is_cut) {
         (true, false) => "(no name)".to_owned(),
         (_, true) => format!("{name}…"),
@@ -209,6 +233,10 @@ impl State {
                 is_new: false,
             },
             ListStep::Deleting => SnapshotDialog::Delete(self.selected_snapshot()?),
+            ListStep::Faulty(asked) => {
+                let name = shown_name(self.selected_snapshot()?);
+                SnapshotDialog::Faults(asked.question(name, &asked.about.faults))
+            }
             ListStep::Asking(..) => SnapshotDialog::Restore {
                 snapshot: self.selected_snapshot()?,
                 can_take: !snapshots.is_full(),
@@ -287,6 +315,7 @@ impl State {
             SnapshotEvent::Read(id, number, read, now) => {
                 return self.snapshot_read(id, number, read, now);
             }
+            SnapshotEvent::Faults(event) => return self.faults_handled(event),
             SnapshotEvent::RestoreConfirmed(takes_first) => {
                 return self.restore_asked(takes_first);
             }
@@ -387,14 +416,72 @@ impl State {
                 list.step = ListStep::Choosing;
                 return None;
             }
+            Ok(ReadSnapshot {
+                state,
+                faults: Some(faults),
+                is_current_kept,
+                ..
+            }) => {
+                let faulty = Faulty {
+                    state,
+                    faults,
+                    is_current_kept,
+                    now,
+                };
+                list.step = ListStep::Faulty(Box::new(Asked::new(faulty)));
+            }
             Ok(read) if read.is_current => *self.snapshot_step()? = SnapshotStep::Idle,
-            Ok(read) if read.is_current_kept => self.restore(&read.state)?,
-            Ok(read) => list.step = ListStep::Asking(Box::new(read.state), now),
+            Ok(read) => self.restore_or_ask(read.state, read.is_current_kept, now)?,
             Err(problem) => {
                 let name = shown_name(self.selected_snapshot()?);
                 *self.snapshot_step()? = SnapshotStep::Idle;
                 return self.fail(Error::new(Failure::RestoringSnapshot, name, &problem));
             }
+        }
+        self.leave()
+    }
+
+    /// Restores this state if a snapshot keeps the present one, or else asks what to do about that.
+    fn restore_or_ask(
+        &mut self,
+        state: PhotoState,
+        is_current_kept: bool,
+        now: LocalTime,
+    ) -> Option<()> {
+        if is_current_kept {
+            return self.restore(&state);
+        }
+        self.snapshot_list()?.step = ListStep::Asking(Box::new(state), now);
+        Some(())
+    }
+
+    /// The user did this about the faults of the snapshot to restore, which itself stays as it is.
+    fn faults_handled(&mut self, event: FaultEvent) -> Option<Action> {
+        let ListStep::Faulty(asked) = &mut self.snapshot_list()?.step else {
+            return None;
+        };
+        let remedy = match event {
+            FaultEvent::PageTurned(page) => {
+                let mistakes = asked.about.faults.mistakes.len();
+                asked.turn_to(page, mistakes);
+                return None;
+            }
+            FaultEvent::Answered(None) => return self.cancel_snapshots(),
+            FaultEvent::Answered(Some(remedy)) => remedy,
+        };
+        let Faulty {
+            state,
+            faults,
+            is_current_kept,
+            now,
+        } = &asked.about;
+        let state = faults.remedied(state.clone(), remedy)?;
+        let (is_current_kept, now) = (*is_current_kept, *now);
+        if self.editing()?.state() == &state {
+            // Nothing that can be used in it differs from what is shown.
+            *self.snapshot_step()? = SnapshotStep::Idle;
+        } else {
+            self.restore_or_ask(state, is_current_kept, now)?;
         }
         self.leave()
     }
@@ -442,9 +529,13 @@ impl State {
         }
     }
 
-    /// Whether the user is to say what to do about the present state before a snapshot is restored.
+    /// Whether the user is to answer a question before a snapshot is restored.
     fn is_asking_to_restore(&self) -> bool {
-        matches!(self.snapshot_dialog(), Some(SnapshotDialog::Restore { .. }))
+        let dialog = self.snapshot_dialog();
+        matches!(
+            dialog,
+            Some(SnapshotDialog::Restore { .. } | SnapshotDialog::Faults(_))
+        )
     }
 
     /// Whether the photo waits for a snapshot that the user wants to restore before it closes, and what to tell the
