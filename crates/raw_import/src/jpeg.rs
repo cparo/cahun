@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use editor_core::metadata::{Name, Place};
+use editor_core::metadata::Place;
 
 use crate::error::RawError;
 use crate::reader::{ByteOrder, Reader, data, text_or_data};
@@ -104,18 +104,17 @@ fn read_segment(
         return Ok(());
     }
     reader.reserve_field(4 + bytes.len(), content.start)?;
-    let (name, value) = match marker {
-        0xfe => (Name::Known("Comment"), text_or_data(bytes)),
+    let segment = format!("JPEG segment {marker:#04x}");
+    let (identifier, name, value) = match marker {
+        0xfe => (segment, Some("Comment"), text_or_data(bytes)),
         0xe1 if bytes.starts_with(XMP) => (
-            Name::Known("XMP description"),
+            format!("{segment} XMP"),
+            Some("XMP description"),
             text_or_data(&bytes[XMP.len()..]),
         ),
-        _ => (
-            Name::Unknown(format!("JPEG segment {marker:#04x}")),
-            data(bytes),
-        ),
+        _ => (segment, None, data(bytes)),
     };
-    reader.add(place, name, value);
+    reader.add(place, identifier, name, value);
     Ok(())
 }
 

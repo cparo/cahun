@@ -7,6 +7,7 @@ use editor_core::sensor::SensorValues;
 use editor_ui::{Choice, Files};
 use rfd::AsyncFileDialog;
 
+use crate::develop::is_project;
 use crate::platform::Platform;
 
 /// Shows the window until the user closes it, with the photo in the file `photo` if there is one.
@@ -26,19 +27,13 @@ impl Files for SystemFiles {
 
     fn read_photo(&self, path: &Path) -> Result<SensorValues, String> {
         if is_project(path) {
-            return Err("Cahun cannot open projects yet".to_owned());
+            return Err("Cahun's window cannot open projects yet".to_owned());
         }
         raw_import::read_sensor_values(path).map_err(|error| {
             // With its cause, such as what the system said.
             format!("{:#}", anyhow::Error::from(error))
         })
     }
-}
-
-/// Whether the file's name is that of a Cahun project.
-fn is_project(path: &Path) -> bool {
-    let extension = path.extension();
-    extension.is_some_and(|extension| extension.eq_ignore_ascii_case("cahun"))
 }
 
 #[cfg(test)]
@@ -95,7 +90,10 @@ mod tests {
     fn test_read_photo_refuses_projects_and_missing_files() -> Result<(), Box<dyn Error>> {
         for name in ["photo.cahun", "PHOTO.CAHUN"] {
             let problem = read(name, b"anything")?.err();
-            assert_eq!(problem.as_deref(), Some("Cahun cannot open projects yet"));
+            assert_eq!(
+                problem.as_deref(),
+                Some("Cahun's window cannot open projects yet")
+            );
         }
         let problem = SystemFiles.read_photo(Path::new("no such file.raf")).err();
         let problem = problem.ok_or("read a missing file")?;

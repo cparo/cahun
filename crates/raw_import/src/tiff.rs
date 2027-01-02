@@ -124,11 +124,7 @@ impl Block {
                 Some(tags::DataPart::Length) => data_lengths = positions(&value, entry_at)?,
                 None => {}
             }
-            reader.add(
-                self.place,
-                tags::name_or_unknown(table.name(tag), tag),
-                value,
-            );
+            reader.add(self.place, table.identifier(tag), table.name(tag), value);
         }
         for (at, length) in data_at.into_iter().zip(data_lengths) {
             let range = reader.range(&self.window, at, length, "embedded data")?;
@@ -252,16 +248,18 @@ fn positions(value: &Value, entry_at: usize) -> Result<Vec<usize>, RawError> {
 mod tests {
     use std::error::Error;
 
-    use editor_core::metadata::Name;
+    use editor_core::metadata::Field;
 
     use super::*;
     use crate::test_file::{self, Entry};
 
-    fn read_image(tiff: &[u8]) -> Result<Vec<(Name, Value)>, RawError> {
+    /// The name, or else the identifier, and the value of each field.
+    fn read_image(tiff: &[u8]) -> Result<Vec<(String, Value)>, RawError> {
         let mut reader = Reader::new(tiff);
         read(&mut reader, 0..tiff.len(), Place::EmbeddedPreview, 0)?;
         let fields = reader.finish()?.fields;
-        Ok(fields.into_iter().map(|f| (f.name, f.value)).collect())
+        let label = |f: &Field| f.name.as_deref().unwrap_or(&f.identifier).to_owned();
+        Ok(fields.into_iter().map(|f| (label(&f), f.value)).collect())
     }
 
     #[test]
@@ -269,7 +267,7 @@ mod tests {
         let entry = Entry::raw(0x010e, 99, 1, [1, 2, 3, 4]);
         let fields = read_image(&test_file::tiff(&[entry], 0, &[]))?;
         let expected = data(&[99, 0, 1, 0, 0, 0, 1, 2, 3, 4]);
-        assert_eq!(fields, [(Name::Known("Image description"), expected)]);
+        assert_eq!(fields, [("Image description".to_owned(), expected)]);
         Ok(())
     }
 
@@ -279,7 +277,7 @@ mod tests {
         let expected = Value::Integers(vec![6]);
         assert_eq!(
             read_image(tiff)?,
-            [(Name::Known("Orientation code"), expected)]
+            [("Orientation code".to_owned(), expected)]
         );
         Ok(())
     }

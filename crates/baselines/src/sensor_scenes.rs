@@ -5,7 +5,8 @@
 
 use editor_core::color::CameraColors;
 use editor_core::sensor::{
-    Calibration, Crop, FilterColor, FilterLayout, SensorValues, TILE, Turn, WhiteBalance,
+    AspectRatio, Calibration, Crop, FilterColor, FilterLayout, SensorValues, TILE, Turn,
+    WhiteBalance,
 };
 
 use crate::error::BaselineError;
@@ -85,6 +86,10 @@ fn calibration(layout: [&str; TILE]) -> Result<Calibration, BaselineError> {
         dynamic_range_push: 0.0,
         highlight_room: 0.72,
         turn: Turn::None,
+        aspect_ratio: AspectRatio {
+            width: 3,
+            height: 2,
+        },
     })
 }
 

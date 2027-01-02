@@ -37,15 +37,13 @@ const MAX_FILE_BYTES: u64 = 1 << 30;
 /// Reads all the metadata of the raw file at `path`: its own headers, the camera maker's fields,
 /// and the metadata of the images embedded in it.
 ///
-/// Fields that are not understood are included as [`Name::Unknown`], and so are bytes that no
-/// header accounts for.
+/// Fields that are not understood are included without a name, and so are bytes that no header accounts for.
+/// Every value is whole. The pictures in the embedded images are left out.
 ///
 /// # Errors
 ///
 /// When the file cannot be read, is not a supported raw file, or is damaged. Damaged metadata is
 /// never returned in part, so that an incomplete list cannot be taken for a complete one.
-///
-/// [`Name::Unknown`]: editor_core::metadata::Name::Unknown
 pub fn read_metadata(path: &Path) -> Result<Metadata, RawError> {
     raf::read_metadata(&load(path)?)
 }

@@ -4,6 +4,8 @@ use std::fmt;
 
 use thiserror::Error;
 
+use crate::preset::FORMAT_VERSION;
+
 /// Why a preset cannot be used.
 #[derive(Debug, Error)]
 pub enum PresetError {
@@ -24,7 +26,40 @@ pub enum PresetError {
     Mistakes(Vec<Mistake>),
 }
 
-/// Something wrong with a preset, whatever the photo it is used for.
+/// Why a project cannot be read or written.
+///
+/// None of its messages repeats what the metadata says, which can be private.
+#[derive(Debug, Error)]
+pub enum ProjectError {
+    /// The system could not read the file.
+    #[error("the file could not be read")]
+    Read(#[source] std::io::Error),
+    /// The path leads to a folder or something else that is not a file.
+    #[error("it is not a file")]
+    NotAFile,
+    /// The file is no ZIP archive, or its end is missing.
+    #[error("it is not a Cahun project, or its end is missing")]
+    NotAProject,
+    /// The project has this format version, which this Cahun does not know.
+    #[error(
+        "it needs a newer Cahun: its format_version is {0}, and this one knows only {FORMAT_VERSION}"
+    )]
+    NewerFormat(String),
+    /// The file contradicts itself, or does not hold what a project must.
+    #[error("the project is damaged: {0}")]
+    Damaged(String),
+    /// The project has more of something than allowed.
+    #[error("{0}")]
+    TooMuch(&'static str),
+    /// The current state has these mistakes: all that were found, in the order of their lines.
+    #[error("its edits or settings cannot be used:\n{}", list(.0))]
+    Mistakes(Vec<Mistake>),
+    /// The system could not write the project.
+    #[error("the project could not be written")]
+    Write(#[source] std::io::Error),
+}
+
+/// Something wrong with a preset or with the state in a project, whatever the photo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mistake {
     /// The line it is on, counted from 1.
@@ -40,7 +75,7 @@ impl fmt::Display for Mistake {
 }
 
 /// The mistakes as one text, each on its own line.
-fn list(mistakes: &[Mistake]) -> String {
+pub fn list(mistakes: &[Mistake]) -> String {
     let lines: Vec<String> = mistakes.iter().map(Mistake::to_string).collect();
     lines.join("\n")
 }

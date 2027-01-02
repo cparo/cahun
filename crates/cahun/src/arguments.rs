@@ -20,14 +20,15 @@ Usage: cahun [FILE]
 Without a command, opens the window, with the photo in FILE if there is one.
 
 Commands:
-  develop FILE OUTPUT   Turn a raw file into an image: a JPEG if OUTPUT ends in .jpg or .jpeg,
-                        or a 16-bit TIFF if it ends in .tif or .tiff
+  develop FILE OUTPUT   Turn a raw file or a project (.cahun) into an image: a JPEG if OUTPUT ends in .jpg or
+                        .jpeg, or a 16-bit TIFF if it ends in .tif or .tiff
   metadata FILE         Show everything a raw file records about a photo, on standard error
 
 Options for develop:
-  --preset PRESET       Apply the edits and export settings in this preset, a .toml file
+  --preset PRESET       Apply the edits and export settings in this preset, a .toml file. Not for a project,
+                        which has its own
 
-Options for develop with a JPEG, used instead of the preset's settings:
+Options for develop with a JPEG, used instead of the preset's or project's settings:
   --quality NUMBER      How close to the image the file is: {quality} (default {default})
   --chroma-subsampling RATIO
                         How much detail colors keep: {ratios} (default {ratio})
@@ -49,10 +50,10 @@ fn ratios() -> String {
 /// What to do.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    /// Turn a raw file into an image file.
+    /// Turn a raw file or a project into an image file.
     Develop {
-        /// The raw file.
-        raw: PathBuf,
+        /// The raw file or project.
+        photo: PathBuf,
         /// The preset to apply, if any.
         preset: Option<PathBuf>,
         /// The image file to create.
@@ -142,8 +143,10 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
     let files: Vec<PathBuf> = words.map(PathBuf::from).collect();
     match command.to_str() {
         Some("develop") => {
-            let Ok([raw, output]) = <[PathBuf; 2]>::try_from(files) else {
-                bail!("`cahun develop` needs a raw file and the name of the image to create");
+            let Ok([photo, output]) = <[PathBuf; 2]>::try_from(files) else {
+                bail!(
+                    "`cahun develop` needs a raw file or project, and the name of the image to create"
+                );
             };
             export.format = image_export::format_from_name(&output).context(
                 "the name of the image to create must end in .jpg, .jpeg, .tif or .tiff",
@@ -153,7 +156,7 @@ pub fn parse(mut parser: lexopt::Parser) -> Result<Command> {
                 bail!("--quality and --chroma-subsampling can only be used when creating a JPEG");
             }
             Ok(Command::Develop {
-                raw,
+                photo,
                 preset,
                 output,
                 export,
@@ -258,7 +261,7 @@ mod tests {
             ("b.Jpeg", ExportFormat::Jpeg),
         ] {
             let expected = Command::Develop {
-                raw: "a.RAF".into(),
+                photo: "a.RAF".into(),
                 preset: None,
                 output: output.into(),
                 export: ExportOptions {
@@ -274,7 +277,7 @@ mod tests {
     #[test]
     fn test_parse_reads_a_preset() -> Result<(), Box<dyn Error>> {
         let expected = Command::Develop {
-            raw: "a.RAF".into(),
+            photo: "a.RAF".into(),
             preset: Some("soft.toml".into()),
             output: "b.tif".into(),
             export: ExportOptions {

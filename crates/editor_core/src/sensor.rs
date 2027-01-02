@@ -7,6 +7,9 @@ use crate::error::SensorError;
 /// The rows and columns after which a color filter layout repeats.
 pub const TILE: usize = 6;
 
+/// The most that one white balance level can be above another. Raw files hold levels of 16 bits.
+const MAX_LEVEL_RATIO: f32 = 65_536.0;
+
 /// The largest plausible dynamic range push or highlight room, in stops either way.
 const MAX_STOPS: f32 = 10.0;
 
@@ -78,6 +81,15 @@ pub struct WhiteBalance {
     pub blue: f32,
 }
 
+/// The shape a photo was framed for: its width compared with its height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AspectRatio {
+    /// The share of the width. Not zero.
+    pub width: u32,
+    /// The share of the height. Not zero.
+    pub height: u32,
+}
+
 /// How far to turn an image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turn {
@@ -113,6 +125,9 @@ pub struct Calibration {
     pub highlight_room: f32,
     /// How to turn the image upright.
     pub turn: Turn,
+    /// The aspect ratio that was set in the camera, for the image before it is turned. The sensor values cover
+    /// the whole image, whatever it is.
+    pub aspect_ratio: AspectRatio,
 }
 
 /// The numbers the camera's sensor recorded, one color for each pixel, exactly as recorded.
@@ -154,6 +169,7 @@ impl SensorValues {
         if ![red, green, blue]
             .iter()
             .all(|level| level.is_finite() && *level > 0.0)
+            || red.max(green).max(blue) / MAX_LEVEL_RATIO > red.min(green).min(blue)
         {
             return Err(SensorError::BadWhiteBalance);
         }
@@ -164,6 +180,9 @@ impl SensorValues {
         }
         if !plausible.contains(&calibration.highlight_room) {
             return Err(SensorError::BadHighlightRoom);
+        }
+        if calibration.aspect_ratio.width == 0 || calibration.aspect_ratio.height == 0 {
+            return Err(SensorError::BadAspectRatio);
         }
         Ok(Self {
             values,
@@ -235,6 +254,10 @@ pub(crate) mod tests {
             dynamic_range_push: 0.0,
             highlight_room: 0.0,
             turn: Turn::None,
+            aspect_ratio: AspectRatio {
+                width: 3,
+                height: 2,
+            },
         })
     }
 
@@ -288,6 +311,15 @@ pub(crate) mod tests {
             balance.white_balance.blue = level;
             assert_eq!(make(balance), Err(SensorError::BadWhiteBalance), "{level}");
         }
+        let mut balance = good;
+        balance.white_balance = WhiteBalance {
+            red: 1.0,
+            green: 65_535.0,
+            blue: 1.0,
+        };
+        assert!(make(balance).is_ok());
+        balance.white_balance.red = 0.9;
+        assert_eq!(make(balance), Err(SensorError::BadWhiteBalance));
         for dynamic_range_push in [-11.0, f32::NAN] {
             let push = Calibration {
                 dynamic_range_push,
@@ -301,6 +333,13 @@ pub(crate) mod tests {
                 ..good
             };
             assert_eq!(make(room), Err(SensorError::BadHighlightRoom));
+        }
+        for (width, height) in [(0, 2), (3, 0)] {
+            let ratio = Calibration {
+                aspect_ratio: AspectRatio { width, height },
+                ..good
+            };
+            assert_eq!(make(ratio), Err(SensorError::BadAspectRatio));
         }
         Ok(())
     }

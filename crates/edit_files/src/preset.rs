@@ -1,4 +1,4 @@
-//! What a preset may hold, and reading one.
+//! What a preset may hold, and reading one. The state in a project has the same tables.
 //!
 //! An edit of a new kind gets a row in [`EDITS`].
 
@@ -24,16 +24,17 @@ use toml::de::{DeTable, DeValue};
 
 use crate::curve::read_tone_curve;
 use crate::error::PresetError;
+use crate::state::State;
 use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
 
-/// The largest preset that is read.
-const MAX_FILE_BYTES: u64 = 1 << 20;
+/// The largest preset that is read, and the largest state in a project.
+pub const MAX_FILE_BYTES: u64 = 1 << 20;
 
-/// The most edits a preset may have.
-const MAX_EDITS: usize = 1000;
+/// The most edits a preset or a project may have.
+pub const MAX_EDITS: usize = 1000;
 
 /// The version of the layout that this module reads.
-const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 1;
 
 /// A look to use on any photo.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,6 +93,15 @@ const EDITS: &[EditFormat] = &[
     },
 ];
 
+/// Which file the settings are in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// A preset, which says the version of its format, and holds no skipped edits.
+    Preset,
+    /// The state in a project, whose format version is elsewhere. Each edit says whether it is enabled.
+    Project,
+}
+
 /// Every demosaicing method: its name, and each of its versions.
 const DEMOSAICING: &[(&str, &[(u32, Demosaicing)])] =
     &[("markesteijn", &[(1, Demosaicing::Markesteijn1)])];
@@ -120,6 +130,20 @@ pub fn read_preset(path: &Path) -> Result<Preset, PresetError> {
 
 /// Reads a preset with these contents.
 fn parse(contents: &[u8]) -> Result<Preset, PresetError> {
+    let State {
+        sensor_stage,
+        chain,
+        export,
+    } = parse_state(contents, Layout::Preset)?;
+    Ok(Preset {
+        sensor_stage,
+        chain,
+        export,
+    })
+}
+
+/// Reads the settings in a file with these contents.
+pub fn parse_state(contents: &[u8], layout: Layout) -> Result<State, PresetError> {
     if contents.len() as u64 > MAX_FILE_BYTES {
         return Err(PresetError::TooLarge);
     }
@@ -127,7 +151,7 @@ fn parse(contents: &[u8]) -> Result<Preset, PresetError> {
     let text = match std::str::from_utf8(contents) {
         Ok(text) => text,
         Err(error) => {
-            let problem = "this is not text in UTF-8, which a preset must be";
+            let problem = "this is not text in UTF-8, which it must be";
             mistakes.add(error.valid_up_to(), problem.to_owned());
             return Err(PresetError::Mistakes(mistakes.into_sorted()));
         }
@@ -144,15 +168,15 @@ fn parse(contents: &[u8]) -> Result<Preset, PresetError> {
         add_toml_errors(&mut mistakes, &errors);
         return Err(PresetError::Mistakes(mistakes.into_sorted()));
     }
-    let preset = read_file(&file, &mut mistakes)?;
+    let state = read_file(&file, &mut mistakes, layout)?;
     if mistakes.count() > 0 {
         return Err(PresetError::Mistakes(mistakes.into_sorted()));
     }
-    Ok(preset)
+    Ok(state)
 }
 
 /// Notes what is not valid TOML: the first error on each line, as it often causes the others there.
-fn add_toml_errors(mistakes: &mut Mistakes, errors: &[toml::de::Error]) {
+pub fn add_toml_errors(mistakes: &mut Mistakes, errors: &[toml::de::Error]) {
     let mut placed: Vec<(usize, &str)> = errors
         .iter()
         .filter_map(|error| Some((error.span()?.start, error.message())))
@@ -173,20 +197,20 @@ fn add_toml_errors(mistakes: &mut Mistakes, errors: &[toml::de::Error]) {
 }
 
 /// Reads the whole file, noting its mistakes.
-fn read_file(file: &Spanned<DeTable<'_>>, mistakes: &mut Mistakes) -> Result<Preset, PresetError> {
+fn read_file(
+    file: &Spanned<DeTable<'_>>,
+    mistakes: &mut Mistakes,
+    layout: Layout,
+) -> Result<State, PresetError> {
     let mut table = Table::new(file.get_ref(), 0..0, "");
-    let mut preset = Preset {
-        sensor_stage: SensorStage::default(),
-        chain: EditChain::default(),
-        export: ExportSettings::default(),
-    };
-    if !read_format_version(&mut table, mistakes) {
+    let mut state = State::default();
+    if layout == Layout::Preset && !read_format_version(&mut table, mistakes) {
         // The rest may mean something else there.
-        return Ok(preset);
+        return Ok(state);
     }
-    preset.sensor_stage = read_table(&mut table, mistakes, "sensor_stage", read_sensor_stage);
-    preset.export.format = read_table(&mut table, mistakes, "export", read_export_format);
-    preset.export.jpeg = read_table(&mut table, mistakes, "jpeg_export", read_jpeg_settings);
+    state.sensor_stage = read_table(&mut table, mistakes, "sensor_stage", read_sensor_stage);
+    state.export.format = read_table(&mut table, mistakes, "export", read_export_format);
+    state.export.jpeg = read_table(&mut table, mistakes, "jpeg_export", read_jpeg_settings);
     // It has no settings yet, but what does not belong there is still a mistake.
     read_table(&mut table, mistakes, "tiff_export", |_, _| ());
     if let Some(value) = table.get("edit") {
@@ -196,19 +220,20 @@ fn read_file(file: &Spanned<DeTable<'_>>, mistakes: &mut Mistakes) -> Result<Pre
             }
             DeValue::Array(edits) => {
                 let edits = (1..).zip(edits.iter());
-                let read = edits.filter_map(|(number, edit)| read_edit(number, edit, mistakes));
-                preset.chain.edits = read.collect();
+                let read =
+                    edits.filter_map(|(number, edit)| read_edit(number, edit, mistakes, layout));
+                state.chain.edits = read.collect();
             }
             _ => table.add_wrong(mistakes, "edit", value, "one [[edit]] block for each edit"),
         }
     }
     table.finish(mistakes);
-    Ok(preset)
+    Ok(state)
 }
 
 /// Checks the version of the layout. Gives whether the rest of the file can be read: not if its layout is
 /// newer.
-fn read_format_version(table: &mut Table<'_>, mistakes: &mut Mistakes) -> bool {
+pub fn read_format_version(table: &mut Table<'_>, mistakes: &mut Mistakes) -> bool {
     const NAME: &str = "format_version";
     let allowed = FORMAT_VERSION.to_string();
     let Some(value) = table.get(NAME) else {
@@ -412,7 +437,12 @@ fn read_jpeg_settings(table: &mut Table<'_>, mistakes: &mut Mistakes) -> JpegSet
 }
 
 /// Reads one `[[edit]]` block, the `number`th. `None` if a mistake leaves no edit to go on with.
-fn read_edit(number: usize, value: &Spanned<DeValue<'_>>, mistakes: &mut Mistakes) -> Option<Edit> {
+fn read_edit(
+    number: usize,
+    value: &Spanned<DeValue<'_>>,
+    mistakes: &mut Mistakes,
+    layout: Layout,
+) -> Option<Edit> {
     let place = format!("edit {number}");
     let DeValue::Table(entries) = value.get_ref() else {
         let shown = describe(value.get_ref());
@@ -436,6 +466,7 @@ fn read_edit(number: usize, value: &Spanned<DeValue<'_>>, mistakes: &mut Mistake
     };
     table.rename(format!("{place} ({name})"));
     let version = table.version(mistakes, format.versions)?;
+    let enabled = layout == Layout::Preset || table.switch(mistakes, "enabled", true);
     let before = mistakes.count();
     let read = (format.read)(&mut table, mistakes, version);
     // Settings that are right one by one can still be wrong together. If one was wrong by itself, its
@@ -446,7 +477,8 @@ fn read_edit(number: usize, value: &Spanned<DeValue<'_>>, mistakes: &mut Mistake
         table.add_mistake(mistakes, &error.to_string());
     }
     table.finish(mistakes);
-    read.ok().map(Edit::new)
+    let kind = read.ok()?;
+    Some(Edit { kind, enabled })
 }
 
 #[cfg(test)]

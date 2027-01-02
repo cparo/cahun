@@ -7,10 +7,10 @@ depend on the camera's file format. That covers the file's own headers, maker-sp
 preview image embedded in the file. A field it does not understand must be listed as unknown, never
 dropped.
 
-The types are defined in `editor_core`, as a list of fields that each have a place, a name and a value.
-Each field must also keep the identifier the file uses for it, and its value whole, since a [project](projects.md#project-layout)
-stores both. Bytes that no header accounts for must be listed as unknown, unless they are zero. Damaged metadata must
-fail the whole read, never give a partial list
+The types are defined in `editor_core`, as a list of fields that each have a place, an identifier, a name if Cahun knows it, and
+a value. The [identifier](projects.md#project-entries) is the one the file uses, and the value must be whole, since a
+[project](projects.md#project-layout) stores both. The pictures in embedded images must be left out. Bytes that no header
+accounts for must be listed as unknown, unless they are zero. Damaged metadata must fail the whole read, never give a partial list
 ([ADR-0032](../adrs/0032-photo-metadata-is-a-list-of-named-fields-defined.md), [ADR-0081](../adrs/0081-a-project-puts-what-never-changes-first-and-keeps.md)).
 
 `cahun` must display one file's metadata, and only when the user asks for it

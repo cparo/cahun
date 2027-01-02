@@ -9,7 +9,7 @@ use crate::image::{Image, LinearCamera, Oklab};
 use crate::markesteijn::markesteijn;
 use crate::noise::Noise;
 use crate::noise_reduction::NoiseReduction;
-use crate::sensor::{Calibration, SensorValues, TILE, WhiteBalance};
+use crate::sensor::{Calibration, FilterLayout, SensorValues, TILE, WhiteBalance};
 use crate::white_balance::ChosenLight;
 use crate::x_trans;
 
@@ -53,6 +53,13 @@ impl WhiteBalanceSetting {
 pub enum Demosaicing {
     /// Version 1 of Markesteijn's algorithm, for sensors with the X-Trans layout.
     Markesteijn1,
+}
+
+impl Demosaicing {
+    /// The default for sensors with this layout. `None` if it has no name, and so cannot be asked for.
+    pub fn default_for(layout: &FilterLayout) -> Option<Self> {
+        x_trans::is_x_trans(layout).then_some(Self::Markesteijn1)
+    }
 }
 
 /// Something in the settings that did not suit the photo, and what was done instead. Its text is for

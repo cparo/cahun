@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use editor_core::metadata::{Metadata, Name, Place, Value};
+use editor_core::metadata::{Metadata, Place, Value};
 use editor_core::sensor::{SensorValues, Turn};
 
 use crate::error::RawError;
@@ -80,8 +80,7 @@ fn read_turn(file: &[u8], preview: Range<usize>) -> Result<Turn, RawError> {
     let result = jpeg::read(&mut reader, preview, Place::EmbeddedPreview, 0);
     let name = tags::Table::Image.name(ORIENTATION);
     let orientation = reader.fields().iter().find(|field| {
-        field.place == Place::EmbeddedPreview
-            && matches!(field.name, Name::Known(known) if Some(known) == name)
+        field.place == Place::EmbeddedPreview && name.is_some() && field.name.as_deref() == name
     });
     let Some(orientation) = orientation else {
         // Damage may be what hides it.
@@ -118,18 +117,18 @@ fn read_header(reader: &mut Reader<'_>) -> Result<u64, RawError> {
         reader.reserve_field(length, at)?;
         reader.add(
             Place::RawFile,
-            name.map_or_else(
-                || Name::Unknown(format!("header bytes from {at}")),
-                Name::Known,
-            ),
+            format!("header bytes from {at}"),
+            name,
             text_or_data(bytes),
         );
     }
-    let range = reader.range(&reader.whole(), 0x6c, 4, "the header")?;
+    let at = 0x6c;
+    let range = reader.range(&reader.whole(), at, 4, "the header")?;
     let compression = ByteOrder::Big.unsigned(reader.claim(range)?);
     reader.add(
         Place::RawFile,
-        Name::Known("Raw compression code"),
+        format!("header bytes from {at}"),
+        Some("Raw compression code"),
         Value::Integers(vec![compression as i64]),
     );
     Ok(compression)
@@ -162,7 +161,8 @@ fn read_directory(reader: &mut Reader<'_>, window: &Range<usize>) -> Result<(), 
         let bytes = reader.claim(range)?;
         reader.add(
             Place::RawFile,
-            tags::name_or_unknown(tags::raf(tag), tag),
+            tags::identifier(tag),
+            tags::raf(tag),
             directory_value(tag, bytes),
         );
         offset += 4 + length;
@@ -205,16 +205,16 @@ mod tests {
         metadata
             .fields
             .iter()
-            .find(|f| f.place == place && f.name == Name::Known(name))
+            .find(|f| f.place == place && f.name.as_deref() == Some(name))
             .map(|f| &f.value)
     }
 
-    /// The value of the first field with this place and unknown label.
-    fn unknown<'a>(metadata: &'a Metadata, place: Place, label: &str) -> Option<&'a Value> {
+    /// The value of the first field with this place and identifier that has no name.
+    fn unknown<'a>(metadata: &'a Metadata, place: Place, identifier: &str) -> Option<&'a Value> {
         metadata
             .fields
             .iter()
-            .find(|f| f.place == place && f.name == Name::Unknown(label.to_owned()))
+            .find(|f| f.place == place && f.identifier == identifier && f.name.is_none())
             .map(|f| &f.value)
     }
 

@@ -66,7 +66,7 @@ Developing the photo takes a few seconds. It looks the way [`cahun develop`](#de
 - The same bar tells you if something about the photo could not be done, such as measuring its [noise](glossary.md#noise).
   **Dismiss** closes it.
 - If a file cannot be opened, a message in the middle of the window says why. **OK** or Escape closes it.
-- Projects cannot be opened yet.
+- The window cannot open [projects](#developing-a-project) yet.
 
 ### File menu
 
@@ -103,6 +103,21 @@ cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001-export.jpg
 - The image covers the whole sensor, whatever aspect ratio the camera was set to.
 - A photo taken with the camera turned on its side comes out upright.
 
+### Developing a project
+
+```sh
+cahun develop DSCF0001.cahun DSCF0001-export.jpg
+```
+
+A project (`.cahun`) is one file that holds a photo with its edits, so that you can go on without the raw file. Cahun cannot make
+projects yet, but this command can already develop one, with the edits and export settings in it. The project is not changed.
+
+- A preset cannot be applied to a project.
+- If the project is damaged, or has an edit, setting or version that this Cahun does not know, Cahun says what is wrong and creates
+  no image.
+- Besides the photo, a project holds everything its raw file records, such as the location and the camera's serial number. Whoever gets
+  the project can read that.
+
 ### Image files
 
 The ending of the new image's name chooses the kind of file:
@@ -121,7 +136,7 @@ These options set how a JPEG file is written. They cannot be used with a TIFF fi
 cahun develop --quality 85 --chroma-subsampling 4:2:0 DSCF0001.RAF DSCF0001-small.jpg
 ```
 
-A [preset](presets.md#export-settings) can hold these settings too. An option goes before the preset.
+A [preset](presets.md#export-settings) can hold these settings too, and so can a project. An option goes before either.
 
 Both kinds of file are in [sRGB](glossary.md#srgb), and hold a [color profile](glossary.md#color-profile) that says so. Colors
 too strong for sRGB are made weaker until they fit, keeping their hue and lightness. Nothing else the raw file records, such as
@@ -146,7 +161,7 @@ It reads Fujifilm raw files (`.RAF`) and is tested with those of the X-E3. The f
 they are in the file. The same fact can appear in several groups.
 
 - **Unknown** marks a field whose meaning Cahun does not know. Cahun shows its numbers or first bytes, and
-  any plain text of four or more characters it finds inside.
+  any plain text of four or more characters it finds inside. If there is more than it shows, it says how much.
 - A name ending in **code** means the number is the camera's own code for a setting.
 - **(blank)** means the camera left the field empty.
 

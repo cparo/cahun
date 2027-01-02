@@ -38,6 +38,51 @@ Only `edit_files` may read or write a project. It must hold these entries, in th
 
 ([ADR-0081](../adrs/0081-a-project-puts-what-never-changes-first-and-keeps.md))
 
+## Project entries
+
+`project.toml` must hold exactly these names, all in the `[sensor_values]` table but the first:
+
+```toml
+format_version = 1
+
+[sensor_values]
+width = 6160                    # of the whole sensor, in pixels
+height = 4032
+crop = { top = 16, left = 16, width = 6000, height = 4000 }
+color_filter_layout = ["RBGBRG", "GGRGGB", "GGBGGR", "BRGRBG", "GGBGGR", "GGRGGB"]
+black_levels = [[1022, 1022, 1022, 1022, 1022, 1022], ...]    # 6 rows of 6, from the sensor's corner
+white_level = 16382
+white_balance = { red = 600.0, green = 300.0, blue = 500.0 }
+xyz_to_camera = [[11434.0, -4948.0, -1210.0], [-3746.0, 12042.0, 1903.0], [-666.0, 1479.0, 5235.0]]
+dynamic_range_push = 1.72       # in stops, as is the next
+highlight_room = 1.72
+turn = "none"                   # or "clockwise", "half", "counterclockwise": what makes the photo upright
+aspect_ratio = { width = 3, height = 2 }    # set in the camera, before the turn
+```
+
+`metadata.toml` must hold one `[[field]]` block for each field:
+
+```toml
+[[field]]
+place = "embedded preview"      # or "raw file", "sensor values", "maker fields", "embedded thumbnail", "unaccounted"
+identifier = "Exif tag 0x829a"
+name = "Exposure time (s)"      # only if Cahun knows it
+fractions = [[10, 1000]]        # or text = "...", integers = [...], decimals = [...], data = "00ff"
+```
+
+- An identifier must name the kind of directory where a place has several. It must never change, and nothing but it and the place
+  may be used to recognize a field. A name is only to show.
+- `data` is bytes in hexadecimal. A decimal that is not a number must be its 64 bits in hexadecimal, as a text.
+- `edits.toml` must not have a `format_version`, and must always name a demosaicing method that has a name.
+- A snapshot must start with `name`, a text, and `time`, a date and time with its offset from UTC. Its state must follow, kept word
+  for word. Snapshots are numbered from 0001 to 9999 in rising order, and numbers may be left out.
+- Numbers must read back bit for bit. The same project must always give the same bytes.
+- The limits are 1 GiB for the file, 2^26 sensor values, 64 MiB for the metadata, 2 MiB for a snapshot, and for the current state
+  those of [a preset](presets.md#mistakes-in-presets). The number of values in the metadata and in all snapshots must be limited too.
+  Every size must be checked before memory is reserved for it. Cahun must write nothing that it would refuse to read.
+
+([ADR-0129](../adrs/0129-a-project-names-every-part-of-its-entries-and.md))
+
 ## Starting a project
 
 A raw file opens without a project, and the [opening panel](window.md#opening-panel) must offer to start one. No version of
@@ -108,7 +153,10 @@ What counts as a mistake is the same as [in a preset](presets.md#mistakes-in-pre
 - A snapshot's own mistakes must be reported only when it is restored, with the same choices.
 - **Damage, invalid TOML or a newer `format_version`:** the project must not be opened, and the error must say why. An entry
   that is missing, repeated, unexpected, compressed, overlapping another or of the wrong size counts as damage, as does a
-  wrong checksum.
+  wrong checksum, and any missing, unknown or wrong name in `project.toml` or `metadata.toml`.
+- No error may repeat a project's metadata.
+- Until the window can skip faulty edits, a project with any mistake in its current state must be refused, with all of them listed
+  ([ADR-0107](../adrs/0107-the-first-controls-wait-for-projects.md)).
 
 ([ADR-0085](../adrs/0085-a-project-with-edits-cahun-cannot-use-opens-after.md))
 
@@ -117,6 +165,7 @@ What counts as a mistake is the same as [in a preset](presets.md#mistakes-in-pre
 `cahun develop` must accept a project in place of a raw file, and use its current state and export settings.
 
 - Any mistake in the current state must create no image and fail.
+- A file is taken for a project if its name ends in `.cahun`, in capitals or not.
 - `--preset` with a project is an error.
 - The command line must not create or change a project.
 

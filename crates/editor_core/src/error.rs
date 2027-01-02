@@ -110,8 +110,8 @@ pub enum SensorError {
     /// The white level is not above every black level.
     #[error("a black level is not below the white level")]
     BadLevels,
-    /// A white balance level is zero or not a number.
-    #[error("a white balance level is not above zero")]
+    /// A white balance level is zero or not a number, or far above another.
+    #[error("the white balance levels are not plausible")]
     BadWhiteBalance,
     /// The dynamic range push is not a plausible number of stops.
     #[error("the dynamic range push is out of range")]
@@ -119,7 +119,10 @@ pub enum SensorError {
     /// The highlight room is not a plausible number of stops.
     #[error("the highlight room is out of range")]
     BadHighlightRoom,
+    /// The aspect ratio has no width or no height.
+    #[error("the aspect ratio has a zero in it")]
+    BadAspectRatio,
     /// The camera's colors cannot be converted to a standard color space.
-    #[error("the camera's color matrix cannot be inverted")]
+    #[error("the camera's color matrix is not plausible")]
     BadColors,
 }
