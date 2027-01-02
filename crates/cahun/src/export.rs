@@ -67,7 +67,6 @@ pub fn export(open: &OpenFiles, export: &Export) -> Result<(), String> {
 mod tests {
     use std::error::Error;
     use std::path::PathBuf;
-    use std::process::Command;
     use std::sync::Arc;
 
     use editor_core::export::{ChromaSubsampling, ExportSettings, JpegQuality, JpegSettings};
@@ -75,7 +74,7 @@ mod tests {
     use editor_core::state::State;
     use editor_core::workers::{AbandonSwitch, RightOfWay, Workers};
     use editor_ui::{Files, OpenPhoto, Opened, Project, RawPhoto, Source};
-    use test_files::folder::TemporaryFolder;
+    use test_files::folder::{TemporaryFolder, link};
 
     use super::*;
     use crate::arguments::ExportOptions;
@@ -149,12 +148,6 @@ mod tests {
         let mut names = names.collect::<std::io::Result<Vec<_>>>()?;
         names.sort();
         Ok(names)
-    }
-
-    /// Makes a symbolic link. Gives whether that worked: the standard library makes them in another way on each system.
-    fn link(to: &Path, at: &Path) -> bool {
-        let _ = Command::new("ln").arg("-s").args([to, at]).status();
-        std::fs::symlink_metadata(at).is_ok_and(|link| link.is_symlink())
     }
 
     const OPEN: &str = "it is a file of the photo that is open, which an export never replaces";

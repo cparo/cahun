@@ -221,7 +221,7 @@ mod tests {
     use editor_core::white_balance::ChosenLight;
     use editor_ui::{ChosenPlace, Files, Opened, Project, Source};
     use std::sync::Arc;
-    use test_files::folder::TemporaryFolder;
+    use test_files::folder::{TemporaryFolder, link};
 
     use super::*;
     use crate::arguments::ExportOptions;
@@ -595,8 +595,8 @@ mod tests {
             let hard = started.at(&format!("hard {number}.toml"));
             std::fs::hard_link(file, &hard)?;
             let soft = started.at(&format!("soft {number}.toml"));
-            let _ = Command::new("ln").arg("-s").args([file, &soft]).status();
-            for path in [hard, soft].iter().filter(|path| path.exists()) {
+            let is_link = link(file, &soft);
+            for path in [Some(hard), is_link.then_some(soft)].iter().flatten() {
                 for may_lose in [false, true] {
                     let result = started.save_at(chosen(path.clone()), may_lose);
                     assert_eq!(result, failed(OPEN), "{path:?}");
@@ -619,16 +619,15 @@ mod tests {
     #[test]
     fn test_save_replaces_a_link_and_not_its_target() -> Result<(), Box<dyn Error>> {
         let started = Started::new()?;
-        let [target, link] = ["target.toml", "link.toml"].map(|name| started.at(name));
+        let [target, soft] = ["target.toml", "link.toml"].map(|name| started.at(name));
         std::fs::write(&target, SOFT)?;
-        let _ = Command::new("ln").arg("-s").args([&target, &link]).status();
-        if !link.exists() {
+        if !link(&target, &soft) {
             eprintln!("skipped: no symbolic link could be made here");
             return Ok(());
         }
         // The target keeps its comments, so there is nothing to ask.
-        assert_eq!(started.save(&link), Ok(()));
-        assert!(!std::fs::symlink_metadata(&link)?.is_symlink());
+        assert_eq!(started.save(&soft), Ok(()));
+        assert!(!std::fs::symlink_metadata(&soft)?.is_symlink());
         assert_eq!(std::fs::read(&target)?, SOFT.as_bytes());
         Ok(())
     }
