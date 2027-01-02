@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use editor_core::color::{encode_srgb, fit_to_srgb};
 use editor_core::export::{ExportFormat, ExportSettings};
 use editor_core::image::{EncodedSrgb, Image, Oklab};
+use editor_core::workers::Workers;
 
 use crate::error::BaselineError;
 
@@ -68,8 +69,7 @@ impl Output {
             ..ExportSettings::default()
         };
         let path = temporary_path();
-        let written =
-            image_export::write_new_file(&path, &encode_srgb(fit_to_srgb(image)), &settings);
+        let written = image_export::write_new_file(&path, &exported(image)?, &settings);
         let bytes = std::fs::read(&path);
         // A file that stays behind in the temporary folder does no harm.
         let _ = std::fs::remove_file(&path);
@@ -94,7 +94,7 @@ impl Output {
                     if is_shown { pixel } else { [0.0; 3] }
                 });
                 let image = Image::new(self.width, pixels.collect());
-                image.map(|image| encode_srgb(fit_to_srgb(image)))
+                image.map(exported).transpose()?
             }
             Kind::Exported => {
                 let pixels = pixels.map(|pixel| pixel.map(|value| value as f32 / 65_535.0));
@@ -122,6 +122,12 @@ impl Output {
     pub(crate) fn same_shape(&self, other: &Self) -> bool {
         (self.kind, self.width, self.pixels.len()) == (other.kind, other.width, other.pixels.len())
     }
+}
+
+/// The image as Cahun exports it, before its values are rounded.
+fn exported(image: Image<Oklab>) -> Result<Image<EncodedSrgb>, BaselineError> {
+    let workers = Workers::all();
+    Ok(encode_srgb(fit_to_srgb(image, &workers)?, &workers)?)
 }
 
 /// A path in the system's temporary folder that nothing else uses.

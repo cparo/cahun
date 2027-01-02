@@ -1,7 +1,9 @@
 //! The photo as the graphics processor gets it: reduced, in linear sRGB and 16-bit floating-point values.
 
+use editor_core::Abandoned;
 use editor_core::image::{Image, LinearSrgb};
 use editor_core::reduce::reduce;
+use editor_core::workers::Workers;
 
 /// How many bytes one pixel takes: four values of two bytes.
 pub const BYTES_PER_PIXEL: u32 = 8;
@@ -16,17 +18,25 @@ pub struct Picture {
 
 impl Picture {
     /// This finished image reduced to `size`, its width and height, which must not be larger than the image.
-    pub fn new(image: &Image<LinearSrgb>, (width, height): (u32, u32)) -> Self {
-        let reduced = reduce(image, width as usize, height as usize);
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned.
+    pub fn new(
+        image: &Image<LinearSrgb>,
+        (width, height): (u32, u32),
+        workers: &Workers,
+    ) -> Result<Self, Abandoned> {
+        let reduced = reduce(image, width as usize, height as usize, workers)?;
         // Reducing can take values a little beyond the range of sRGB.
         let values = reduced.pixels().iter().flat_map(|[red, green, blue]| {
             [*red, *green, *blue, 1.0].map(|value| half_bits(value.clamp(0.0, 1.0)))
         });
-        Self {
+        Ok(Self {
             width: reduced.width() as u32,
             height: reduced.height() as u32,
             bytes: values.flat_map(u16::to_ne_bytes).collect(),
-        }
+        })
     }
 
     /// The width and height in pixels.
@@ -91,7 +101,7 @@ mod tests {
     #[test]
     fn test_new_limits_values_and_adds_alpha() -> Result<(), Box<dyn Error>> {
         let image = Image::new(1, vec![[-0.5, 0.5, 1.5]]).ok_or("no image")?;
-        let picture = Picture::new(&image, (1, 1));
+        let picture = Picture::new(&image, (1, 1), &Workers::all())?;
         let expected: Vec<u8> = [0x0000_u16, 0x3800, 0x3c00, 0x3c00]
             .into_iter()
             .flat_map(u16::to_ne_bytes)

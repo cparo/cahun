@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::color::to_oklab;
 use crate::demosaic::{Average, Mosaic};
+use crate::error::Abandoned;
 use crate::hot_pixels::{HotPixelFix, find_hot_pixels};
 use crate::image::{Image, LinearCamera, Oklab};
 use crate::markesteijn::markesteijn;
@@ -11,6 +12,7 @@ use crate::noise::Noise;
 use crate::noise_reduction::NoiseReduction;
 use crate::sensor::{Calibration, FilterLayout, SensorValues, TILE, WhiteBalance};
 use crate::white_balance::ChosenLight;
+use crate::workers::Workers;
 use crate::x_trans;
 
 /// The settings of the sensor stage.
@@ -127,28 +129,37 @@ pub struct Developed {
 /// Highlights are limited to the lowest level at which any of the camera's colors is full, so that
 /// blown ones come out neutral. After that the image is brightened by the dynamic range push, so it
 /// can hold values brighter than white. It is turned upright.
-pub fn develop(sensor: &SensorValues, settings: &SensorStage) -> Developed {
+///
+/// # Errors
+///
+/// When the work was abandoned.
+pub fn develop(
+    sensor: &SensorValues,
+    settings: &SensorStage,
+    workers: &Workers,
+) -> Result<Developed, Abandoned> {
     let calibration = sensor.calibration();
     let white_balance = settings.white_balance.levels(calibration);
     let mut warnings = Vec::new();
-    let values = subtract_black(sensor);
-    let values = clean(sensor, values, settings, &mut warnings);
-    let values = balance(sensor, values, &white_balance);
+    let values = subtract_black(sensor, workers)?;
+    let values = clean(sensor, values, settings, &mut warnings, workers)?;
+    let values = balance(sensor, values, &white_balance, workers)?;
     let camera = demosaic(
         sensor,
         &values,
         &white_balance,
         settings.demosaicing,
         &mut warnings,
-    );
-    let camera = limit_highlights(camera, &white_balance);
-    let image = calibration.colors.to_linear_srgb(camera);
+        workers,
+    )?;
+    let camera = limit_highlights(camera, &white_balance, workers)?;
+    let image = calibration.colors.to_linear_srgb(camera, workers)?;
     let gain = calibration.dynamic_range_push.exp2();
-    let brightened = image.map(|pixel| pixel.map(|value| value * gain));
-    Developed {
-        image: to_oklab(brightened).turned(calibration.turn),
+    let brightened = image.map(workers, |pixel| pixel.map(|value| value * gain))?;
+    Ok(Developed {
+        image: to_oklab(brightened, workers)?.turned(calibration.turn, workers)?,
         warnings,
-    }
+    })
 }
 
 /// How much to amplify red, green and blue for this white balance, where green stays as it is. It is
@@ -179,13 +190,14 @@ fn clean(
     mut values: Vec<f32>,
     settings: &SensorStage,
     warnings: &mut Vec<Warning>,
-) -> Vec<f32> {
+    workers: &Workers,
+) -> Result<Vec<f32>, Abandoned> {
     let noise_reduction = &settings.noise_reduction;
     let steps = match (
         settings.hot_pixel_fix.enabled(),
         noise_reduction.amount() > 0.0,
     ) {
-        (false, false) => return values,
+        (false, false) => return Ok(values),
         (true, false) => LeftOut::HotPixelFix,
         (false, true) => LeftOut::NoiseReduction,
         (true, true) => LeftOut::Both,
@@ -193,27 +205,27 @@ fn clean(
     let calibration = sensor.calibration();
     if !x_trans::is_x_trans(&calibration.layout) {
         warnings.push(Warning::StepsForOtherLayout(steps));
-        return values;
+        return Ok(values);
     }
     let black_levels = calibration.black_levels.iter().flatten();
     let black = black_levels.fold(0, |highest, black| highest.max(*black));
     let full = f32::from(calibration.white_level - black);
     // Patent condition (ADR-0101): when the noise cannot be measured the steps are left out. ISO or gain never
     // stands in for it.
-    let Some(noise) = Noise::measure(&mosaic(sensor, &values), full) else {
+    let Some(noise) = Noise::measure(&mosaic(sensor, &values), full, workers)? else {
         warnings.push(Warning::UnknownNoise(steps));
-        return values;
+        return Ok(values);
     };
     if settings.hot_pixel_fix.enabled() {
         // All are found before any is replaced, so that none is judged by a value already changed.
-        for hot in find_hot_pixels(&mosaic(sensor, &values), &noise) {
+        for hot in find_hot_pixels(&mosaic(sensor, &values), &noise, workers)? {
             values[hot.at] = hot.value;
         }
     }
     if noise_reduction.amount() > 0.0 {
-        values = noise_reduction.apply(&mosaic(sensor, &values), &noise);
+        values = noise_reduction.apply(&mosaic(sensor, &values), &noise, workers)?;
     }
-    values
+    Ok(values)
 }
 
 /// Finds the missing colors of these balanced values with this method, or with the default for the filter
@@ -224,7 +236,8 @@ fn demosaic(
     white_balance: &WhiteBalance,
     method: Option<Demosaicing>,
     warnings: &mut Vec<Warning>,
-) -> Image<LinearCamera> {
+    workers: &Workers,
+) -> Result<Image<LinearCamera>, Abandoned> {
     let calibration = sensor.calibration();
     let mosaic = mosaic(sensor, values);
     // For the algorithm, 1 is where the first of the three colors is full.
@@ -232,32 +245,41 @@ fn demosaic(
     let to_xyz = calibration.colors.to_xyz();
     let to_xyz = to_xyz.map(|row| row.map(|number| number / full));
     // Markesteijn's algorithm is the default wherever it works, and so far the only method to ask for.
-    let pixels = markesteijn(&mosaic, &to_xyz).unwrap_or_else(|| {
-        warnings.extend(method.map(Warning::OtherLayout));
-        Average::new(mosaic.layout).all(&mosaic)
-    });
-    Image::from_complete_rows(mosaic.crop.width, pixels)
+    let pixels = match markesteijn(&mosaic, &to_xyz, workers)? {
+        Some(pixels) => pixels,
+        None => {
+            warnings.extend(method.map(Warning::OtherLayout));
+            Average::new(mosaic.layout).all(&mosaic, workers)?
+        }
+    };
+    Ok(Image::from_complete_rows(mosaic.crop.width, pixels))
 }
 
 /// The values inside the crop with the black level subtracted, in the units that the camera recorded. Noise
 /// can be below zero.
-fn subtract_black(sensor: &SensorValues) -> Vec<f32> {
+fn subtract_black(sensor: &SensorValues, workers: &Workers) -> Result<Vec<f32>, Abandoned> {
     let black_levels = &sensor.calibration().black_levels;
     let crop = sensor.crop();
-    let mut levels = Vec::with_capacity(crop.width * crop.height);
-    let rows = sensor.values().chunks_exact(sensor.width()).enumerate();
-    for (row, values) in rows.skip(crop.top).take(crop.height) {
-        let values = values.iter().enumerate().skip(crop.left).take(crop.width);
-        levels.extend(values.map(|(column, value)| {
-            f32::from(*value) - f32::from(black_levels[row % TILE][column % TILE])
-        }));
-    }
-    levels
+    let mut levels = vec![0.0; crop.width * crop.height];
+    workers.share_rows(&mut levels, crop.width, |first, rows| {
+        for (row, levels) in (crop.top + first..).zip(rows.chunks_exact_mut(crop.width)) {
+            let values = &sensor.values()[row * sensor.width() + crop.left..];
+            for ((column, value), level) in (crop.left..).zip(values).zip(levels) {
+                *level = f32::from(*value) - f32::from(black_levels[row % TILE][column % TILE]);
+            }
+        }
+    })?;
+    Ok(levels)
 }
 
 /// Scales values that have the black level subtracted so that a full green pixel is 1, and applies the white
 /// balance. Values are not limited: full red and blue pixels are usually above 1.
-fn balance(sensor: &SensorValues, mut values: Vec<f32>, white_balance: &WhiteBalance) -> Vec<f32> {
+fn balance(
+    sensor: &SensorValues,
+    mut values: Vec<f32>,
+    white_balance: &WhiteBalance,
+    workers: &Workers,
+) -> Result<Vec<f32>, Abandoned> {
     let calibration = sensor.calibration();
     let crop = sensor.crop();
     let amplify = amplification(white_balance);
@@ -270,12 +292,14 @@ fn balance(sensor: &SensorValues, mut values: Vec<f32>, white_balance: &WhiteBal
             amplify[calibration.layout.color(row, column) as usize] / (white - black)
         })
     });
-    for (row, values) in values.chunks_exact_mut(crop.width).enumerate() {
-        for (column, value) in values.iter_mut().enumerate() {
-            *value *= tile[row % TILE][column % TILE];
+    workers.share_rows(&mut values, crop.width, |first, rows| {
+        for (row, values) in (first..).zip(rows.chunks_exact_mut(crop.width)) {
+            for (column, value) in values.iter_mut().enumerate() {
+                *value *= tile[row % TILE][column % TILE];
+            }
         }
-    }
-    values
+    })?;
+    Ok(values)
 }
 
 /// Limits every color to the lowest level at which one of them is full. Above that the true color is
@@ -283,9 +307,10 @@ fn balance(sensor: &SensorValues, mut values: Vec<f32>, white_balance: &WhiteBal
 fn limit_highlights(
     image: Image<LinearCamera>,
     white_balance: &WhiteBalance,
-) -> Image<LinearCamera> {
+    workers: &Workers,
+) -> Result<Image<LinearCamera>, Abandoned> {
     let limit = lowest_full_level(white_balance);
-    image.map(|pixel| pixel.map(|value| value.min(limit)))
+    image.map(workers, |pixel| pixel.map(|value| value.min(limit)))
 }
 
 #[cfg(test)]
@@ -306,8 +331,13 @@ mod tests {
     };
 
     /// Develops with the default settings.
-    fn develop(sensor: &SensorValues) -> Image<Oklab> {
-        super::develop(sensor, &SensorStage::default()).image
+    fn develop(sensor: &SensorValues) -> Result<Image<Oklab>, Abandoned> {
+        Ok(develop_with(sensor, &SensorStage::default())?.image)
+    }
+
+    /// Develops with these settings.
+    fn develop_with(sensor: &SensorValues, settings: &SensorStage) -> Result<Developed, Abandoned> {
+        super::develop(sensor, settings, &Workers::all())
     }
 
     /// A sensor where each filter color recorded one value everywhere, and 0 outside the crop.
@@ -342,14 +372,14 @@ mod tests {
     #[test]
     fn test_develop_makes_the_cameras_white_neutral() -> Result<(), Box<dyn Error>> {
         // Above black, 2400 green is 0.3 of 8000. Red needs 1.5 times less and blue 3 times less.
-        let image = develop(&sensor(calibration()?, [2600, 3400, 1800])?);
+        let image = develop(&sensor(calibration()?, [2600, 3400, 1800])?)?;
         assert_all(&image, [0.3; 3]);
         Ok(())
     }
 
     #[test]
     fn test_develop_keeps_colors_apart() -> Result<(), Box<dyn Error>> {
-        let image = develop(&sensor(calibration()?, [5000, 1800, 1000])?);
+        let image = develop(&sensor(calibration()?, [5000, 1800, 1000])?)?;
         assert_all(&image, [0.75, 0.1, 0.0]);
         Ok(())
     }
@@ -362,7 +392,7 @@ mod tests {
             ..calibration()?
         };
         assert_all(
-            &develop(&sensor(calibration, [2600, 3400, 1800])?),
+            &develop(&sensor(calibration, [2600, 3400, 1800])?)?,
             [1.2; 3],
         );
         Ok(())
@@ -370,7 +400,7 @@ mod tests {
 
     #[test]
     fn test_develop_makes_blown_highlights_white() -> Result<(), Box<dyn Error>> {
-        assert_all(&develop(&sensor(calibration()?, [9000; 3])?), [1.0; 3]);
+        assert_all(&develop(&sensor(calibration()?, [9000; 3])?)?, [1.0; 3]);
         Ok(())
     }
 
@@ -391,7 +421,7 @@ mod tests {
                 white_balance,
                 ..calibration()?
             };
-            let image = develop(&sensor(calibration, [9000; 3])?);
+            let image = develop(&sensor(calibration, [9000; 3])?)?;
             assert_all(&image, [limit; 3]);
         }
         Ok(())
@@ -404,7 +434,7 @@ mod tests {
             ..SensorStage::default()
         };
         let sensor = sensor(calibration()?, [2000; 3])?;
-        let image = super::develop(&sensor, &settings).image;
+        let image = develop_with(&sensor, &settings)?.image;
         Ok(*image.pixels().first().ok_or("no pixels")?)
     }
 
@@ -447,7 +477,7 @@ mod tests {
         let levels = settings.white_balance.levels(&calibration);
         let limit = levels.red / levels.green;
         assert!(limit < 0.9, "{limit}");
-        let image = super::develop(&sensor(calibration, [9000; 3])?, &settings).image;
+        let image = develop_with(&sensor(calibration, [9000; 3])?, &settings)?.image;
         assert_all(&image, [limit; 3]);
         Ok(())
     }
@@ -474,17 +504,21 @@ mod tests {
         let values: Vec<u16> = (0..flat.values().len())
             .map(|at| 1000 + 37 * at as u16)
             .collect();
-        let developed = |turn| {
+        let developed = |turn| -> Result<Image<Oklab>, Box<dyn Error>> {
             let calibration = Calibration {
                 turn,
                 ..*flat.calibration()
             };
-            SensorValues::new(values.clone(), flat.width(), CROP, calibration)
-                .map(|sensor| develop(&sensor))
+            let sensor = SensorValues::new(values.clone(), flat.width(), CROP, calibration)?;
+            Ok(develop(&sensor)?)
         };
         let lying = developed(Turn::None)?;
         for turn in [Turn::Clockwise, Turn::Half, Turn::Counterclockwise] {
-            assert_eq!(developed(turn)?, lying.clone().turned(turn), "{turn:?}");
+            assert_eq!(
+                developed(turn)?,
+                lying.clone().turned(turn, &Workers::all())?,
+                "{turn:?}"
+            );
         }
         Ok(())
     }
@@ -507,9 +541,9 @@ mod tests {
             (other, vec![Warning::OtherLayout(Demosaicing::Markesteijn1)]),
         ] {
             let sensor = sensor(calibration, [5000, 1800, 1000])?;
-            let developed = super::develop(&sensor, &chosen);
+            let developed = develop_with(&sensor, &chosen)?;
             assert_eq!(developed.warnings, warnings);
-            let default = super::develop(&sensor, &default);
+            let default = develop_with(&sensor, &default)?;
             assert_eq!(default.warnings, []);
             assert_eq!(developed.image, default.image);
             assert_all(&developed.image, [0.75, 0.1, 0.0]);
@@ -561,9 +595,15 @@ mod tests {
     fn test_clean_with_both_steps_off_leaves_every_value_as_it_was() -> Result<(), Box<dyn Error>> {
         for noisy in [true, false] {
             let sensor = with_hot_pixel(grays(noisy)?)?;
-            let values = subtract_black(&sensor);
+            let values = subtract_black(&sensor, &Workers::all())?;
             let mut warnings = Vec::new();
-            let after = clean(&sensor, values.clone(), &reduced(0.0)?, &mut warnings);
+            let after = clean(
+                &sensor,
+                values.clone(),
+                &reduced(0.0)?,
+                &mut warnings,
+                &Workers::all(),
+            )?;
             assert!(after == values);
             // Not even when the noise cannot be measured.
             assert_eq!(warnings, []);
@@ -576,7 +616,7 @@ mod tests {
         let sensor = grays(true)?;
         // How much the lightness differs from one pixel to the next.
         let roughness = |amount| -> Result<f32, Box<dyn Error>> {
-            let developed = super::develop(&sensor, &reduced(amount)?);
+            let developed = develop_with(&sensor, &reduced(amount)?)?;
             assert_eq!(developed.warnings, []);
             let pixels = developed.image.pixels();
             Ok(pixels.windows(2).map(|p| (p[0][0] - p[1][0]).abs()).sum())
@@ -602,14 +642,15 @@ mod tests {
     #[test]
     fn test_clean_replaces_only_the_hot_pixel() -> Result<(), Box<dyn Error>> {
         let sensor = with_hot_pixel(grays(true)?)?;
-        let before = subtract_black(&sensor);
+        let before = subtract_black(&sensor, &Workers::all())?;
         let mut warnings = Vec::new();
         let after = clean(
             &sensor,
             before.clone(),
             &SensorStage::default(),
             &mut warnings,
-        );
+            &Workers::all(),
+        )?;
         assert_eq!(warnings, []);
         let changed: Vec<usize> = (0..before.len())
             .filter(|at| before[*at] != after[*at])
@@ -623,23 +664,33 @@ mod tests {
     fn test_clean_reduces_the_noise_of_what_the_hot_pixel_fix_gives() -> Result<(), Box<dyn Error>>
     {
         let sensor = with_hot_pixel(grays(true)?)?;
-        let values = subtract_black(&sensor);
+        let values = subtract_black(&sensor, &Workers::all())?;
         let mut warnings = Vec::new();
         let fixed = clean(
             &sensor,
             values.clone(),
             &SensorStage::default(),
             &mut warnings,
-        );
+            &Workers::all(),
+        )?;
         let both = SensorStage {
             hot_pixel_fix: HotPixelFix::default(),
             ..reduced(1.0)?
         };
-        let cleaned = clean(&sensor, values.clone(), &both, &mut warnings);
+        let cleaned = clean(
+            &sensor,
+            values.clone(),
+            &both,
+            &mut warnings,
+            &Workers::all(),
+        )?;
         assert_eq!(warnings, []);
         // The noise is that of the values before either step.
-        let noise = Noise::measure(&mosaic(&sensor, &values), 8000.0).ok_or("not measured")?;
-        let expected = both.noise_reduction.apply(&mosaic(&sensor, &fixed), &noise);
+        let noise = Noise::measure(&mosaic(&sensor, &values), 8000.0, &Workers::all())?
+            .ok_or("not measured")?;
+        let expected =
+            both.noise_reduction
+                .apply(&mosaic(&sensor, &fixed), &noise, &Workers::all())?;
         assert!(cleaned == expected);
         Ok(())
     }
@@ -661,10 +712,10 @@ mod tests {
     fn test_develop_without_measurable_noise_warns_once_and_goes_on() -> Result<(), Box<dyn Error>>
     {
         let sensor = with_hot_pixel(grays(false)?)?;
-        let plain = super::develop(&sensor, &reduced(0.0)?);
+        let plain = develop_with(&sensor, &reduced(0.0)?)?;
         assert_eq!(plain.warnings, []);
         for (settings, left_out) in steps()? {
-            let developed = super::develop(&sensor, &settings);
+            let developed = develop_with(&sensor, &settings)?;
             assert_eq!(developed.warnings, [Warning::UnknownNoise(left_out)]);
             assert_eq!(developed.image, plain.image);
         }
@@ -680,10 +731,10 @@ mod tests {
             ..calibration()?
         };
         let sensor = sensor(calibration, [5000, 1800, 1000])?;
-        let plain = super::develop(&sensor, &reduced(0.0)?);
+        let plain = develop_with(&sensor, &reduced(0.0)?)?;
         assert_eq!(plain.warnings, []);
         for (settings, left_out) in steps()? {
-            let developed = super::develop(&sensor, &settings);
+            let developed = develop_with(&sensor, &settings)?;
             let expected = [Warning::StepsForOtherLayout(left_out)];
             assert_eq!(developed.warnings, expected);
             assert_eq!(developed.image, plain.image);
@@ -718,7 +769,12 @@ mod tests {
         let mut calibration = calibration()?;
         calibration.black_levels[4][5] = 2600;
         let sensor = sensor(calibration, [2600; 3])?;
-        let balanced = balance(&sensor, subtract_black(&sensor), &calibration.white_balance);
+        let balanced = balance(
+            &sensor,
+            subtract_black(&sensor, &Workers::all())?,
+            &calibration.white_balance,
+            &Workers::all(),
+        )?;
         assert_eq!(balanced[0], 0.0);
         assert!(balanced[1..6].iter().all(|value| *value > 0.1));
         Ok(())

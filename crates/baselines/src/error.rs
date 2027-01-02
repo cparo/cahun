@@ -1,6 +1,6 @@
 //! Why a baseline could not be compared.
 
-use editor_core::{EditError, SensorError};
+use editor_core::{Abandoned, EditError, SensorError};
 use image_export::ExportError;
 
 /// Why a baseline could not be compared or written.
@@ -18,6 +18,9 @@ pub enum BaselineError {
     /// The made-up sensor values are wrong.
     #[error("the sensor values cannot be used: {0}")]
     Sensor(#[from] SensorError),
+    /// The calculation was abandoned.
+    #[error("the image was not calculated: {0}")]
+    Abandoned(#[from] Abandoned),
     /// The sensor stage did not do what the case asks.
     #[error("the sensor stage gave a warning: {0}")]
     Warning(String),

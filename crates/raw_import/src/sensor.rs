@@ -225,6 +225,7 @@ mod tests {
 
     use editor_core::develop::{SensorStage, develop};
     use editor_core::white_balance::{ChosenLight, Light};
+    use editor_core::workers::Workers;
 
     use super::*;
     use crate::raf::read_sensor_values;
@@ -411,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_sensor_values_survives_any_changed_byte() {
+    fn test_read_sensor_values_survives_any_changed_byte() -> Result<(), Box<dyn Error>> {
         let original = test_file::raf();
         for at in 0..original.len() {
             for value in [0x00, 0x01, 0x7f, 0x80, 0xff, original[at] ^ 0x04] {
@@ -419,11 +420,12 @@ mod tests {
                 file[at] = value;
                 // Either result is right; a panic or endless loop is not.
                 if let Ok(sensor) = read_sensor_values(&file) {
-                    let image = develop(&sensor, &SensorStage::default());
+                    let image = develop(&sensor, &SensorStage::default(), &Workers::all())?;
                     assert!(image.image.pixels().iter().flatten().all(|v| v.is_finite()));
                 }
             }
         }
+        Ok(())
     }
 
     #[test]

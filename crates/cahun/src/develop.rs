@@ -8,6 +8,7 @@ use editor_core::color::{encode_srgb, fit_to_srgb};
 use editor_core::develop::Warning;
 use editor_core::edit::EditChain;
 use editor_core::sensor::SensorValues;
+use editor_core::workers::Workers;
 
 use crate::arguments::ExportOptions;
 
@@ -66,9 +67,10 @@ fn create(
     output: &Path,
     options: &ExportOptions,
 ) -> Result<Vec<Warning>> {
-    let developed = editor_core::develop::develop(sensor, &state.sensor_stage);
-    let edited = state.chain.apply(developed.image);
-    let image = encode_srgb(fit_to_srgb(edited));
+    let workers = Workers::all();
+    let developed = editor_core::develop::develop(sensor, &state.sensor_stage, &workers)?;
+    let edited = state.chain.apply(developed.image, &workers)?;
+    let image = encode_srgb(fit_to_srgb(edited, &workers)?, &workers)?;
     image_export::write_new_file(output, &image, &options.apply_to(state.export))
         .with_context(|| format!("cannot create {}", output.display()))?;
     Ok(developed.warnings)

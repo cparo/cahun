@@ -1,7 +1,9 @@
 //! How strong the noise in a photo is, measured from the photo itself.
 
 use crate::demosaic::Mosaic;
+use crate::error::Abandoned;
 use crate::sensor::{FilterColor, TILE};
+use crate::workers::Workers;
 
 /// The rows and columns of each area that is measured.
 const AREA: usize = 48;
@@ -48,14 +50,23 @@ impl Noise {
     ///
     /// The image is divided into areas of 48 x 48 pixels, which are grouped by brightness. What varies least in
     /// each group is smooth, so that its variance is that of the noise.
-    pub fn measure(mosaic: &Mosaic<'_>, full: f32) -> Option<Self> {
+    pub fn measure(
+        mosaic: &Mosaic<'_>,
+        full: f32,
+        workers: &Workers,
+    ) -> Result<Option<Self>, Abandoned> {
         let blocks = green_blocks(mosaic);
+        let areas = measure_areas(mosaic, &blocks, full, workers)?;
+        Ok(Self::from_areas(areas, blocks.len(), full))
+    }
+
+    /// The noise, given the areas and how many green blocks a tile has.
+    fn from_areas(mut areas: Vec<Area>, blocks: usize, full: f32) -> Option<Self> {
         // Each block of 4 values has 3 independent deviations from its mean.
-        let deviations = 3 * blocks.len() * (AREA / TILE).pow(2);
+        let deviations = 3 * blocks * (AREA / TILE).pow(2);
         // The smoothest areas are partly those whose noise happens to be low.
         let happens_to_be = 1.0 - LOWEST_TENTH * (2.0 / deviations as f64).sqrt();
 
-        let mut areas = measure_areas(mosaic, &blocks, full);
         let darkest = f64::from(full) * (-DARKEST_STOPS).exp2();
         let half_stop = |area: &Area| (2.0 * (area.signal / darkest).max(1.0).log2()).floor();
         areas.sort_by(|a, b| a.signal.total_cmp(&b.signal));
@@ -167,16 +178,23 @@ fn green_blocks(mosaic: &Mosaic<'_>) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Measures every area that has noise and is not too bright.
-fn measure_areas(mosaic: &Mosaic<'_>, blocks: &[(usize, usize)], full: f32) -> Vec<Area> {
+/// Measures every area that has noise and is not too bright. They are always in the same order.
+fn measure_areas(
+    mosaic: &Mosaic<'_>,
+    blocks: &[(usize, usize)],
+    full: f32,
+    workers: &Workers,
+) -> Result<Vec<Area>, Abandoned> {
     let (height, width) = (mosaic.crop.height, mosaic.crop.width);
     // Blocks that start in an area's last row or column reach one pixel further.
     let starts = |length: usize| (0..length.saturating_sub(AREA)).step_by(AREA);
-    let places = starts(height).flat_map(|top| starts(width).map(move |left| (top, left)));
-    places
-        .filter_map(|(top, left)| measure_area(mosaic, blocks, (top, left), BRIGHTEST * full))
-        .filter(|area| area.variance > ROUNDING)
-        .collect()
+    let rows = workers.collect(starts(height).len(), |row| -> Vec<Area> {
+        starts(width)
+            .filter_map(|left| measure_area(mosaic, blocks, (row * AREA, left), BRIGHTEST * full))
+            .filter(|area| area.variance > ROUNDING)
+            .collect()
+    })?;
+    Ok(rows.concat())
 }
 
 /// Measures the area that starts at this row and column. `None` if it has no blocks or a value in them is
@@ -286,7 +304,7 @@ pub(crate) mod tests {
             crop,
             layout: &layout,
         };
-        Ok(Noise::measure(&mosaic, FULL))
+        Ok(Noise::measure(&mosaic, FULL, &Workers::all())?)
     }
 
     /// Smooth shading from a signal of 40 at the left to 6000 at the right, where red and blue differ.
@@ -385,7 +403,7 @@ pub(crate) mod tests {
             crop: CROP,
             layout: &layout,
         };
-        assert_eq!(Noise::measure(&mosaic, FULL), None);
+        assert_eq!(Noise::measure(&mosaic, FULL, &Workers::all())?, None);
         Ok(())
     }
 

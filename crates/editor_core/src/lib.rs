@@ -26,9 +26,10 @@
 //! - `markesteijn`: Markesteijn's algorithm, which finds them for X-Trans sensors.
 //! - `x_trans`: the pattern of those sensors, and the pixels the algorithm mixes at each place in it.
 //! - `homogeneity`: choosing between the algorithm's versions of an image by how smooth they are.
+//! - [`workers`]: sharing work out over the processor's cores, and giving it up.
 //! - [`image`]: color images, whose type states their color space.
 //! - [`color`]: color spaces and the conversions between them.
-//! - `error`: why sensor values or edit settings can be unusable.
+//! - `error`: why sensor values or edit settings can be unusable, and that work was abandoned.
 
 #![forbid(unsafe_code)]
 
@@ -55,6 +56,7 @@ pub mod sharpening;
 mod starting_curve;
 pub mod tone_curve;
 pub mod white_balance;
+pub mod workers;
 mod x_trans;
 
-pub use error::{CurveError, EditError, SensorError};
+pub use error::{Abandoned, CurveError, EditError, SensorError};

@@ -17,6 +17,7 @@ use editor_core::sensor::SensorValues;
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::tone_curve::{CurvePoint, Position, ToneCurve};
 use editor_core::white_balance::ChosenLight;
+use editor_core::workers::Workers;
 
 use crate::comparison::{Comparison, Difference, allowance};
 use crate::error::BaselineError;
@@ -130,7 +131,7 @@ fn edit(image: Image<Oklab>, kind: EditKind) -> Result<Output, BaselineError> {
     let chain = EditChain {
         edits: vec![Edit::new(kind)],
     };
-    Ok(Output::from_oklab(&chain.apply(image)))
+    Ok(Output::from_oklab(&chain.apply(image, &Workers::all())?))
 }
 
 /// Version 1 of exposure.
@@ -236,7 +237,7 @@ fn only_noise_reduction() -> Result<SensorStage, BaselineError> {
 
 /// The sensor stage's image. It is an error if a step was left out.
 fn developed(sensor: &SensorValues, stage: &SensorStage) -> Result<Image<Oklab>, BaselineError> {
-    let developed = develop(sensor, stage);
+    let developed = develop(sensor, stage, &Workers::all())?;
     match developed.warnings.first() {
         Some(warning) => Err(BaselineError::Warning(warning.to_string())),
         None => Ok(developed.image),
@@ -256,7 +257,7 @@ fn export(
 ) -> Result<Output, BaselineError> {
     let mut chain = EditChain::starting(sensor.calibration().highlight_room);
     chain.edits.extend(edits.iter().cloned().map(Edit::new));
-    Output::from_export(chain.apply(developed(sensor, stage)?))
+    Output::from_export(chain.apply(developed(sensor, stage)?, &Workers::all())?)
 }
 
 impl Case {

@@ -1,6 +1,8 @@
 //! Making a finished image smaller, to show it in a window.
 
+use crate::error::Abandoned;
 use crate::image::{Image, LinearSrgb};
+use crate::workers::Workers;
 
 /// The width and height of the largest image with the shape of `image` that fits in `room`, both as width and
 /// height. It is never larger than `image`, and at least one pixel wide and high.
@@ -19,33 +21,45 @@ pub fn fitted_size(image: (usize, usize), room: (usize, usize)) -> (usize, usize
 ///
 /// Light is mixed with the Catmull-Rom kernel, widened to cover every pixel that is combined. Next to strong
 /// edges, values can go a little beyond those of the image. At the image's own size, nothing changes.
-pub fn reduce(image: &Image<LinearSrgb>, width: usize, height: usize) -> Image<LinearSrgb> {
+///
+/// # Errors
+///
+/// When the work was abandoned.
+pub fn reduce(
+    image: &Image<LinearSrgb>,
+    width: usize,
+    height: usize,
+    workers: &Workers,
+) -> Result<Image<LinearSrgb>, Abandoned> {
     let width = width.clamp(1, image.width());
     let height = height.clamp(1, image.height());
     let columns: Vec<Mix> = (0..width)
         .map(|at| Mix::new(at, width, image.width()))
         .collect();
-    let mut narrowed = Vec::with_capacity(width * image.height());
-    for row in image.pixels().chunks_exact(image.width()) {
-        narrowed.extend(columns.iter().map(|mix| {
-            let mut sum = [0.0; 3];
-            for (pixel, weight) in row[mix.first..].iter().zip(&mix.weights) {
-                add(&mut sum, pixel, *weight);
-            }
-            sum
-        }));
-    }
-    let mut pixels = vec![[0.0; 3]; width * height];
-    for (at, sums) in pixels.chunks_exact_mut(width).enumerate() {
-        let mix = Mix::new(at, height, image.height());
-        let rows = narrowed.chunks_exact(width).skip(mix.first);
-        for (row, weight) in rows.zip(&mix.weights) {
-            for (sum, pixel) in sums.iter_mut().zip(row) {
-                add(sum, pixel, *weight);
+    let mut narrowed = vec![[0.0; 3]; width * image.height()];
+    workers.share_rows(&mut narrowed, width, |first, rows| {
+        let whole = image.pixels()[first * image.width()..].chunks_exact(image.width());
+        for (sums, row) in rows.chunks_exact_mut(width).zip(whole) {
+            for (sum, mix) in sums.iter_mut().zip(&columns) {
+                for (pixel, weight) in row[mix.first..].iter().zip(&mix.weights) {
+                    add(sum, pixel, *weight);
+                }
             }
         }
-    }
-    Image::from_complete_rows(width, pixels)
+    })?;
+    let mut pixels = vec![[0.0; 3]; width * height];
+    workers.share_rows(&mut pixels, width, |first, rows| {
+        for (at, sums) in (first..).zip(rows.chunks_exact_mut(width)) {
+            let mix = Mix::new(at, height, image.height());
+            let rows = narrowed[mix.first * width..].chunks_exact(width);
+            for (row, weight) in rows.zip(&mix.weights) {
+                for (sum, pixel) in sums.iter_mut().zip(row) {
+                    add(sum, pixel, *weight);
+                }
+            }
+        }
+    })?;
+    Ok(Image::from_complete_rows(width, pixels))
 }
 
 /// Adds this share of a pixel to a sum.
@@ -119,7 +133,7 @@ mod tests {
     fn test_reduce_to_the_same_size_changes_nothing() -> Result<(), Box<dyn Error>> {
         let pixels = (0..35).map(|at| [at as f32, 0.5, -1.0]).collect();
         let image = Image::new(7, pixels).ok_or("no image")?;
-        assert_eq!(reduce(&image, 7, 5), image);
+        assert_eq!(reduce(&image, 7, 5, &Workers::all())?, image);
         Ok(())
     }
 
@@ -128,7 +142,7 @@ mod tests {
     {
         let image = Image::new(31, vec![[0.25, 0.5, 1.0]; 31 * 23]).ok_or("no image")?;
         for (width, height) in [(30, 22), (10, 7), (3, 23), (1, 1)] {
-            let reduced = reduce(&image, width, height);
+            let reduced = reduce(&image, width, height, &Workers::all())?;
             assert_eq!((reduced.width(), reduced.height()), (width, height));
             for pixel in reduced.pixels() {
                 for (value, expected) in pixel.iter().zip([0.25, 0.5, 1.0]) {
@@ -152,7 +166,7 @@ mod tests {
             })
             .collect();
         let image = Image::new(64, pixels).ok_or("no image")?;
-        let reduced = reduce(&image, 16, 16);
+        let reduced = reduce(&image, 16, 16, &Workers::all())?;
         for row in reduced.pixels().as_chunks::<16>().0 {
             // Half of the light, which is not the middle of sRGB's encoded values.
             assert!((row[4][0] - 0.5).abs() < 0.01, "{:?}", row[4]);

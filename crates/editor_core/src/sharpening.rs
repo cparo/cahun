@@ -7,10 +7,11 @@
 //! The patent conditions of ADR-0090 are named below at the code they govern. Changing any of that needs a
 //! person's approval (`docs/architecture/editing.md` "Sharpening").
 
-use crate::error::EditError;
+use crate::error::{Abandoned, EditError};
 use crate::image::{Image, Oklab};
 use crate::near_black::color_share;
 use crate::setting::NumberSetting;
+use crate::workers::{ROWS, Workers};
 
 /// What the noise threshold and the detail limit are multiplied by at each scale, finest first. It is how
 /// much plain noise weakens from scale to scale.
@@ -111,21 +112,34 @@ impl Sharpening {
     }
 
     /// The image with this edit applied. No value is limited.
-    pub(crate) fn apply(&self, image: Image<Oklab>) -> Image<Oklab> {
+    pub(crate) fn apply(
+        &self,
+        image: Image<Oklab>,
+        workers: &Workers,
+    ) -> Result<Image<Oklab>, Abandoned> {
         if self.settings.amount == 0.0 {
-            return image;
+            return Ok(image);
         }
-        let added = self.added_lightness(&image);
-        image.map_with(&added, change)
+        let added = self.added_lightness(&image, workers)?;
+        image.map_with(&added, workers, change)
     }
 
     /// How much lightness to add to each pixel.
     ///
     /// Patent condition (ADR-0090): this reads the one image it is given. An image reduced for the preview
     /// must never be compared or combined with the full-size one here.
-    fn added_lightness(&self, image: &Image<Oklab>) -> Vec<f32> {
+    fn added_lightness(
+        &self,
+        image: &Image<Oklab>,
+        workers: &Workers,
+    ) -> Result<Vec<f32>, Abandoned> {
         let width = image.width();
-        let mut smoothed: Vec<f32> = image.pixels().iter().map(|[l, ..]| *l).collect();
+        let mut smoothed = vec![0.0; image.pixels().len()];
+        workers.share_runs(&mut smoothed, |first, run| {
+            for (lightness, [l, ..]) in run.iter_mut().zip(&image.pixels()[first..]) {
+                *lightness = *l;
+            }
+        })?;
         let mut smoother = vec![0.0; smoothed.len()];
         let mut added = vec![0.0; smoothed.len()];
         for (scale, step) in self.scales().iter().zip([1, 2, 4, 8, 16]) {
@@ -134,21 +148,30 @@ impl Sharpening {
                 width,
                 step,
             };
-            let mut padded = smoothing.padded_row();
             // Each row depends only on `smoothed`, so rows may be calculated in any order.
-            let rows = smoother
-                .chunks_exact_mut(width)
-                .zip(added.chunks_exact_mut(width));
-            for (row, (smoother, added)) in rows.enumerate() {
-                smoothing.write_row(row, &mut padded, smoother);
-                let before = &smoothed[row * width..][..width];
-                for ((added, before), after) in added.iter_mut().zip(before).zip(smoother) {
-                    *added += scale.added(before - *after);
-                }
-            }
+            let pieces = smoother
+                .chunks_mut(ROWS * width)
+                .zip(added.chunks_mut(ROWS * width))
+                .enumerate();
+            workers.share(
+                pieces,
+                || smoothing.padded_row(),
+                |padded, (piece, (smoother, added))| {
+                    let rows = smoother
+                        .chunks_exact_mut(width)
+                        .zip(added.chunks_exact_mut(width));
+                    for (row, (smoother, added)) in (piece * ROWS..).zip(rows) {
+                        smoothing.write_row(row, padded, smoother);
+                        let before = &smoothed[row * width..][..width];
+                        for ((added, before), after) in added.iter_mut().zip(before).zip(smoother) {
+                            *added += scale.added(before - *after);
+                        }
+                    }
+                },
+            )?;
             std::mem::swap(&mut smoothed, &mut smoother);
         }
-        added
+        Ok(added)
     }
 
     /// What is done to the detail of each scale, finest first.
@@ -309,8 +332,8 @@ mod tests {
     fn sharpen(
         image: Image<Oklab>,
         settings: SharpeningSettings,
-    ) -> Result<Image<Oklab>, EditError> {
-        Ok(Sharpening::new(1, settings)?.apply(image))
+    ) -> Result<Image<Oklab>, Box<dyn Error>> {
+        Ok(Sharpening::new(1, settings)?.apply(image, &Workers::all())?)
     }
 
     /// What the edit must add to each lightness, written out as plainly as possible.

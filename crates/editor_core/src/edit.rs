@@ -3,10 +3,12 @@
 //! An edit of a new kind gets a module with its settings, versions and processing, and a place in
 //! [`EditKind`].
 
+use crate::error::Abandoned;
 use crate::exposure::Exposure;
 use crate::image::{Image, Oklab};
 use crate::sharpening::Sharpening;
 use crate::tone_curve::ToneCurve;
+use crate::workers::Workers;
 
 /// What an edit does, with its version and settings. These are always valid: each kind checks them
 /// when it is made.
@@ -61,12 +63,16 @@ impl EditChain {
     }
 
     /// Applies every enabled edit to the sensor stage's image, in order.
-    pub fn apply(&self, image: Image<Oklab>) -> Image<Oklab> {
-        let enabled = self.edits.iter().filter(|edit| edit.enabled);
-        enabled.fold(image, |image, edit| match &edit.kind {
-            EditKind::Exposure(exposure) => exposure.apply(image),
-            EditKind::ToneCurve(curve) => curve.apply(image),
-            EditKind::Sharpening(sharpening) => sharpening.apply(image),
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned.
+    pub fn apply(&self, image: Image<Oklab>, workers: &Workers) -> Result<Image<Oklab>, Abandoned> {
+        let mut enabled = self.edits.iter().filter(|edit| edit.enabled);
+        enabled.try_fold(image, |image, edit| match &edit.kind {
+            EditKind::Exposure(exposure) => exposure.apply(image, workers),
+            EditKind::ToneCurve(curve) => curve.apply(image, workers),
+            EditKind::Sharpening(sharpening) => sharpening.apply(image, workers),
         })
     }
 }
@@ -91,7 +97,7 @@ mod tests {
         let chain = EditChain {
             edits: vec![exposure(3.0)?, exposure(-3.0)?, exposure(3.0)?],
         };
-        let edited = chain.apply(image()?);
+        let edited = chain.apply(image()?, &Workers::all())?;
         assert_eq!(edited.pixels(), [[1.0, 0.2, -0.2], [3.0, 0.0, 0.4]]);
         Ok(())
     }
@@ -110,8 +116,14 @@ mod tests {
         let without = EditChain {
             edits: vec![exposure(0.7)?, exposure(-0.4)?],
         };
-        assert_eq!(with(false)?.apply(image()?), without.apply(image()?));
-        assert_ne!(with(true)?.apply(image()?), without.apply(image()?));
+        assert_eq!(
+            with(false)?.apply(image()?, &Workers::all())?,
+            without.apply(image()?, &Workers::all())?
+        );
+        assert_ne!(
+            with(true)?.apply(image()?, &Workers::all())?,
+            without.apply(image()?, &Workers::all())?
+        );
         Ok(())
     }
 
@@ -120,7 +132,7 @@ mod tests {
         let chain = EditChain {
             edits: vec![Edit::new(EditKind::Sharpening(Sharpening::default()))],
         };
-        let edited = chain.apply(image()?);
+        let edited = chain.apply(image()?, &Workers::all())?;
         let [dark, bright] = [edited.pixels()[0][0], edited.pixels()[1][0]];
         assert!(dark < 0.5 && bright > 1.5, "{dark} and {bright}");
         Ok(())
@@ -139,7 +151,10 @@ mod tests {
             let expected: Result<Vec<Edit>, _> = expected.into_iter().collect();
             assert_eq!(found, expected?);
         }
-        assert_eq!(EditChain::default().apply(image()?), image()?);
+        assert_eq!(
+            EditChain::default().apply(image()?, &Workers::all())?,
+            image()?
+        );
         Ok(())
     }
 }

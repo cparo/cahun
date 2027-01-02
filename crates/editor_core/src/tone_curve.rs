@@ -5,11 +5,12 @@
 //! (`docs/architecture/editing.md` "Tone curve").
 
 use crate::bezier::{Sample, Sampled, Segment};
-use crate::error::{CurveError, EditError};
+use crate::error::{Abandoned, CurveError, EditError};
 use crate::image::{Image, Oklab};
 use crate::near_black::color_share;
 use crate::setting::NumberSetting;
 use crate::starting_curve::starting_points;
+use crate::workers::Workers;
 
 /// The lowest lightness that is looked up on the curve, about 30 stops below white. Anything lower,
 /// negative values included, is moved by as much as this is, so that there is no jump at zero.
@@ -222,16 +223,20 @@ impl ToneCurve {
     }
 
     /// The image with this edit applied.
-    pub(crate) fn apply(&self, image: Image<Oklab>) -> Image<Oklab> {
+    pub(crate) fn apply(
+        &self,
+        image: Image<Oklab>,
+        workers: &Workers,
+    ) -> Result<Image<Oklab>, Abandoned> {
         let mut positions = self.points.iter().flat_map(CurvePoint::positions);
         if positions.all(|position| position.input == position.output) {
             // A straight line that changes nothing, not even by rounding.
-            return image;
+            return Ok(image);
         }
         let Some(mapping) = Mapping::new(self) else {
-            return image;
+            return Ok(image);
         };
-        image.map(|pixel| mapping.change(pixel))
+        image.map(workers, |pixel| mapping.change(pixel))
     }
 
     /// The curve a photo opens with, given how many stops above white its file can record.
@@ -410,7 +415,7 @@ mod tests {
     /// One pixel with this edit applied.
     fn apply(curve: &ToneCurve, pixel: [f32; 3]) -> Result<[f32; 3], Box<dyn Error>> {
         let image = Image::new(1, vec![pixel]).ok_or("no image")?;
-        Ok(curve.apply(image).pixels()[0])
+        Ok(curve.apply(image, &Workers::all())?.pixels()[0])
     }
 
     /// The output in stops for an input in stops.
@@ -555,7 +560,7 @@ mod tests {
             // From lightness -0.1 to 0.2.
             let pixels = (-1000..2000).map(|step: i16| [f32::from(step) * 1e-4, 0.01, -0.02]);
             let image = Image::new(1, pixels.clone().collect()).ok_or("no image")?;
-            let edited = curve.apply(image);
+            let edited = curve.apply(image, &Workers::all())?;
             for ((before, after), old) in edited
                 .pixels()
                 .iter()

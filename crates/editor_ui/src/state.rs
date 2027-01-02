@@ -437,6 +437,7 @@ pub(crate) mod tests {
     use editor_core::sensor::{
         AspectRatio, Calibration, Crop, FilterColor, FilterLayout, TILE, Turn, WhiteBalance,
     };
+    use editor_core::workers::Workers;
 
     use super::*;
 
@@ -502,8 +503,9 @@ pub(crate) mod tests {
     fn reduce(state: &mut State, action: Option<Action>) -> Result<Option<Action>, String> {
         match action {
             Some(Action::Reduce(id, image, size)) => {
-                let picture = Arc::new(Picture::new(&image, size));
-                Ok(state.handle(Event::Reduced(id, Some(picture))))
+                let picture = Picture::new(&image, size, &Workers::all());
+                let picture = picture.map_err(|error| error.to_string())?;
+                Ok(state.handle(Event::Reduced(id, Some(Arc::new(picture)))))
             }
             other => Err(format!("{other:?}")),
         }

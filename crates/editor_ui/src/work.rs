@@ -4,11 +4,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
+use editor_core::Abandoned;
 use editor_core::color::fit_to_srgb;
 use editor_core::develop::SensorStage;
 use editor_core::edit::EditChain;
 use editor_core::image::{Image, LinearSrgb};
 use editor_core::sensor::SensorValues;
+use editor_core::workers::Workers;
 use iced::Task;
 use iced::futures::channel::oneshot;
 
@@ -25,14 +27,14 @@ pub fn read(id: PhotoId, path: PathBuf, files: &Arc<dyn Files>) -> Task<Event> {
 
 /// Develops a photo with its starting chain.
 pub fn develop(id: PhotoId, sensor: Arc<SensorValues>) -> Task<Event> {
-    in_background(move || Ok(finish(&sensor)))
+    in_background(move || finish(&sensor).map_err(|error| error.to_string()))
         .map(move |finished| Event::Developed(id, finished.unwrap_or_else(failed)))
 }
 
 /// Reduces a photo to this width and height.
 pub fn reduce(id: PhotoId, image: Arc<Image<LinearSrgb>>, size: (u32, u32)) -> Task<Event> {
-    in_background(move || Arc::new(Picture::new(&image, size)))
-        .map(move |picture| Event::Reduced(id, picture))
+    in_background(move || Picture::new(&image, size, &Workers::all()))
+        .map(move |picture| Event::Reduced(id, picture.and_then(Result::ok).map(Arc::new)))
 }
 
 /// What the user reads when Cahun itself failed.
@@ -54,13 +56,15 @@ fn on_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> on
 }
 
 /// Develops a photo with its starting chain, in the colors that an export would have.
-fn finish(sensor: &SensorValues) -> Finished {
-    let developed = editor_core::develop::develop(sensor, &SensorStage::default());
+fn finish(sensor: &SensorValues) -> Result<Finished, Abandoned> {
+    let workers = Workers::all();
+    let developed = editor_core::develop::develop(sensor, &SensorStage::default(), &workers)?;
     let chain = EditChain::starting(sensor.calibration().highlight_room);
-    Finished {
-        image: Arc::new(fit_to_srgb(chain.apply(developed.image))),
+    let edited = chain.apply(developed.image, &workers)?;
+    Ok(Finished {
+        image: Arc::new(fit_to_srgb(edited, &workers)?),
         warnings: developed.warnings.iter().map(ToString::to_string).collect(),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -75,10 +79,12 @@ mod tests {
     #[test]
     fn test_finish_gives_the_colors_of_an_export_and_its_warnings() -> Result<(), Box<dyn Error>> {
         let sensor = sensor()?;
-        let finished = finish(&sensor);
-        let developed = editor_core::develop::develop(&sensor, &SensorStage::default());
+        let finished = finish(&sensor)?;
+        let workers = Workers::all();
+        let developed = editor_core::develop::develop(&sensor, &SensorStage::default(), &workers)?;
         let chain = EditChain::starting(sensor.calibration().highlight_room);
-        assert_eq!(*finished.image, fit_to_srgb(chain.apply(developed.image)));
+        let edited = chain.apply(developed.image, &workers)?;
+        assert_eq!(*finished.image, fit_to_srgb(edited, &workers)?);
         assert_eq!(finished.warnings.len(), 1, "{:?}", finished.warnings);
         Ok(())
     }

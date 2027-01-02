@@ -3,10 +3,11 @@
 use std::ops::Range;
 
 use crate::demosaic::Mosaic;
-use crate::error::EditError;
+use crate::error::{Abandoned, EditError};
 use crate::noise::Noise;
 use crate::sensor::TILE;
 use crate::setting::NumberSetting;
+use crate::workers::{ROWS, Workers};
 
 /// How far from a pixel the average reaches, in pixels.
 const RADIUS: isize = 5;
@@ -68,25 +69,33 @@ impl NoiseReduction {
 
     /// The values with their noise reduced, in the same order. They must have the black level subtracted, and be
     /// in the units that `noise` was measured in. The amount must be above 0. No value is limited.
-    pub(crate) fn apply(&self, mosaic: &Mosaic<'_>, noise: &Noise) -> Vec<f32> {
+    pub(crate) fn apply(
+        &self,
+        mosaic: &Mosaic<'_>,
+        noise: &Noise,
+        workers: &Workers,
+    ) -> Result<Vec<f32>, Abandoned> {
         let width = mosaic.crop.width;
         // Patent condition (ADR-0042, ADR-0101): every average reads only these values, from before the step.
         // Results go elsewhere.
-        let before = Phases::new(mosaic.values, width);
+        let before = Phases::new(mosaic.values, width, workers)?;
         let neighbors = neighbors(mosaic);
-        let mut averager = Averager {
+        let averager = || Averager {
             before: &before,
             noise,
             strength: STRENGTH * self.amount,
             totals: vec![Total::default(); width.div_ceil(TILE)],
         };
         let mut reduced = vec![0.0; mosaic.values.len()];
-        for (row, to) in reduced.chunks_exact_mut(width).enumerate() {
-            for phase in 0..TILE.min(width) {
-                averager.average(row, phase, &neighbors[row % TILE * TILE + phase], to);
+        let pieces = reduced.chunks_mut(ROWS * width).enumerate();
+        workers.share(pieces, averager, |averager, (piece, rows)| {
+            for (row, to) in (piece * ROWS..).zip(rows.chunks_exact_mut(width)) {
+                for phase in 0..TILE.min(width) {
+                    averager.average(row, phase, &neighbors[row % TILE * TILE + phase], to);
+                }
             }
-        }
-        reduced
+        })?;
+        Ok(reduced)
     }
 }
 
@@ -160,23 +169,25 @@ struct Phases {
 }
 
 impl Phases {
-    fn new(values: &[f32], width: usize) -> Self {
+    fn new(values: &[f32], width: usize, workers: &Workers) -> Result<Self, Abandoned> {
         let room = width.div_ceil(TILE);
-        let rows = values.chunks_exact(width);
-        let mut sorted = vec![0.0; rows.len() * room * TILE];
-        for (from, to) in rows.zip(sorted.chunks_exact_mut(room * TILE)) {
-            for (phase, to) in to.chunks_exact_mut(room).enumerate() {
-                let from = from.iter().skip(phase).step_by(TILE);
-                for (from, to) in from.zip(to) {
-                    *to = *from;
+        let mut sorted = vec![0.0; values.len() / width * room * TILE];
+        workers.share_rows(&mut sorted, room * TILE, |first, rows| {
+            let from = values[first * width..].chunks_exact(width);
+            for (from, to) in from.zip(rows.chunks_exact_mut(room * TILE)) {
+                for (phase, to) in to.chunks_exact_mut(room).enumerate() {
+                    let from = from.iter().skip(phase).step_by(TILE);
+                    for (from, to) in from.zip(to) {
+                        *to = *from;
+                    }
                 }
             }
-        }
-        Self {
+        })?;
+        Ok(Self {
             values: sorted,
             width,
             room,
-        }
+        })
     }
 
     fn height(&self) -> usize {
@@ -296,13 +307,13 @@ mod tests {
         crop: Crop,
         layout: &FilterLayout,
         amount: f32,
-    ) -> Result<Vec<f32>, EditError> {
+    ) -> Result<Vec<f32>, Box<dyn Error>> {
         let mosaic = Mosaic {
             values,
             crop,
             layout,
         };
-        Ok(NoiseReduction::new(1, amount)?.apply(&mosaic, &known(NOISE)))
+        Ok(NoiseReduction::new(1, amount)?.apply(&mosaic, &known(NOISE), &Workers::all())?)
     }
 
     /// The mean and the standard deviation of numbers.

@@ -76,6 +76,7 @@ mod tests {
     use crate::color::srgb_from_oklab;
     use crate::image::{Image, Oklab};
     use crate::tone_curve::ToneCurve;
+    use crate::workers::Workers;
 
     #[test]
     fn test_starting_points_make_valid_curves_with_the_default_settings() {
@@ -117,7 +118,7 @@ mod tests {
         ] {
             let pixels = table.map(|(input, _): (f32, f32)| [(input / 3.0).exp2(), 0.0, 0.0]);
             let image: Image<Oklab> = Image::new(4, pixels.to_vec()).ok_or("no image")?;
-            let edited = ToneCurve::starting(room).apply(image);
+            let edited = ToneCurve::starting(room).apply(image, &Workers::all())?;
             for (pixel, (_, output)) in edited.pixels().iter().zip(table) {
                 let found = 3.0 * pixel[0].log2();
                 assert!((found - output).abs() < 1e-5, "{found}, not {output}");
@@ -135,7 +136,10 @@ mod tests {
                 [(stops / 3.0).exp2(), 0.1, -0.2]
             });
             let image: Image<Oklab> = Image::new(4, pixels.to_vec()).ok_or("no image")?;
-            for pixel in ToneCurve::starting(white).apply(image).pixels() {
+            for pixel in ToneCurve::starting(white)
+                .apply(image, &Workers::all())?
+                .pixels()
+            {
                 for value in srgb_from_oklab(*pixel) {
                     assert!((value - 1.0).abs() < 1e-5, "{white}: {value}");
                 }

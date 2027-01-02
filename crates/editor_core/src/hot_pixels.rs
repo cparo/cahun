@@ -1,8 +1,11 @@
 //! The hot pixel fix: finding pixels that read far too bright whatever the light, and replacing them.
 
+use std::ops::Range;
+
 use crate::demosaic::Mosaic;
-use crate::error::EditError;
+use crate::error::{Abandoned, EditError};
 use crate::noise::Noise;
+use crate::workers::Workers;
 
 /// How far from a pixel its color is looked at, in rows and columns.
 const REACH: usize = 2;
@@ -86,34 +89,47 @@ pub struct Replacement {
 /// `noise` was measured in. They are given in order, and every one is judged by these values alone.
 ///
 /// A pixel without others of its color within reach is never hot.
-pub fn find_hot_pixels(mosaic: &Mosaic<'_>, noise: &Noise) -> Vec<Replacement> {
+pub fn find_hot_pixels(
+    mosaic: &Mosaic<'_>,
+    noise: &Noise,
+    workers: &Workers,
+) -> Result<Vec<Replacement>, Abandoned> {
     let (height, width) = (mosaic.crop.height, mosaic.crop.width);
-    let framed = Framed::new(mosaic);
-    let medians = framed.medians();
-    let rises: Vec<f32> = framed.values.iter().zip(&medians).map(rise).collect();
-    let places = (0..height).flat_map(|row| (0..width).map(move |column| (row, column)));
-    places
-        .filter_map(|(row, column)| {
-            let at = framed.at(row, column);
-            // Patent condition (ADR-0102): the check that protects detail comes first. A pixel that fails it
-            // is never tested for being hot.
-            if framed.is_detail(&rises, at) {
-                return None;
-            }
-            let brightest = framed.brightest(at)?;
-            // Patent condition (ADR-0101, ADR-0102): the noise is that expected at the brightest neighbor,
-            // never at the pixel being tested. It does not come from ISO or gain.
-            let margin = TIMES_NOISE * noise.variance(brightest).sqrt();
-            // Patent condition (ADR-0102): only bright pixels are looked for. There is no test for dark ones.
-            let hot = framed.values[at] > TIMES_BRIGHTEST * brightest.max(0.0) + margin;
-            // Patent condition (ADR-0102): the new value is the median of the others, without the hot pixel
-            // itself, and never comes from a gradient.
-            hot.then(|| Replacement {
-                at: row * width + column,
-                value: medians[at],
+    let framed = Framed::new(mosaic, workers)?;
+    let medians = framed.medians(workers)?;
+    let mut rises = vec![0.0; medians.len()];
+    workers.share_runs(&mut rises, |first, run| {
+        let pairs = framed.values[first..].iter().zip(&medians[first..]);
+        for (to, pair) in run.iter_mut().zip(pairs) {
+            *to = rise(pair);
+        }
+    })?;
+    let hot_in_row = |row: usize| -> Vec<Replacement> {
+        let places = (0..width).map(|column| (row, column));
+        places
+            .filter_map(|(row, column)| {
+                let at = framed.at(row, column);
+                // Patent condition (ADR-0102): the check that protects detail comes first. A pixel that fails it
+                // is never tested for being hot.
+                if framed.is_detail(&rises, at) {
+                    return None;
+                }
+                let brightest = framed.brightest(at)?;
+                // Patent condition (ADR-0101, ADR-0102): the noise is that expected at the brightest neighbor,
+                // never at the pixel being tested. It does not come from ISO or gain.
+                let margin = TIMES_NOISE * noise.variance(brightest).sqrt();
+                // Patent condition (ADR-0102): only bright pixels are looked for. There is no test for dark ones.
+                let hot = framed.values[at] > TIMES_BRIGHTEST * brightest.max(0.0) + margin;
+                // Patent condition (ADR-0102): the new value is the median of the others, without the hot pixel
+                // itself, and never comes from a gradient.
+                hot.then(|| Replacement {
+                    at: row * width + column,
+                    value: medians[at],
+                })
             })
-        })
-        .collect()
+            .collect()
+    };
+    Ok(workers.collect(height, hot_in_row)?.concat())
 }
 
 /// How far a value is above the median around it. 0 if there is none.
@@ -132,7 +148,7 @@ struct Framed {
 }
 
 impl Framed {
-    fn new(mosaic: &Mosaic<'_>) -> Self {
+    fn new(mosaic: &Mosaic<'_>, workers: &Workers) -> Result<Self, Abandoned> {
         let (height, width) = (mosaic.crop.height, mosaic.crop.width);
         let stride = width + 2 * REACH;
         let size = stride * (height + 2 * REACH);
@@ -141,14 +157,26 @@ impl Framed {
             colors: vec![OUTSIDE; size],
             stride,
         };
-        for (row, values) in mosaic.values.chunks_exact(width).enumerate() {
-            let inside = framed.at(row, 0)..framed.at(row, width);
-            framed.values[inside.clone()].copy_from_slice(values);
-            for (column, color) in framed.colors[inside].iter_mut().enumerate() {
-                *color = mosaic.color(row, column) as u32;
+        let image = framed.image_rows();
+        workers.share_rows(&mut framed.values[image.clone()], stride, |first, rows| {
+            let from = mosaic.values[first * width..].chunks_exact(width);
+            for (to, from) in rows.chunks_exact_mut(stride).zip(from) {
+                to[REACH..][..width].copy_from_slice(from);
             }
-        }
-        framed
+        })?;
+        workers.share_rows(&mut framed.colors[image], stride, |first, rows| {
+            for (row, colors) in (first..).zip(rows.chunks_exact_mut(stride)) {
+                for (column, color) in colors[REACH..][..width].iter_mut().enumerate() {
+                    *color = mosaic.color(row, column) as u32;
+                }
+            }
+        })?;
+        Ok(framed)
+    }
+
+    /// The places in the rows of the image, with the frame at their sides.
+    fn image_rows(&self) -> Range<usize> {
+        REACH * self.stride..self.values.len() - REACH * self.stride
     }
 
     /// Where the pixel in this row and column of the image is.
@@ -188,18 +216,19 @@ impl Framed {
 
     /// For each place, the median of the others of its own color within reach. Not a number if there are none,
     /// as in the frame.
-    fn medians(&self) -> Vec<f32> {
+    fn medians(&self, workers: &Workers) -> Result<Vec<f32>, Abandoned> {
         let mut medians = vec![f32::NAN; self.values.len()];
         let exchanges = exchanges(AROUND);
-        let rows = medians.chunks_exact_mut(self.stride).enumerate();
-        let height = self.values.len() / self.stride - 2 * REACH;
-        for (row, medians) in rows.skip(REACH).take(height) {
-            let inside = &mut medians[REACH..self.stride - REACH];
-            for (chunk, medians) in inside.chunks_mut(LANES).enumerate() {
-                self.median_of_each(self.at(row - REACH, chunk * LANES), &exchanges, medians);
+        let image = &mut medians[self.image_rows()];
+        workers.share_rows(image, self.stride, |first, rows| {
+            for (row, medians) in (first..).zip(rows.chunks_exact_mut(self.stride)) {
+                let inside = &mut medians[REACH..self.stride - REACH];
+                for (chunk, medians) in inside.chunks_mut(LANES).enumerate() {
+                    self.median_of_each(self.at(row, chunk * LANES), &exchanges, medians);
+                }
             }
-        }
-        medians
+        })?;
+        Ok(medians)
     }
 
     /// Puts the median around each pixel, starting with the one at `first`, in `medians`.
@@ -283,13 +312,17 @@ mod tests {
         })
     }
 
-    fn find(values: &[f32], crop: Crop, layout: &FilterLayout) -> Vec<Replacement> {
+    fn find(
+        values: &[f32],
+        crop: Crop,
+        layout: &FilterLayout,
+    ) -> Result<Vec<Replacement>, Abandoned> {
         let mosaic = Mosaic {
             values,
             crop,
             layout,
         };
-        find_hot_pixels(&mosaic, &known(NOISE))
+        find_hot_pixels(&mosaic, &known(NOISE), &Workers::all())
     }
 
     /// The color of a place among the values of a crop.
@@ -370,14 +403,14 @@ mod tests {
     fn test_find_hot_pixels_replaces_a_single_one_by_the_median() -> Result<(), Box<dyn Error>> {
         let layout = x_trans()?;
         let clean = flat(&layout);
-        assert_eq!(find(&clean, CROP, &layout), []);
+        assert_eq!(find(&clean, CROP, &layout)?, []);
         // Every place of a tile, and so every color.
         for at in (0..TILE * TILE).map(|at| middle(at / TILE, at % TILE)) {
             let mut values = clean.clone();
             values[at] = 9000.0;
             let others = others(&clean, CROP, &layout, at);
             let value = median(&others).ok_or("no others")?;
-            assert_eq!(find(&values, CROP, &layout), [Replacement { at, value }]);
+            assert_eq!(find(&values, CROP, &layout)?, [Replacement { at, value }]);
         }
         Ok(())
     }
@@ -394,7 +427,7 @@ mod tests {
                 values[at] = 9000.0;
                 let others = others(&clean, CROP, &layout, at);
                 let expected = median(&others).map(|value| Replacement { at, value });
-                assert_eq!(find(&values, CROP, &layout).first().copied(), expected);
+                assert_eq!(find(&values, CROP, &layout)?.first().copied(), expected);
                 assert!(expected.is_some(), "{row}, {column}");
             }
         }
@@ -414,14 +447,14 @@ mod tests {
             for near in sides {
                 values[near] += 2000.0;
             }
-            assert_eq!(find(&values, CROP, &layout), []);
+            assert_eq!(find(&values, CROP, &layout)?, []);
             // One raised pixel of another color is enough, if it is raised enough.
             for near in sides.into_iter().filter(|near| color(*near) != color(at)) {
                 for (share, found) in [(0.10, 1), (0.20, 0)] {
                     let mut values = clean.clone();
                     values[at] += 8000.0;
                     values[near] += share * 8000.0;
-                    let hot = find(&values, CROP, &layout);
+                    let hot = find(&values, CROP, &layout)?;
                     let hot = hot.iter().filter(|hot| hot.at == at).count();
                     assert_eq!(hot, found, "{share} beside {at}");
                 }
@@ -438,7 +471,7 @@ mod tests {
         let at = place(|at| green(at) && green(at + 1))?;
         values[at] = 9000.0;
         values[at + 1] = 3000.0;
-        let found = find(&values, CROP, &layout);
+        let found = find(&values, CROP, &layout)?;
         assert_eq!(found.iter().map(|hot| hot.at).collect::<Vec<_>>(), [at]);
         Ok(())
     }
@@ -457,9 +490,9 @@ mod tests {
             // The other one would be found too if the hottest were replaced before.
             let value = median(&others(&values, CROP, &layout, hottest)).ok_or("no others")?;
             let expected = Replacement { at: hottest, value };
-            assert_eq!(find(&values, CROP, &layout), [expected]);
+            assert_eq!(find(&values, CROP, &layout)?, [expected]);
             values[hottest] = value;
-            assert_eq!(find(&values, CROP, &layout).len(), 1);
+            assert_eq!(find(&values, CROP, &layout)?.len(), 1);
         }
         Ok(())
     }
@@ -479,11 +512,11 @@ mod tests {
             let limit = 1.5 * f32::max(brightest, 0.0) + 6.0 * noise;
             for (value, count) in [(limit - 1.0, 0), (limit + 1.0, 1)] {
                 values[at] = value;
-                assert_eq!(find(&values, CROP, &layout).len(), count, "{value}");
+                assert_eq!(find(&values, CROP, &layout)?.len(), count, "{value}");
             }
             // Nothing looks for dark pixels.
             values[at] = -9000.0;
-            assert_eq!(find(&values, CROP, &layout), []);
+            assert_eq!(find(&values, CROP, &layout)?, []);
         }
         Ok(())
     }
@@ -511,7 +544,7 @@ mod tests {
             {
                 *value += if *speck > 1.2 { 400.0 * speck } else { 0.0 };
             }
-            let found = find(&values, crop, &layout);
+            let found = find(&values, crop, &layout)?;
             count += found.len();
             assert_eq!(found, defined(&values, crop, &layout), "{width} x {height}");
         }
