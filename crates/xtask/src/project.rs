@@ -2,6 +2,7 @@
 //! `xtask` stays generic. Each table mirrors a section of the architecture documents; change both
 //! together.
 
+use crate::bundle::{Bundle, FileType};
 use crate::crate_rules::{Kind, Platform};
 use crate::dist::ReleaseTarget;
 
@@ -22,6 +23,7 @@ pub const CRATES: &[(&str, Kind)] = &[
     ("raw_import", Kind::Io),
     ("image_export", Kind::Io),
     ("edit_files", Kind::Io),
+    ("macos_platform", Kind::Platform),
     ("editor_ui", Kind::Ui),
     ("cahun", Kind::Binary),
     ("test_files", Kind::TestSupport),
@@ -42,14 +44,18 @@ pub const BASELINES_DIR: &str = "crates/baselines/approved/";
 pub const THRESHOLDS_FILE: &str = "crates/baselines/thresholds.txt";
 
 /// Every crate of [`Kind::Platform`]. Only these crates may hold platform-specific code.
-pub const PLATFORMS: &[Platform] = &[];
+pub const PLATFORMS: &[Platform] = &[Platform {
+    name: "macos_platform",
+    target: "cfg(target_os = \"macos\")",
+    bindings: &["objc2", "block2"],
+}];
 
 /// Crates allowed to contain `unsafe` code anywhere.
 pub const UNSAFE_ALLOWED: &[&str] = &[];
 
 /// Crates allowed `unsafe` in one module and its submodules only, and that module's path without
 /// `.rs`, as `("crate", "src/sys")`.
-pub const SCOPED_UNSAFE: &[(&str, &str)] = &[];
+pub const SCOPED_UNSAFE: &[(&str, &str)] = &[("macos_platform", "src/delegate")];
 
 /// The systems a release ships for. Each is built on a host of that system and processor, by a row
 /// of the build matrix in `.github/workflows/release.yml`.
@@ -59,6 +65,27 @@ pub const RELEASE_TARGETS: &[ReleaseTarget] = &[ReleaseTarget {
     triple: "aarch64-apple-darwin",
     label: "macos-arm64",
 }];
+
+/// The application bundle that a release for macOS holds in place of the bare program, as in
+/// docs/architecture/releases.md "App bundle". The identifiers must never change: files would lose
+/// the application that opens them.
+pub const BUNDLE: Bundle = Bundle {
+    name: DISPLAY_NAME,
+    identifier: "io.github.cparo.cahun",
+    file_types: &[
+        FileType::Own {
+            name: "Cahun Project",
+            identifier: "io.github.cparo.cahun.project",
+            extension: "cahun",
+        },
+        FileType::Offered {
+            name: "Camera Raw Image",
+            // What macOS counts `.RAF` files among. Naming their own type, com.fuji.raw-image, would
+            // make Cahun their default application (ADR-0127).
+            identifier: "public.camera-raw-image",
+        },
+    ],
+};
 
 /// Crates whose licence ships no file and needs no text, by name, with the reason. Such a crate
 /// gets a header and the reason in the notices, but no text.

@@ -1,6 +1,6 @@
 //! `cargo xtask version` and `cargo xtask dist [--zip]`: the workspace version, and the folder a
-//! release ships for the system it runs on — the release build of the binary crate and the licence
-//! notices — zipped with `--zip`. See docs/architecture/releases.md "Release artifacts".
+//! release ships for the system it runs on — the release build of the binary crate, in an application
+//! bundle on macOS, and the licence notices — zipped with `--zip`. See docs/architecture/releases.md "Release artifacts".
 
 use std::env::consts::{ARCH, EXE_SUFFIX, OS};
 use std::fs;
@@ -9,7 +9,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::project;
+use crate::{bundle, project};
 
 /// The manifest whose `[workspace.package]` version a release carries; every crate inherits it.
 const MANIFEST: &str = "Cargo.toml";
@@ -76,18 +76,21 @@ pub fn build(root: &Path) -> Result<PathBuf> {
             .current_dir(root),
         &format!("cargo build --release -p {binary}"),
     )?;
-    let name = artifact_name(project::DISPLAY_NAME, &version(root)?, &target);
+    let version = version(root)?;
+    let name = artifact_name(project::DISPLAY_NAME, &version, &target);
     let folder = root.join(DIST_DIR).join(name);
     if folder.exists() {
         fs::remove_dir_all(&folder).with_context(|| format!("removing {}", folder.display()))?;
     }
     crate::notices::write(root, binary, target.triple, &folder)?;
     let executable = format!("{binary}{EXE_SUFFIX}");
-    fs::copy(
-        root.join("target/release").join(&executable),
-        folder.join(&executable),
-    )
-    .with_context(|| format!("copying {executable}"))?;
+    let built = root.join("target/release").join(&executable);
+    if target.os == "macos" {
+        bundle::assemble(&project::BUNDLE, &version, &built, &folder)?;
+    } else {
+        fs::copy(&built, folder.join(&executable))
+            .with_context(|| format!("copying {executable}"))?;
+    }
     Ok(folder)
 }
 
@@ -137,7 +140,7 @@ pub fn zip(folder: &Path) -> Result<PathBuf> {
 }
 
 /// Runs a command, failing if it does not succeed.
-fn run(command: &mut Command, what: &str) -> Result<()> {
+pub fn run(command: &mut Command, what: &str) -> Result<()> {
     let status = command
         .status()
         .with_context(|| format!("running {what}"))?;

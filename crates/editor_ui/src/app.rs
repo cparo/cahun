@@ -1,7 +1,7 @@
 //! Connects the window's state to iced, which runs the window.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
@@ -10,6 +10,7 @@ use iced::{Element, Size, Subscription, Task, Theme, window};
 use crate::error::WindowError;
 use crate::files::Files;
 use crate::state::{Action, Event, State};
+use crate::system::{Request, Requests, System};
 use crate::view::view;
 use crate::work;
 
@@ -26,6 +27,7 @@ pub enum Message {
 struct App {
     state: State,
     files: Arc<dyn Files>,
+    system: Arc<dyn System>,
 }
 
 /// Shows the window until the user closes it, with the photo in the file `photo` if there is one.
@@ -33,18 +35,33 @@ struct App {
 /// # Errors
 ///
 /// When the system or the graphics processor cannot show a window.
-pub fn run(files: impl Files, photo: Option<PathBuf>) -> Result<(), WindowError> {
+pub fn run(
+    files: impl Files,
+    system: impl System,
+    photo: Option<PathBuf>,
+) -> Result<(), WindowError> {
     let files: Arc<dyn Files> = Arc::new(files);
+    let system: Arc<dyn System> = Arc::new(system);
+    let (requests, received) = Requests::new();
+    system.connect(requests);
+    // iced starts the window once, but takes a function that it could call again.
+    let received = Mutex::new(Some(received));
     let start = move || {
         let mut app = App {
             state: State::new(),
             files: Arc::clone(&files),
+            system: Arc::clone(&system),
         };
+        let received = received
+            .lock()
+            .ok()
+            .and_then(|mut received| received.take());
+        let requests = received.map_or_else(Task::none, |received| Task::run(received, asked));
         let task = match photo.clone() {
             Some(path) => app.update(Message::State(Event::Opened(path))),
             None => Task::none(),
         };
-        (app, task)
+        (app, Task::batch([requests, task]))
     };
     iced::application(start, App::update, App::view)
         .title(|app: &App| match app.state.photo_name() {
@@ -54,6 +71,8 @@ pub fn run(files: impl Files, photo: Option<PathBuf>) -> Result<(), WindowError>
         .theme(|_: &App| Theme::Dark)
         .subscription(|_: &App| events())
         .window_size(Size::new(1200.0, 800.0))
+        // The window closes only once nothing is pending.
+        .exit_on_close_request(false)
         .run()
         .map_err(|error| WindowError::Unavailable(error.to_string()))
 }
@@ -81,9 +100,21 @@ impl App {
             Action::Develop(id, sensor) => work::develop(id, sensor),
             Action::Reduce(id, image, size) => work::reduce(id, image, size),
             Action::Quit => return iced::exit(),
+            Action::AgreeToQuit => {
+                self.system.agree_to_quit();
+                return Task::none();
+            }
         };
         task.map(Message::State)
     }
+}
+
+/// What the system asks, for the window to act on.
+fn asked(request: Request) -> Message {
+    Message::State(match request {
+        Request::Open(files) => Event::OpenedTogether(files),
+        Request::Quit => Event::QuitAsked,
+    })
 }
 
 /// The system's events that the window acts on.
@@ -93,6 +124,7 @@ fn events() -> Subscription<Message> {
             iced::Event::Window(event) => match event {
                 window::Event::Opened { .. } => return Some(Message::Appeared(id)),
                 window::Event::Rescaled(scale) => Event::Scale(scale),
+                window::Event::CloseRequested => Event::CloseWindow,
                 window::Event::FileHovered(_) => Event::Hovered,
                 window::Event::FileDropped(path) => Event::Dropped(path),
                 _ => return None,

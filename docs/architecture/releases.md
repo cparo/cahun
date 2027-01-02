@@ -13,8 +13,8 @@ A release is a `vX.Y.Z` git tag and a GitHub Release with one zip for each syste
 
 - `cargo xtask dist` builds the binary crate named by `BINARY_CRATE` in
   `crates/xtask/src/project.rs` in release mode, and writes the folder
-  `target/dist/<display name>-<version>-<system>/` holding the executable, the
-  [licence notices](#licence-notices) and the project's own licence files, and nothing else. It
+  `target/dist/<display name>-<version>-<system>/` holding the executable, which on
+  macOS is in an [app bundle](#app-bundle), the [licence notices](#licence-notices) and the project's own licence files, and nothing else. It
   fails on a system and processor that `RELEASE_TARGETS` does not list.
 - `cargo xtask dist --zip` zips that folder beside it: with `ditto -c -k --sequesterRsrc
   --keepParent` on macOS, Windows' own `tar.exe` by its full path on Windows, and `zip` elsewhere.
@@ -25,14 +25,18 @@ certificate or notarized, and their notes must say how to allow the program to r
 
 ## App bundle
 
-From the first release with a window, the zip must hold `Cahun.app` in place of the bare program. `cargo xtask dist` must
-assemble it, and sign it ad hoc, without a developer certificate. The command line must work through the program inside it.
+The folder and zip for macOS must hold `Cahun.app` in place of the bare program. `cargo xtask dist` must assemble it, sign it ad
+hoc, without a developer certificate, and check the signature. What the bundle says about itself is `BUNDLE` in
+`crates/xtask/src/project.rs`. The command line must work through the program inside it.
 
 - Its identifier must be `io.github.cparo.cahun`, and that of the project file type `io.github.cparo.cahun.project`.
 - It must declare `.cahun` as Cahun's own file type, opened by Cahun by default.
-- It must offer Cahun for `.RAF` files under "Open With", without asking to be their default application.
+- It must offer Cahun for `.RAF` files under "Open With", without becoming their default application. So it must claim
+  `public.camera-raw-image` at the rank "Alternate", and no more specific raw type or file extension. After a change to the file
+  types, the default application for `.RAF` must be the same before and after macOS knows of the bundle.
 
-([ADR-0098](../adrs/0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md))
+([ADR-0098](../adrs/0098-cahun-app-and-a-small-macos-crate-connect-cahun-to.md),
+[ADR-0127](../adrs/0127-cahun-is-offered-for-all-camera-raw-files-so-that.md))
 
 ## Licence notices
 

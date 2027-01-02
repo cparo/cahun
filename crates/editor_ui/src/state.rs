@@ -26,12 +26,36 @@ pub enum Event {
     Chosen(Option<PathBuf>),
     /// This file is to be opened.
     Opened(PathBuf),
+    /// These files are to be opened, which the user chose together.
+    OpenedTogether(Vec<PathBuf>),
     /// A file is held over the window. Each of several held together has its own event.
     Hovered,
     /// A file was dropped on the window. Each of several dropped together has its own event.
     Dropped(PathBuf),
     /// The user wants to close the photo, or else the window.
     Close,
+    /// The user wants to close the window, whether a photo is open or not.
+    CloseWindow,
+    /// The system wants to end the program, and waits for an answer.
+    QuitAsked,
+    /// Work began that must not be cut off.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "saving and exporting, which are to send it, are not built yet"
+        )
+    )]
+    WorkBegan,
+    /// Such work ended.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "saving and exporting, which are to send it, are not built yet"
+        )
+    )]
+    WorkEnded,
     /// The user pressed the name of the menu.
     MenuToggled,
     /// The user wants nothing of what lies over the photo: an open menu, or else an error.
@@ -66,6 +90,8 @@ pub enum Action {
     Reduce(PhotoId, Arc<Image<LinearSrgb>>, (u32, u32)),
     /// Close the window, which ends the program.
     Quit,
+    /// Let the system end the program, as it asked to.
+    AgreeToQuit,
 }
 
 /// A developed photo at full size, in the colors that an export would have.
@@ -87,16 +113,29 @@ pub struct State {
     error: Option<Error>,
     /// What developing the open photo gave to warn about.
     warnings: Vec<String>,
-    /// The names of the files dropped together with the one opened last.
+    /// The names of the files that came together with the one opened last.
     left_out: Vec<String>,
     /// Whether the next file dropped belongs with the last.
     is_same_drop: bool,
     /// Whether the system's dialog is shown.
     is_choosing: bool,
     is_menu_open: bool,
+    /// How many pieces of work are under way that must not be cut off.
+    unfinished: usize,
+    /// Who ends the program once there is none, if the program is to end.
+    quitting: Option<Quitting>,
     /// The width and height of the area for the photo, in logical pixels.
     room: (f32, f32),
     scale: f32,
+}
+
+/// Who ends the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quitting {
+    /// The window, when it closes.
+    Window,
+    /// The system, once it has an answer.
+    System,
 }
 
 /// The open photo.
@@ -154,6 +193,8 @@ impl State {
             is_same_drop: false,
             is_choosing: false,
             is_menu_open: false,
+            unfinished: 0,
+            quitting: None,
             room: (0.0, 0.0),
             scale: 1.0,
         }
@@ -173,6 +214,12 @@ impl State {
                 return Some(self.open(path?));
             }
             Event::Opened(path) => return Some(self.open(path)),
+            Event::OpenedTogether(paths) => {
+                let mut paths = paths.into_iter();
+                let first = self.open(paths.next()?);
+                self.left_out.extend(paths.map(|path| name(&path)));
+                return Some(first);
+            }
             Event::Hovered => self.is_same_drop = false,
             Event::Dropped(path) => {
                 if !std::mem::replace(&mut self.is_same_drop, true) {
@@ -183,13 +230,29 @@ impl State {
             Event::Close => {
                 self.is_menu_open = false;
                 if !self.has_photo() {
-                    return Some(Action::Quit);
+                    return self.handle(Event::CloseWindow);
                 }
                 self.opening = None;
                 self.photo = None;
                 self.error = None;
                 self.warnings.clear();
                 self.left_out.clear();
+            }
+            Event::CloseWindow => {
+                // If the system asked already, it is still owed an answer.
+                self.quitting.get_or_insert(Quitting::Window);
+                return self.quit();
+            }
+            Event::QuitAsked => {
+                self.quitting = Some(Quitting::System);
+                return self.quit();
+            }
+            Event::WorkBegan => self.unfinished += 1,
+            Event::WorkEnded => {
+                self.unfinished = self.unfinished.saturating_sub(1);
+                if let Some(quit) = self.quit() {
+                    return Some(quit);
+                }
             }
             Event::MenuToggled => self.is_menu_open = !self.is_menu_open,
             Event::Escaped => {
@@ -246,6 +309,17 @@ impl State {
             }
         }
         self.reduce()
+    }
+
+    /// The way to end the program, if it is to end and no work is under way that must not be cut off.
+    fn quit(&self) -> Option<Action> {
+        if self.unfinished > 0 {
+            return None;
+        }
+        Some(match self.quitting? {
+            Quitting::Window => Action::Quit,
+            Quitting::System => Action::AgreeToQuit,
+        })
     }
 
     /// Starts to open the file at `path`. An open photo stays until the file has been read and checked.
@@ -551,6 +625,35 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_handle_of_several_files_from_the_system_opens_the_first()
+    -> Result<(), Box<dyn StdError>> {
+        let (mut state, _) = with_photo()?;
+        assert!(state.handle(Event::OpenedTogether(Vec::new())).is_none());
+        let files = ["a/bad.raf", "a/two.raf", "a/three.raf"];
+        let action = state.handle(Event::OpenedTogether(files.map(PathBuf::from).into()));
+        let Some(Action::Read(id, path)) = action else {
+            return Err("nothing to read".into());
+        };
+        assert_eq!(path, Path::new("a/bad.raf"));
+        state.handle(Event::Read(id, Err("damaged".into())));
+        // The photo that was open stays.
+        assert_eq!(state.photo_name(), Some("first.raf"));
+        assert_eq!(
+            state.error().map(|error| error.file.as_str()),
+            Some("bad.raf")
+        );
+        let warnings = state.warnings();
+        assert!(
+            warnings[0].ends_with("left out: two.raf, three.raf."),
+            "{warnings:?}"
+        );
+        // A single file leaves nothing out.
+        state.handle(Event::OpenedTogether(vec!["one.raf".into()]));
+        assert!(!state.warnings()[0].contains("left out"));
+        Ok(())
+    }
+
+    #[test]
     fn test_handle_warnings_stay_until_dismissed() -> Result<(), Box<dyn StdError>> {
         let (mut state, _) = with_photo()?;
         state.handle(Event::Room(10.0, 10.0));
@@ -569,6 +672,61 @@ pub(crate) mod tests {
         assert!(state.handle(Event::Reduced(id, None)).is_none());
         assert!(matches!(state.handle(Event::Close), Some(Action::Quit)));
         Ok(())
+    }
+
+    #[test]
+    fn test_handle_quitting_is_answered_at_once_with_nothing_pending()
+    -> Result<(), Box<dyn StdError>> {
+        // An open photo that was only looked at has nothing to lose.
+        let (mut state, _) = with_photo()?;
+        let answer = state.handle(Event::QuitAsked);
+        assert!(matches!(answer, Some(Action::AgreeToQuit)));
+        let (mut state, _) = with_photo()?;
+        let answer = state.handle(Event::CloseWindow);
+        assert!(matches!(answer, Some(Action::Quit)));
+        Ok(())
+    }
+
+    #[test]
+    fn test_handle_quitting_waits_for_all_pending_work() {
+        for (ask, is_system) in [(Event::QuitAsked, true), (Event::CloseWindow, false)] {
+            let mut state = State::new();
+            state.handle(Event::WorkBegan);
+            state.handle(Event::WorkBegan);
+            assert!(state.handle(ask.clone()).is_none());
+            // Nothing else gives the answer, and neither does asking again.
+            assert!(state.handle(Event::Scale(2.0)).is_none());
+            assert!(state.handle(ask).is_none());
+            assert!(state.handle(Event::WorkEnded).is_none());
+            match state.handle(Event::WorkEnded) {
+                Some(Action::AgreeToQuit) => assert!(is_system),
+                Some(Action::Quit) => assert!(!is_system),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_handle_work_that_ends_does_not_quit_unasked() {
+        let mut state = State::new();
+        state.handle(Event::WorkBegan);
+        assert!(state.handle(Event::WorkEnded).is_none());
+    }
+
+    #[test]
+    fn test_handle_system_gets_its_answer_when_the_window_closes_too() {
+        for asks in [
+            [Event::QuitAsked, Event::CloseWindow],
+            [Event::CloseWindow, Event::QuitAsked],
+        ] {
+            let mut state = State::new();
+            state.handle(Event::WorkBegan);
+            for ask in asks {
+                assert!(state.handle(ask).is_none());
+            }
+            let answer = state.handle(Event::WorkEnded);
+            assert!(matches!(answer, Some(Action::AgreeToQuit)));
+        }
     }
 
     #[test]

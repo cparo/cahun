@@ -8,6 +8,7 @@
 mod adr;
 mod arch_index;
 mod budget;
+mod bundle;
 mod citations;
 mod crate_rules;
 mod dist;
@@ -33,7 +34,8 @@ Usage: cargo xtask <command>
 Commands:
   dist [--zip]                   Build the release folder for this system,
                                  target/dist/<name>-<version>-<system>/ (the release build of the
-                                 binary crate and the licence notices); --zip also zips it
+                                 binary crate, in an application bundle on macOS, and the licence
+                                 notices); --zip also zips it
   version                        Print the workspace version
   check                          Check docs (line budgets, docs/architecture/ citations and
                                  links, the ADR index, the architecture table of contents,

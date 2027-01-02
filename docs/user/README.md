@@ -14,23 +14,33 @@ There is no release to download yet, so Cahun has to be built from source, on a 
 
 1. Install Rust with [rustup](https://rustup.rs). If it asks for Apple's command line developer tools,
    install those too.
-2. Download the source and build it:
+2. Download the source and build Cahun:
 
    ```sh
    git clone https://github.com/cparo/cahun.git
    cd cahun
-   cargo build --release -p cahun
+   cargo xtask dist
+   ```
+
+   The last line it prints names a folder that holds **Cahun**, the application.
+3. Drag **Cahun** to your Applications folder.
+4. To use Cahun's commands in the terminal too, add this line to the file `.zshrc` in your home folder, and open a new terminal
+   window:
+
+   ```sh
+   alias cahun=/Applications/Cahun.app/Contents/MacOS/cahun
    ```
 
 ## Getting started
 
-Run Cahun from the same folder, with a [raw file](glossary.md#raw-file) to look at or without one:
+Open **Cahun** from your Applications folder, and then a [raw file](glossary.md#raw-file) in [its window](#the-window). Cahun's
+window can also be opened from the terminal, with a raw file or without one:
 
 ```sh
-target/release/cahun DSCF0001.RAF
+cahun DSCF0001.RAF
 ```
 
-This opens [the window](#the-window). `target/release/cahun --help` lists what else it can do.
+`cahun --help` lists what else it can do there.
 
 ## The window
 
@@ -39,10 +49,12 @@ can be adjusted in it yet. The raw file is never changed.
 
 ### Opening a photo
 
-There are three ways to open a raw file. Each works whether or not a photo is open already:
+There are four ways to open a raw file. Each works whether or not a photo is open already:
 
 - **Open…** in the middle of the empty window or in the [**File** menu](#file-menu), which shows the system's dialog.
 - Dropping the file on the window.
+- In the Finder, Control-clicking the file and choosing **Open With** > **Cahun**. Double-clicking it still opens the application that
+  you use for raw files now. The Finder also offers Cahun for other cameras' raw files, which it cannot open.
 - Naming it on the command line, as above. This always opens a new window. A file named exactly `develop` or `metadata` is taken for
   the command of that name, unless you put its folder in front, as in `./develop`.
 
@@ -50,7 +62,7 @@ Developing the photo takes a few seconds. It looks the way [`cahun develop`](#de
 
 - The window holds one photo. Opening another closes the first, but only once Cahun has read and checked the new file. If that
   fails, the first photo stays open.
-- If you drop several files together, Cahun opens the first and names the others in a bar above the photo.
+- If you drop several files together, or open them together from the Finder, Cahun opens the first and names the others in a bar above the photo.
 - The same bar tells you if something about the photo could not be done, such as measuring its [noise](glossary.md#noise).
   **Dismiss** closes it.
 - If a file cannot be opened, a message in the middle of the window says why. **OK** or Escape closes it.
@@ -61,12 +73,12 @@ Developing the photo takes a few seconds. It looks the way [`cahun develop`](#de
 - **Open…** (Cmd+O) – choose a raw file to open.
 - **Close Photo** (Cmd+W) – close the photo and keep the window. With no photo open, it is called **Close Window**, and quits Cahun.
 
-Closing the window also quits Cahun.
+Closing the window also quits Cahun, and so does Cmd+Q.
 
 ## Developing a photo
 
 ```sh
-target/release/cahun develop DSCF0001.RAF DSCF0001-export.jpg
+cahun develop DSCF0001.RAF DSCF0001-export.jpg
 ```
 
 This turns a [raw file](glossary.md#raw-file) into a full-size color image, as a
@@ -76,7 +88,7 @@ This turns a [raw file](glossary.md#raw-file) into a full-size color image, as a
 To edit the photo as well, name a [preset](presets.md):
 
 ```sh
-target/release/cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001-export.jpg
+cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001-export.jpg
 ```
 
 - The raw file must come from a Fujifilm X-E3, with raw recording set to uncompressed.
@@ -106,7 +118,7 @@ These options set how a JPEG file is written. They cannot be used with a TIFF fi
 | **--chroma-subsampling** | 4:4:4, 4:2:2, 4:2:0, 4:1:1 | 4:4:4 | How much [detail colors keep](glossary.md#chroma-subsampling). 4:4:4 keeps it all, and each one after it makes a smaller file. |
 
 ```sh
-target/release/cahun develop --quality 85 --chroma-subsampling 4:2:0 DSCF0001.RAF DSCF0001-small.jpg
+cahun develop --quality 85 --chroma-subsampling 4:2:0 DSCF0001.RAF DSCF0001-small.jpg
 ```
 
 A [preset](presets.md#export-settings) can hold these settings too. An option goes before the preset.
@@ -123,7 +135,7 @@ reduction and more. [Presets](presets.md) describes how to write one, and every 
 ## Viewing a photo's metadata
 
 ```sh
-target/release/cahun metadata DSCF0001.RAF
+cahun metadata DSCF0001.RAF
 ```
 
 This shows everything a [raw file](glossary.md#raw-file) records about a photo besides the picture, such as
