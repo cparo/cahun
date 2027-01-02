@@ -1,7 +1,7 @@
 # ADR-0129 — A project names every part of its entries and refuses what it does not know
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #113
 - **Architecture:** [Project entries](../architecture/projects.md#project-entries)
