@@ -86,7 +86,7 @@ fn saved(state: &mut State) -> Option<PhotoState> {
 
 /// Lets the exposure go at this number of steps.
 fn adjust(state: &mut State, steps: f32) {
-    state.handle(Event::ExposureMoved(steps));
+    state.handle(Event::NumberMoved(Number::Exposure, steps));
     state.handle(Event::AdjustmentFinished);
 }
 
@@ -109,8 +109,8 @@ fn test_undoing_everything_goes_back_to_the_start_and_redoing_to_the_end()
             state.handle(Event::EditAdded(NewEdit::Exposure));
         },
         |state| {
-            state.handle(Event::ExposureTyped("0.25".to_owned()));
-            state.handle(Event::ExposureEntered);
+            state.handle(Event::NumberTyped(Number::Exposure, "0.25".to_owned()));
+            state.handle(Event::NumberEntered);
         },
         |state| {
             press(state, 1);
@@ -287,8 +287,8 @@ fn test_undo_while_a_control_moves_takes_the_movement_back() -> Result<(), Box<d
     let (mut state, id) = with_project()?;
     adjust(&mut state, 1.0);
     let chain = edits(&state);
-    state.handle(Event::ExposureMoved(2.0));
-    state.handle(Event::ExposureMoved(4.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 2.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 4.0));
     let moved = edits(&state);
     state.handle(Event::Undo);
     assert_eq!(edits(&state), chain);
@@ -299,7 +299,7 @@ fn test_undo_while_a_control_moves_takes_the_movement_back() -> Result<(), Box<d
     state.handle(Event::Redo);
     assert_eq!(edits(&state), moved);
     // A movement that ends where it began is none.
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     adjust(&mut state, 4.0);
     state.handle(Event::Undo);
     assert_eq!(edits(&state), chain);
@@ -312,21 +312,18 @@ fn test_undo_drops_a_number_that_was_not_entered_first() -> Result<(), Box<dyn S
     adjust(&mut state, 3.0);
     let chain = edits(&state);
     for text in ["2", "x", ""] {
-        state.handle(Event::ExposureTyped(text.to_owned()));
+        state.handle(Event::NumberTyped(Number::Exposure, text.to_owned()));
         state.handle(Event::Undo);
         assert_eq!(edits(&state), chain);
-        assert_eq!(
-            state.editing().map(Editing::exposure_text).as_deref(),
-            Some("1")
-        );
+        assert_eq!(exposure_text(&state).as_deref(), Some("1"));
     }
     // In the field, that is all it ever does.
-    state.handle(Event::ExposureTyped("2".to_owned()));
+    state.handle(Event::NumberTyped(Number::Exposure, "2".to_owned()));
     state.handle(Event::UndoTyping);
     state.handle(Event::UndoTyping);
     assert_eq!(edits(&state), chain);
     // What was typed is what the field showed anyway.
-    state.handle(Event::ExposureTyped("1".to_owned()));
+    state.handle(Event::NumberTyped(Number::Exposure, "1".to_owned()));
     state.handle(Event::Undo);
     assert_eq!(edits(&state), PhotoState::starting(0.72).chain.edits);
     Ok(())
@@ -337,22 +334,19 @@ fn test_number_that_was_not_entered_counts_when_another_step_is_selected()
 -> Result<(), Box<dyn StdError>> {
     let (mut state, _) = with_project()?;
     state.handle(Event::EditAdded(NewEdit::Exposure));
-    state.handle(Event::ExposureTyped("2".to_owned()));
+    state.handle(Event::NumberTyped(Number::Exposure, "2".to_owned()));
     press(&mut state, 1);
     // It went to the edit that it was typed for.
-    assert_eq!(state.editing().and_then(Editing::exposure), Some(0.0));
+    assert_eq!(exposure(&state), Some(0.0));
     state.handle(Event::Undo);
     assert_eq!(state.strip().ok_or("no strip")?.selected, Step::Edit(2));
-    assert_eq!(state.editing().and_then(Editing::exposure), Some(0.0));
+    assert_eq!(exposure(&state), Some(0.0));
     state.handle(Event::Redo);
-    assert_eq!(state.editing().and_then(Editing::exposure), Some(2.0));
+    assert_eq!(exposure(&state), Some(2.0));
     // One that is not allowed is dropped.
-    state.handle(Event::ExposureTyped("9".to_owned()));
+    state.handle(Event::NumberTyped(Number::Exposure, "9".to_owned()));
     press(&mut state, 1);
-    assert_eq!(
-        state.editing().map(Editing::exposure_text).as_deref(),
-        Some("0")
-    );
+    assert_eq!(exposure_text(&state).as_deref(), Some("0"));
     Ok(())
 }
 
@@ -466,7 +460,7 @@ fn test_strip_shows_the_picture_after_each_step() -> Result<(), Box<dyn StdError
     let before = pictures(&state)?;
     assert_eq!(before.len(), 3);
     // Only an exact preview changes them.
-    state.handle(Event::ExposureMoved(9.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 9.0));
     for action in due(&mut state) {
         if let Action::MakeQuick(id, ticket, work) = action {
             let done = work.run(&Workers::all())?;

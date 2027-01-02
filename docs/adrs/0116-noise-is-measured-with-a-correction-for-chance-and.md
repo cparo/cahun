@@ -4,7 +4,7 @@
 - **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #105
-- **Architecture:** [Noise reduction](../architecture/editing.md#noise-reduction)
+- **Architecture:** [Noise reduction](../architecture/sensor-stage.md#noise-reduction)
 
 ## Context
 

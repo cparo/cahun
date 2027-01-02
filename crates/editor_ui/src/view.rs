@@ -51,6 +51,7 @@ const DELETE: &str = if cfg!(target_os = "macos") {
 /// Everything in the window.
 pub fn view(state: &State) -> Element<'_, Message> {
     let beside = state.opening_panel().map(opening_panel);
+    let controls = |editing| controls(editing, state.noise_note());
     let beside = beside.or_else(|| state.editing().map(controls));
     let window = column![
         menu_bar(state),

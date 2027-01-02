@@ -10,20 +10,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use editor_core::EditError;
-use editor_core::develop::WhiteBalanceSetting;
 use editor_core::edit::{Edit, EditKind};
-use editor_core::exposure::Exposure;
 use editor_core::hot_pixels::HotPixelFix;
-use editor_core::noise_reduction::NoiseReduction;
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
-use editor_core::sharpening::{Sharpening, SharpeningSettings};
+use editor_core::sharpening::Sharpening;
 use editor_core::state::{State, Step};
 use editor_core::tone_curve::{CurvePoint, Position, ToneCurve};
-use editor_core::white_balance::ChosenLight;
+use editor_core::white_balance::Light;
 use editor_core::workers::Workers;
 
 use crate::error::MeasureError;
+use crate::numbers::Number;
 use crate::picture::Picture;
 use crate::previews::{Job, Previews, Size, View, Wanted};
 use crate::rendering::{ExactWork, Look, QuickWork};
@@ -45,100 +43,109 @@ pub struct PreviewTimes {
     pub exact: Vec<Duration>,
 }
 
-/// A setting, as the step that it belongs to and what its control does at a place from 0 to 1.
+/// A setting, as the step that it belongs to and its control.
 struct Setting {
     name: &'static str,
     step: Step,
-    moves: bool,
-    set: fn(&mut Look, f32) -> Result<(), EditError>,
+    control: Control,
+}
+
+/// What changes a setting.
+enum Control {
+    /// The slider of a number, as it is in the window.
+    Slider(Number),
+    /// What a control without one does at a place from 0 to 1.
+    Other(fn(&mut State, f32) -> Result<(), EditError>),
+    /// A switch, which does not move.
+    Switch(fn(&mut State, bool) -> Result<(), EditError>),
 }
 
 const EXPOSURE: Step = Step::Edit(0);
 const CURVE: Step = Step::Edit(1);
 const SHARPENING: Step = Step::Edit(2);
 
+/// A setting that is a number.
+const fn slider(name: &'static str, step: Step, number: Number) -> Setting {
+    Setting {
+        name,
+        step,
+        control: Control::Slider(number),
+    }
+}
+
 /// Every setting that changes how a photo looks.
 const SETTINGS: [Setting; 11] = [
-    Setting {
-        name: "Exposure",
-        step: EXPOSURE,
-        moves: true,
-        set: |look, at| {
-            let exposure = Exposure::new(1, 2.0 * at - 1.0)?;
-            look.chain.edits[0].kind = EditKind::Exposure(exposure);
-            Ok(())
-        },
-    },
+    slider("Exposure", EXPOSURE, Number::Exposure),
     Setting {
         name: "Tone curve: a point",
         step: CURVE,
-        moves: true,
-        set: |look, at| set_curve(look, at, 1.0),
+        control: Control::Other(|state, at| set_curve(state, at, 1.0)),
     },
     Setting {
         name: "Tone curve: chroma",
         step: CURVE,
-        moves: true,
-        set: |look, at| set_curve(look, 0.5, at),
+        control: Control::Other(|state, at| set_curve(state, 0.5, at)),
     },
-    Setting {
-        name: "Sharpening: amount",
-        step: SHARPENING,
-        moves: true,
-        set: |look, at| sharpen(look, |settings| settings.amount = 1.0 + at),
-    },
-    Setting {
-        name: "Sharpening: detail size",
-        step: SHARPENING,
-        moves: true,
-        set: |look, at| sharpen(look, |settings| settings.detail_size = 3.0 * at),
-    },
-    Setting {
-        name: "Sharpening: noise threshold",
-        step: SHARPENING,
-        moves: true,
-        set: |look, at| sharpen(look, |settings| settings.noise_threshold = 8.0 * at),
-    },
-    Setting {
-        name: "Sharpening: detail limit",
-        step: SHARPENING,
-        moves: true,
-        set: |look, at| sharpen(look, |settings| settings.detail_limit = 1.0 + 19.0 * at),
-    },
-    Setting {
-        name: "White balance: temperature",
-        step: Step::SensorStage,
-        moves: true,
-        set: |look, at| set_light(look, 3000.0 + 6000.0 * at, 0.0),
-    },
-    Setting {
-        name: "White balance: tint",
-        step: Step::SensorStage,
-        moves: true,
-        set: |look, at| set_light(look, 5500.0, 100.0 * at - 50.0),
-    },
-    Setting {
-        name: "Noise reduction: amount",
-        step: Step::SensorStage,
-        moves: true,
-        set: |look, at| {
-            look.sensor_stage.noise_reduction = NoiseReduction::new(1, 0.2 + 0.8 * at)?;
-            Ok(())
-        },
-    },
+    slider("Sharpening: amount", SHARPENING, Number::SharpeningAmount),
+    slider("Sharpening: detail size", SHARPENING, Number::DetailSize),
+    slider(
+        "Sharpening: noise threshold",
+        SHARPENING,
+        Number::NoiseThreshold,
+    ),
+    slider("Sharpening: detail limit", SHARPENING, Number::DetailLimit),
+    slider(
+        "White balance: temperature",
+        Step::SensorStage,
+        Number::Temperature,
+    ),
+    slider("White balance: tint", Step::SensorStage, Number::Tint),
+    slider(
+        "Noise reduction: amount",
+        Step::SensorStage,
+        Number::NoiseReduction,
+    ),
     Setting {
         name: "Fix hot pixels (a switch)",
         step: Step::SensorStage,
-        moves: false,
-        set: |look, at| {
-            look.sensor_stage.hot_pixel_fix = HotPixelFix::new(1, at > 0.5)?;
+        control: Control::Switch(|state, is_on| {
+            state.sensor_stage.hot_pixel_fix = HotPixelFix::new(1, is_on)?;
             Ok(())
-        },
+        }),
     },
 ];
 
+impl Setting {
+    /// Changes the setting to the `step`th of so many places, each of which is another than the one before.
+    fn set(
+        &self,
+        state: &mut State,
+        as_shot: Option<Light>,
+        step: usize,
+        places: usize,
+    ) -> Result<(), MeasureError> {
+        // Never the very start, where some settings leave out their work.
+        let share = (step + 1) as f32 / places as f32;
+        match self.control {
+            Control::Slider(number) => {
+                let (start, end) = number.places().into_inner();
+                let stops = (share * (end - start) / number.step()).round();
+                let place = (start + stops * number.step()).min(end);
+                let moved = number.move_to(state, self.step, as_shot, place);
+                moved.ok_or(MeasureError::NoPreview)
+            }
+            Control::Other(set) => Ok(set(state, share)?),
+            Control::Switch(set) => Ok(set(state, step % 2 == 1)?),
+        }
+    }
+
+    fn moves(&self) -> bool {
+        !matches!(self.control, Control::Switch(_))
+    }
+}
+
 /// A curve with this chroma setting and a point in the middle that moves up and down.
-fn set_curve(look: &mut Look, at: f32, chroma: f32) -> Result<(), EditError> {
+fn set_curve(state: &mut State, at: f32, chroma: f32) -> Result<(), EditError> {
     let point = |left, at: [f32; 2], right| {
         let position = |[input, output]: [f32; 2]| Position::new(input, output);
         CurvePoint {
@@ -158,20 +165,7 @@ fn set_curve(look: &mut Look, at: f32, chroma: f32) -> Result<(), EditError> {
         ),
         point(Some([2.0, 2.0]), [4.0, 3.0], None),
     ];
-    look.chain.edits[1].kind = EditKind::ToneCurve(ToneCurve::new(1, points, false, chroma)?);
-    Ok(())
-}
-
-fn sharpen(look: &mut Look, set: impl Fn(&mut SharpeningSettings)) -> Result<(), EditError> {
-    let mut settings = SharpeningSettings::default();
-    set(&mut settings);
-    look.chain.edits[2].kind = EditKind::Sharpening(Sharpening::new(1, settings)?);
-    Ok(())
-}
-
-fn set_light(look: &mut Look, temperature: f32, tint: f32) -> Result<(), EditError> {
-    let light = ChosenLight::new(temperature, tint)?;
-    look.sensor_stage.white_balance = WhiteBalanceSetting::Light(light);
+    state.chain.edits[1].kind = EditKind::ToneCurve(ToneCurve::new(1, points, false, chroma)?);
     Ok(())
 }
 
@@ -188,44 +182,36 @@ pub fn time_previews(
     level: Level,
     runs: usize,
 ) -> Result<Vec<PreviewTimes>, MeasureError> {
-    let mut look = Look::from(&State::starting(sensor.calibration().highlight_room));
+    let mut state = State::starting(sensor.calibration().highlight_room);
     let sharpening = EditKind::Sharpening(Sharpening::default());
-    look.chain.edits.push(Edit::new(sharpening));
+    state.chain.edits.push(Edit::new(sharpening));
     SETTINGS
         .iter()
-        .map(|setting| time_setting(setting, sensor, &look, (area, level), runs))
+        .map(|setting| time_setting(setting, sensor, &state, (area, level), runs))
         .collect()
 }
 
 fn time_setting(
     setting: &Setting,
     sensor: &Arc<SensorValues>,
-    look: &Look,
+    state: &State,
     (area, level): (Size, Level),
     runs: usize,
 ) -> Result<PreviewTimes, MeasureError> {
     // Each movement goes to a place where the control was not yet.
     let places = 3 * runs + 2;
+    let calibration = sensor.calibration();
+    let as_shot = Light::from_levels(&calibration.white_balance, &calibration.colors);
     let mut looks = (0..places).map(|step| {
-        let mut look = look.clone();
-        // A switch has only two.
-        let place = if setting.moves {
-            step as f32 / places as f32
-        } else {
-            (step % 2) as f32
-        };
-        (setting.set)(&mut look, place).map(|()| look)
+        let mut state = state.clone();
+        let set = setting.set(&mut state, as_shot, step, places);
+        set.map(|()| Look::from(&state))
     });
-    let mut next = || {
-        looks
-            .next()
-            .ok_or(MeasureError::NoPreview)?
-            .map_err(MeasureError::from)
-    };
+    let mut next = || looks.next().ok_or(MeasureError::NoPreview)?;
     let mut window = Measured::open(sensor, next()?, setting.step, (area, level))?;
     let mut first = None;
     let (mut quick, mut half) = (Vec::new(), Vec::new());
-    if setting.moves {
+    if setting.moves() {
         first = Some(window.quick(next()?, false)?);
         for _ in 0..runs {
             quick.push(window.quick(next()?, false)?);

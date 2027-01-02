@@ -47,6 +47,11 @@ impl WhiteBalanceSetting {
             Self::Light(chosen) => chosen.light().levels(&calibration.colors),
         }
     }
+
+    /// How much red, green and blue are amplified in the camera colors of a photo with this calibration.
+    pub(crate) fn amplification(self, calibration: &Calibration) -> [f32; 3] {
+        amplification(&self.levels(calibration))
+    }
 }
 
 /// A way to find the two colors that each pixel did not record. Each version of a method is one of
@@ -200,7 +205,7 @@ pub(crate) fn retint(
     to: WhiteBalanceSetting,
     workers: &Workers,
 ) -> Result<Image<LinearCamera>, Abandoned> {
-    let [from, to] = [from, to].map(|setting| amplification(&setting.levels(calibration)));
+    let [from, to] = [from, to].map(|setting| setting.amplification(calibration));
     let change: [f32; 3] = std::array::from_fn(|color| to[color] / from[color]);
     camera.map(workers, |pixel| {
         std::array::from_fn(|color| pixel[color] * change[color])

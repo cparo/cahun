@@ -55,7 +55,7 @@ While a control moves, the window must show a quick preview. When an adjustment 
 ## Benchmark
 
 `cargo run --release -p cahun --example preview_times -- PHOTO.RAF` must time the previews of every setting, with the starting chain
-plus sharpening, from a new setting to the picture that the graphics processor gets, both at fit and at 100%. It is the test of
+plus sharpening, moved by the steps of the [window's own sliders](window.md#controls-of-numbers), from a new setting to the picture that the graphics processor gets, both at fit and at 100%. It is the test of
 [Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on the reference machine after a
 change that could slow the previews. A new setting must be added to it. Photos used for it must stay out of the repository.
 

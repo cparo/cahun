@@ -5,19 +5,14 @@ use iced::widget::operation;
 use iced::widget::shader::{self, Action};
 use iced::{Rectangle, Task, mouse};
 
+use crate::numbers::Number;
 use crate::state::Event;
 use crate::unseen::Unseen;
-
-/// The field for the exposure.
-pub const EXPOSURE_FIELD: &str = "exposure";
-
-/// Every field that the user can type in.
-const FIELDS: [&str; 1] = [EXPOSURE_FIELD];
 
 /// Whether the user is typing in a field now.
 pub fn is_typing() -> Task<bool> {
     // A field that is not in the window gives no answer.
-    let fields = FIELDS.map(operation::is_focused);
+    let fields = Number::ALL.map(|number| operation::is_focused(number.field()));
     let answers = Task::batch(fields).collect();
     answers.map(|answers| answers.contains(&true))
 }

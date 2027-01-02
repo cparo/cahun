@@ -4,7 +4,7 @@
 - **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-28
 - **Issue:** #21
-- **Architecture:** [Sensor stage](../architecture/editing.md#sensor-stage)
+- **Architecture:** [Sensor stage](../architecture/sensor-stage.md#sensor-stage)
 
 ## Context
 

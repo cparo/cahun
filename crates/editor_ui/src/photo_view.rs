@@ -1,5 +1,5 @@
 //! Draws the photo with Cahun's own code for the graphics processor, inside iced's window, and passes on how the pointer
-//! moves it.
+//! moves it, and which place it picks.
 
 use std::sync::Arc;
 
@@ -17,6 +17,10 @@ use crate::zoom::{Place, physical_room};
 /// How far a notch of a mouse wheel moves the photo, in logical pixels. It is what iced scrolls by.
 const NOTCH: f32 = 60.0;
 
+/// How far the pointer must move before it moves the photo and does not pick a place, in logical pixels, so that an
+/// unsteady click still picks one.
+const DRAG_START: f32 = 5.0;
+
 /// The photo in the area it is given.
 #[derive(Debug, Clone)]
 pub struct PhotoView(pub ShownPhoto);
@@ -24,14 +28,37 @@ pub struct PhotoView(pub ShownPhoto);
 /// How many pictures of a photo there can be: an exact and a quick preview.
 const LAYERS: usize = 2;
 
+/// The pointer while it holds the photo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hold {
+    /// Where it was when the photo last followed it.
+    last: Point,
+    /// Whether letting go here picks the place.
+    is_picking: bool,
+}
+
+impl PhotoView {
+    /// The column and row of the finished image under the pointer, which is at this place in the window. `None` beside
+    /// the photo.
+    fn photo_pixel(&self, pointer: Point, bounds: Rectangle) -> Option<(usize, usize)> {
+        let ShownPhoto {
+            full, zoom, scale, ..
+        } = self.0;
+        let room = physical_room((bounds.width, bounds.height), scale);
+        let corner = area_corner(bounds * scale, room);
+        let pixel = |at: f32, corner: i64| (at * scale).floor() as i64 - corner;
+        let pixel = (pixel(pointer.x, corner.0), pixel(pointer.y, corner.1));
+        zoom.place(full, room).photo_pixel(pixel, full)
+    }
+}
+
 impl shader::Program<Message> for PhotoView {
-    /// Where the pointer was last while it holds the photo.
-    type State = Option<Point>;
+    type State = Option<Hold>;
     type Primitive = Self;
 
     fn update(
         &self,
-        held: &mut Option<Point>,
+        held: &mut Option<Hold>,
         event: &iced::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
@@ -42,19 +69,31 @@ impl shader::Program<Message> for PhotoView {
         };
         match event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
-                *held = cursor.position_over(bounds).filter(|_| self.0.can_move);
+                let is_picking = self.0.is_picking;
+                let pressed = cursor.position_over(bounds);
+                let pressed = pressed.filter(|_| is_picking || self.0.can_move);
+                *held = pressed.map(|last| Hold { last, is_picking });
                 // The pointer's shape changes.
                 held.map(|_| Action::request_redraw())
             }
             mouse::Event::CursorMoved { .. } => {
-                let last = held.as_mut()?;
+                let hold = held.as_mut()?;
                 // It may leave the photo meanwhile.
                 let now = cursor.land().position()?;
-                let moved = now - std::mem::replace(last, now);
+                if hold.is_picking && now.distance(hold.last) < DRAG_START {
+                    return None;
+                }
+                hold.is_picking = false;
+                let moved = now - std::mem::replace(&mut hold.last, now);
                 Some(publish(Event::PhotoDragged(moved.x, moved.y)))
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) => {
-                held.take().map(|_| Action::request_redraw())
+                let hold = held.take()?;
+                // The picker may have been put away meanwhile.
+                let is_picked = hold.is_picking && self.0.is_picking;
+                let place = is_picked.then(|| self.photo_pixel(hold.last, bounds));
+                let pick = |place| publish(Event::PlacePicked(place));
+                Some(place.flatten().map_or_else(Action::request_redraw, pick))
             }
             mouse::Event::WheelScrolled { delta } => {
                 cursor.position_over(bounds).filter(|_| self.0.can_move)?;
@@ -68,17 +107,20 @@ impl shader::Program<Message> for PhotoView {
         }
     }
 
-    fn draw(&self, _held: &Option<Point>, _cursor: mouse::Cursor, _bounds: Rectangle) -> Self {
+    fn draw(&self, _held: &Option<Hold>, _cursor: mouse::Cursor, _bounds: Rectangle) -> Self {
         self.clone()
     }
 
     fn mouse_interaction(
         &self,
-        held: &Option<Point>,
+        held: &Option<Hold>,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if held.is_some() {
+        let is_moving = held.is_some_and(|hold| !hold.is_picking) && self.0.can_move;
+        if self.0.is_picking && !is_moving && cursor.is_over(bounds) {
+            mouse::Interaction::Crosshair
+        } else if is_moving {
             mouse::Interaction::Grabbing
         } else if self.0.can_move && cursor.is_over(bounds) {
             mouse::Interaction::Grab
@@ -496,6 +538,8 @@ mod tests {
             full: FULL,
             zoom,
             can_move: true,
+            scale: 1.0,
+            is_picking: false,
         })
     }
 
@@ -564,6 +608,90 @@ mod tests {
     }
 
     #[test]
+    fn test_photo_pixel_is_the_one_drawn_under_the_pointer() -> Result<(), Box<dyn Error>> {
+        let Some(mut screen) = Screen::new()? else {
+            return skipped();
+        };
+        let picture = whole(scattered)?;
+        for (bounds, scale) in AREAS {
+            let room = physical_room((bounds.width, bounds.height), scale);
+            for level in [Level::Full, Level::Double, Level::Quadruple] {
+                let mut zoom = Zoom::default();
+                zoom.zoom_to(level, FULL, room);
+                zoom.move_by((-37.0, 21.0), FULL, room);
+                let mut view = view(&[Arc::clone(&picture)], zoom);
+                view.0.scale = scale;
+                let drawn = screen.draw(&view, bounds, scale)?;
+                for at in 0..2000 {
+                    // All over the area but its very edge, in parts of a pixel too. An area can begin in the
+                    // middle of a pixel, which is then not drawn.
+                    let across = (at * 37 % 2000) as f32 / 2000.0;
+                    let down = at as f32 / 2000.0;
+                    let pointer = Point::new(
+                        bounds.x + 1.0 + across * (bounds.width - 2.0),
+                        bounds.y + 1.0 + down * (bounds.height - 2.0),
+                    );
+                    let pixel = view.photo_pixel(pointer, bounds);
+                    let physical = ((pointer.x * scale) as usize, (pointer.y * scale) as usize);
+                    let found = drawn[physical.1 * WINDOW + physical.0];
+                    let expected = pixel.map_or([0; 4], |(x, y)| bytes(scattered(x, y)));
+                    assert_eq!(found, expected, "{level:?}, {bounds:?}: {pointer:?}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_click_picks_a_place_and_dragging_still_moves_the_photo() {
+        let bounds = area(10.0, 20.0, 100.0, 100.0);
+        let mut view = view(&[], Zoom::default());
+        view.0.full = (200, 100);
+        view.0.is_picking = true;
+        let pass_on = |view: &PhotoView, held: &mut Option<Hold>, event, at: (f32, f32)| {
+            let cursor = mouse::Cursor::Available(Point::new(at.0, at.1));
+            let action = view.update(held, &iced::Event::Mouse(event), bounds, cursor);
+            match action?.into_inner() {
+                (Some(Message::State(event)), ..) => Some(event),
+                _ => None,
+            }
+        };
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+        let position = Point::ORIGIN;
+        let moved = mouse::Event::CursorMoved { position };
+        let mut held = None;
+        // Shown 100 x 50 pixels large, from 45 to 95. An unsteady click counts where it began.
+        for can_move in [true, false] {
+            view.0.can_move = can_move;
+            assert!(pass_on(&view, &mut held, press, (30.0, 50.0)).is_none());
+            assert!(pass_on(&view, &mut held, moved, (32.0, 53.0)).is_none());
+            let picked = pass_on(&view, &mut held, release, (32.0, 53.0));
+            assert!(
+                matches!(picked, Some(Event::PlacePicked((41, 11)))),
+                "{picked:?}"
+            );
+            assert!(held.is_none());
+        }
+        // Beside the photo.
+        pass_on(&view, &mut held, press, (30.0, 30.0));
+        assert!(pass_on(&view, &mut held, release, (30.0, 30.0)).is_none());
+        // Once it has moved, it only moves the photo, even when it comes back.
+        pass_on(&view, &mut held, press, (30.0, 50.0));
+        for (to, expected) in [((38.0, 50.0), 8.0), ((30.0, 50.0), -8.0)] {
+            let Some(Event::PhotoDragged(x, 0.0)) = pass_on(&view, &mut held, moved, to) else {
+                panic!("not dragged");
+            };
+            assert_eq!(x, expected);
+        }
+        assert!(pass_on(&view, &mut held, release, (30.0, 50.0)).is_none());
+        // Put away while the button was held.
+        pass_on(&view, &mut held, press, (30.0, 50.0));
+        view.0.is_picking = false;
+        assert!(pass_on(&view, &mut held, release, (30.0, 50.0)).is_none());
+    }
+
+    #[test]
     fn test_quick_preview_of_a_part_is_drawn_only_in_its_place() -> Result<(), Box<dyn Error>> {
         let Some(mut screen) = Screen::new()? else {
             return skipped();
@@ -627,7 +755,7 @@ mod tests {
     #[test]
     fn test_pointer_and_wheel_move_the_photo_only_if_it_is_larger() {
         let bounds = area(10.0, 20.0, 100.0, 100.0);
-        let passed_on = |can_move, held: &mut Option<Point>, event, at: (f32, f32)| {
+        let passed_on = |can_move, held: &mut Option<Hold>, event, at: (f32, f32)| {
             let mut view = view(&[], Zoom::default());
             view.0.can_move = can_move;
             let cursor = mouse::Cursor::Available(Point::new(at.0, at.1));

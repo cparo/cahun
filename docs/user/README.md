@@ -5,8 +5,8 @@ Cahun is a [digital darkroom](glossary.md#digital-darkroom): an editor for photo
 controls and commands. It assumes you know the basics of photography; the [glossary](glossary.md) has a
 short description of each photographic term used here, with a link to read more.
 
-**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), but [exposure](projects.md#exposure) is the only one
-whose settings it can change.** The others are set with [presets](presets.md) from the command line. Each feature is described here once it works.
+**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), and change every setting except the
+[tone curve](presets.md#tone-curve).** That one is set with [presets](presets.md) from the command line. Each feature is described here once it works.
 
 ## Installing
 

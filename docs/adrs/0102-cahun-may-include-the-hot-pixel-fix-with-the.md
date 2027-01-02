@@ -4,7 +4,7 @@
 - **Decided by:** Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #91
-- **Architecture:** [Hot pixels](../architecture/editing.md#hot-pixels)
+- **Architecture:** [Hot pixels](../architecture/sensor-stage.md#hot-pixels)
 
 ## Context
 

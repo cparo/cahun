@@ -101,7 +101,7 @@ fn test_moving_control_calculates_only_what_is_visible() -> Result<(), Box<dyn S
     state.handle(Event::ZoomedTo(Level::Full));
     state.handle(Event::PhotoScrolled(1e6, 1e6));
     reduce(&mut state)?;
-    state.handle(Event::ExposureMoved(1.0));
+    state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let mut actions = due(&mut state);
     let Some(Action::MakeQuick(_, ticket, work)) = actions.pop() else {
         return Err("no quick preview".into());
