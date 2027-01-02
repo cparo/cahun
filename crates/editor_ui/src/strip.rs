@@ -30,6 +30,12 @@ const PULL_ZONE: f32 = 48.0;
 /// How fast it does so at the very end, in logical pixels per second.
 const PULL_SPEED: f32 = 1200.0;
 
+/// A part of a picture: its left and top edge, and its width and height, as shares of those of the picture.
+pub type Share = [f32; 4];
+
+/// All of a picture.
+pub const WHOLE: Share = [0.0, 0.0, 1.0, 1.0];
+
 /// What the strip shows.
 #[derive(Debug)]
 pub struct Strip {
@@ -54,6 +60,8 @@ pub struct StripStep {
     pub name: &'static str,
     /// The image after it, once there is one. It can be of an earlier chain until the next exact preview.
     pub picture: Option<Arc<Picture>>,
+    /// Which part of the picture is to be seen.
+    pub part: Share,
     /// Whether it is an edit that is not applied.
     pub is_skipped: bool,
 }

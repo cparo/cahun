@@ -19,6 +19,7 @@
 //! - [`sharpening`]: the sharpening edit.
 //! - [`compose`]: the compose edit, which turns the picture and sets the frame.
 //! - `fitting`: where the frame then lies, so that it stays inside the photo.
+//! - [`placing`]: what a compose edit becomes when the user drags its frame, turns it or chooses a ratio.
 //! - [`turning`]: turning an image, and where each part of the photo then lies.
 //! - [`frame`]: the frame that an image in the edit chain carries.
 //! - `route`: which pixels each edit of a chain needs from the one before.
@@ -65,6 +66,7 @@ mod neutral;
 mod noise;
 pub mod noise_reduction;
 pub mod part;
+pub mod placing;
 pub mod preview;
 pub mod reduce;
 mod route;

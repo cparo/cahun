@@ -19,13 +19,17 @@
 use crate::compose::Placed;
 use crate::frame::{Frame, Framing};
 use crate::part::Part;
-use crate::turning::{Angle, Turning};
+use crate::sensor::AspectRatio;
+use crate::turning::{Angle, Pose, Turning};
 
 /// How far from the edge a corner must be, in pixels, so that rounding cannot take it across.
 const ROUNDING: f64 = 1e-9;
 
 /// A center further away than this, in pixels, is as good as one here. It keeps the numbers finite.
 const FAR: f64 = 1e9;
+
+/// Two places that are closer than this, in pixels, count as the same where a frame is only shown.
+const CLOSE: f64 = 1e-6;
 
 /// The frame after turning the image by this many degrees, in a photo with this framing that has the frame `before`. Without
 /// a placed one, it has the ratio as shot.
@@ -35,35 +39,72 @@ pub(crate) fn fitted(
     degrees: f32,
     placed: Option<&Placed>,
 ) -> Frame {
-    let angle = Angle::of(degrees);
-    let pose = before.pose().turned(&angle);
-    let turning = Turning::new(angle, before.pose(), &pose);
-    let wanted = match placed {
-        Some(placed) => Wanted::placed(placed, before),
+    match placed {
+        Some(placed) => {
+            let (pose, turning) = turned(before, Angle::of(degrees));
+            let area = Area::new(&turning, before.part());
+            let part = area.largest(&Wanted::placed(placed, before));
+            part.map_or(*before, |part| Frame::new(pose, part))
+        }
         None => {
             let ratio = framing.ratio_as_shot();
-            let ratio = if pose.is_across() {
-                ratio.swapped()
-            } else {
-                ratio
-            };
-            if let Some(turn) = angle.quarters {
-                // The same calculation in whole numbers.
-                let (_, area) = before
-                    .part()
-                    .before_turn(turn.reversed(), before.pose().size());
-                let part = ratio.largest_in(area.size());
-                return Frame::new(pose, part.moved((area.left, area.top)));
-            }
-            let sides = (f64::from(ratio.width), f64::from(ratio.height));
-            Wanted::largest(sides, before.part())
+            let (pose, _) = turned(before, Angle::of(degrees));
+            let is_across = pose.is_across();
+            let ratio = if is_across { ratio.swapped() } else { ratio };
+            largest(before, degrees, ratio)
         }
-    };
-    let area = Area::new(&turning, before.part());
-    match area.largest(&wanted) {
-        Some(part) => Frame::new(pose, part),
-        None => *before,
     }
+}
+
+/// How the photo lies in the image that had the frame `before` once that is turned by this angle, and how that turns it.
+pub(crate) fn turned(before: &Frame, angle: Angle) -> (Pose, Turning) {
+    let pose = before.pose().turned(&angle);
+    (pose, Turning::new(angle, before.pose(), &pose))
+}
+
+/// The largest frame with this ratio, as it is seen, around the middle of the frame `before`, after turning the image by this
+/// many degrees.
+pub(crate) fn largest(before: &Frame, degrees: f32, ratio: AspectRatio) -> Frame {
+    let angle = Angle::of(degrees);
+    let (pose, turning) = turned(before, angle);
+    if let Some(turn) = angle.quarters {
+        // The same calculation in whole numbers.
+        let (_, area) = before
+            .part()
+            .before_turn(turn.reversed(), before.pose().size());
+        let part = ratio.largest_in(area.size());
+        return Frame::new(pose, part.moved((area.left, area.top)));
+    }
+    let sides = (f64::from(ratio.width), f64::from(ratio.height));
+    let area = Area::new(&turning, before.part());
+    let part = area.largest(&Wanted::largest(sides, before.part()));
+    part.map_or(*before, |part| Frame::new(pose, part))
+}
+
+/// What the frame `before` takes up after turning the image by this many degrees: the smallest rectangle that holds all of it.
+pub(crate) fn opened(before: &Frame, degrees: f32) -> Frame {
+    let (pose, turning) = turned(before, Angle::of(degrees));
+    let corners = before.part().corners();
+    let corners = corners.map(|corner| turning.place_after(corner));
+    let line = |axis: usize, side: usize| {
+        let places = corners.iter().map(|corner| corner[axis]);
+        let (low, high) = places.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), at| {
+            (low.min(at), high.max(at))
+        });
+        // Rounding must not add a row of pixels beside the photo.
+        let start = (low + CLOSE).floor().max(0.0) as usize;
+        let end = ((high - CLOSE).ceil() as usize).clamp(start + 1, side.max(start + 1));
+        (start, end - start)
+    };
+    let (width, height) = pose.size();
+    let ((left, width), (top, height)) = (line(0, width), line(1, height));
+    let part = Part {
+        left,
+        top,
+        width,
+        height,
+    };
+    Frame::open(pose, part, degrees)
 }
 
 /// The frame to come as close to as possible.
@@ -118,7 +159,7 @@ impl Wanted {
 }
 
 /// Where the new frame must lie: the frame before, which is turned.
-struct Area<'a> {
+pub(crate) struct Area<'a> {
     turning: &'a Turning,
     /// How far apart its edges are, and where the first lies, across and down the image before.
     edges: [(f64, f64); 2],
@@ -129,7 +170,7 @@ struct Area<'a> {
 }
 
 impl<'a> Area<'a> {
-    fn new(turning: &'a Turning, before: Part) -> Self {
+    pub(crate) fn new(turning: &'a Turning, before: Part) -> Self {
         let angle = turning.angle();
         Self {
             turning,
@@ -178,14 +219,13 @@ impl<'a> Area<'a> {
         fits.1
     }
 
-    /// The frame with this longer side, as close to its place as it can be. `None` if it does not fit.
-    fn place(&self, wanted: &Wanted, longer: u64) -> Option<Part> {
-        let (width, height) = wanted.size(longer);
+    /// Where the center of a frame with this width and height may be in the image before, across and down it. `None` if it
+    /// does not fit.
+    fn allowed(&self, (width, height): (f64, f64)) -> Option<[(f64, f64); 2]> {
         let taken = [
             width * self.cos + height * self.sin,
             width * self.sin + height * self.cos,
         ];
-        // Where its center may be in the image before.
         let mut allowed = [(0.0, 0.0); 2];
         for ((allowed, (start, end)), taken) in allowed.iter_mut().zip(self.edges).zip(taken) {
             let inside = taken / 2.0 + self.rounding;
@@ -194,6 +234,24 @@ impl<'a> Area<'a> {
                 return None;
             }
         }
+        Some(allowed)
+    }
+
+    /// Whether the frame with this corner, width and height lies in the area.
+    pub(crate) fn holds(&self, [left, top]: [f64; 2], (width, height): (f64, f64)) -> bool {
+        let Some(allowed) = self.allowed((width, height)) else {
+            return false;
+        };
+        let center = [left + width / 2.0, top + height / 2.0];
+        let center = self.turning.place_before(center);
+        let is_allowed = |(at, (start, end)): (f64, (f64, f64))| (start..=end).contains(&at);
+        center.into_iter().zip(allowed).all(is_allowed)
+    }
+
+    /// The frame with this longer side, as close to its place as it can be. `None` if it does not fit.
+    fn place(&self, wanted: &Wanted, longer: u64) -> Option<Part> {
+        let (width, height) = wanted.size(longer);
+        let allowed = self.allowed((width, height))?;
         let mut center = wanted.center;
         for (center, (start, end)) in center.iter_mut().zip(allowed) {
             *center = center.clamp(start, end);
@@ -213,12 +271,7 @@ impl<'a> Area<'a> {
         };
         // Of two that are as near, the first stays first.
         corners.sort_by(|one, other| distance(one).total_cmp(&distance(other)));
-        let fits = |[left, top]: &[f64; 2]| {
-            let center = [left + width / 2.0, top + height / 2.0];
-            let center = self.turning.place_before(center);
-            let is_allowed = |(at, (start, end)): (f64, (f64, f64))| (start..=end).contains(&at);
-            center.into_iter().zip(allowed).all(is_allowed)
-        };
+        let fits = |corner: &[f64; 2]| self.holds(*corner, (width, height));
         let [left, top] = corners.into_iter().find(fits)?;
         Some(Part {
             left: left as usize,
@@ -234,7 +287,6 @@ mod tests {
     use std::error::Error;
 
     use super::*;
-    use crate::sensor::AspectRatio;
 
     const PHOTO: (usize, usize) = (6000, 4000);
 

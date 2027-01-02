@@ -82,7 +82,7 @@ A line with a round handle divides the photo. To its left, you see the photo as 
 - Both sides have the [frame](projects.md#the-strip) of the finished photo.
 - The line is hidden when both sides would be the same: if no step follows the selected one, or if those that follow are skipped or
   have settings that change nothing, such as an exposure of 0. It is also hidden while you pick a [gray place](projects.md#white-balance), and
-  while a **Compose** edit is selected.
+  while a [**Compose**](projects.md#compose) edit is selected.
 - Both sides follow when you change a setting. When you select another step, its picture takes a moment to appear.
 - The left side is shown with the same colors as an exported photo. Highlights that a later step brings back can still look plain white
   there.
@@ -140,14 +140,14 @@ Closing the window also quits Cahun, and so does Cmd+Q. Both wait for the projec
 
 The menu's name shows how large the photo is now, such as **Zoom: Fit**. It is there once a photo is open, with or without a project.
 
-- **Fit** (Cmd+0) – the whole photo inside its [frame](projects.md#the-strip), as large as it fits, but never enlarged. Each photo opens this way.
+- **Fit** (Cmd+0) – the whole photo inside its [frame](projects.md#compose), as large as it fits, but never enlarged. Each photo opens this way.
 - **50%** – half as wide and high as the photo is.
 - **100%** (Cmd+1) – one pixel of the photo on each pixel of your screen. Judge sharpness and noise here.
 - **200%** and **400%** – each pixel of the photo as a plain square, to look at single pixels.
 - **Zoom In** (Cmd+plus) and **Zoom Out** (Cmd+minus) – go to the next larger or smaller of these.
 
 Zooming keeps what is in the middle of the view in place. To move around a photo that is larger than its area, drag it, or scroll with a
-trackpad or mouse wheel. Pinching a trackpad does not zoom. Zooming and moving around change nothing in the photo.
+trackpad or mouse wheel. While a [compose edit](projects.md#compose) is selected, only scrolling moves the photo, and its zoom is separate. Pinching a trackpad does not zoom. Zooming and moving around change nothing in the photo.
 
 ## Developing a photo
 

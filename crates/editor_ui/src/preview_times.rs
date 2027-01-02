@@ -15,6 +15,7 @@ use editor_core::edit::{Edit, EditKind};
 use editor_core::exposure::Exposure;
 use editor_core::frame::Framing;
 use editor_core::hot_pixels::HotPixelFix;
+use editor_core::placing::{End, Grip, Placing};
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
 use editor_core::sharpening::Sharpening;
@@ -74,6 +75,7 @@ enum Control {
 
 const EXPOSURE: Step = Step::Edit(0);
 const CURVE: Step = Step::Edit(1);
+const COMPOSE: Step = Step::Edit(2);
 const SHARPENING: Step = Step::Edit(3);
 
 /// A setting that is a number.
@@ -86,7 +88,7 @@ const fn slider(name: &'static str, step: Step, number: Number) -> Setting {
 }
 
 /// Every setting that changes how a photo looks.
-const SETTINGS: [Setting; 12] = [
+const SETTINGS: [Setting; 13] = [
     slider("Exposure", EXPOSURE, Number::Exposure),
     Setting {
         name: "Tone curve: a point",
@@ -99,6 +101,7 @@ const SETTINGS: [Setting; 12] = [
         control: Control::Curve(Part::Handle),
     },
     slider("Tone curve: chroma", CURVE, Number::Chroma),
+    slider("Compose: angle", COMPOSE, Number::Angle),
     slider("Sharpening: amount", SHARPENING, Number::SharpeningAmount),
     slider("Sharpening: detail size", SHARPENING, Number::DetailSize),
     slider(
@@ -133,7 +136,7 @@ impl Setting {
     fn set(
         &self,
         state: &mut State,
-        as_shot: Option<Light>,
+        shown: Shown,
         step: usize,
         places: usize,
     ) -> Result<(), MeasureError> {
@@ -144,10 +147,6 @@ impl Setting {
                 let (start, end) = number.places().into_inner();
                 let stops = (share * (end - start) / number.step()).round();
                 let place = (start + stops * number.step()).min(end);
-                let shown = Shown {
-                    as_shot,
-                    point: None,
-                };
                 let moved = number.move_to(state, self.step, shown, place);
                 moved.ok_or(MeasureError::NoPreview)
             }
@@ -233,6 +232,9 @@ pub fn time_previews(
     let mut times: Vec<PreviewTimes> = times.collect::<Result<_, _>>()?;
     if has_wipe {
         times.push(time_selecting(sensor, &state, shown, runs)?);
+    } else {
+        times.push(time_frame(sensor, &state, shown.clone(), runs)?);
+        times.push(time_composing(sensor, &state, shown, runs)?);
     }
     Ok(times)
 }
@@ -255,6 +257,85 @@ struct Shows {
     has_wipe: bool,
     /// Goes before exports that run meanwhile.
     right_of_way: RightOfWay,
+}
+
+/// How a photo is shown while its compose edit is in use, which that applies.
+fn composed(state: &mut State, sensor: &SensorValues) -> Result<Look, MeasureError> {
+    let Step::Edit(at) = COMPOSE else {
+        return Err(MeasureError::NoPreview);
+    };
+    state.chain.edits[at].enabled = true;
+    let opened = state.chain.opened(at, &Framing::of(sensor));
+    Ok(Look {
+        chain: opened.ok_or(MeasureError::NoPreview)?,
+        ..Look::from(&*state)
+    })
+}
+
+/// Drags a corner of the compose edit's frame. What is shown has all that is needed, so this is only the work on the window's own
+/// thread, and no preview may be due.
+fn time_frame(
+    sensor: &Arc<SensorValues>,
+    state: &State,
+    shown: Shows,
+    runs: usize,
+) -> Result<PreviewTimes, MeasureError> {
+    let (mut state, Step::Edit(at)) = (state.clone(), COMPOSE) else {
+        return Err(MeasureError::NoPreview);
+    };
+    let framing = Framing::of(sensor);
+    let look = composed(&mut state, sensor)?;
+    let mut window = Measured::open(sensor, look.clone(), COMPOSE, shown)?;
+    let start = Placing::new(&state.chain, at, &framing).ok_or(MeasureError::NoPreview)?;
+    let corner = Grip {
+        across: Some(End::End),
+        down: Some(End::End),
+    };
+    // The preview of the picture itself, of which there is only one.
+    window.next(&look, true);
+    let mut quick = Vec::new();
+    for step in 1..=runs {
+        let began = Instant::now();
+        let back = -(step as f64) / (2 * runs) as f64;
+        let size = [framing.size().0 as f64, framing.size().1 as f64];
+        let edit = start.dragged(corner, size.map(|side| side * back));
+        state.chain.edits[at].kind = EditKind::Compose(edit);
+        let look = composed(&mut state, sensor)?;
+        if !window.next(&look, true).is_empty() {
+            return Err(MeasureError::NoPreview);
+        }
+        quick.push(began.elapsed());
+    }
+    Ok(PreviewTimes {
+        setting: "Compose: the frame",
+        first: None,
+        quick,
+        half: Vec::new(),
+        exact: Vec::new(),
+    })
+}
+
+/// Selects the compose edit, which then shows what lies beyond its frame too.
+fn time_composing(
+    sensor: &Arc<SensorValues>,
+    state: &State,
+    shown: Shows,
+    runs: usize,
+) -> Result<PreviewTimes, MeasureError> {
+    let (before, mut state) = (Look::from(state), state.clone());
+    let look = composed(&mut state, sensor)?;
+    let mut quick = Vec::new();
+    for _ in 0..runs {
+        let mut window = Measured::open(sensor, before.clone(), COMPOSE, shown.clone())?;
+        quick.push(window.quick(look.clone(), false)?);
+    }
+    Ok(PreviewTimes {
+        setting: "Compose selected",
+        first: None,
+        quick,
+        half: Vec::new(),
+        exact: Vec::new(),
+    })
 }
 
 /// Selects the steps before the last in turn, each of which needs another left side.
@@ -287,11 +368,18 @@ fn time_setting(
     // Each movement goes to a place where the control was not yet.
     let places = 3 * runs + 2;
     let calibration = sensor.calibration();
-    let as_shot = Light::from_levels(&calibration.white_balance, &calibration.colors);
+    let numbers = Shown {
+        as_shot: Light::from_levels(&calibration.white_balance, &calibration.colors),
+        point: None,
+        framing: Some(Framing::of(sensor)),
+    };
     let mut looks = (0..places).map(|step| {
         let mut state = state.clone();
-        let set = setting.set(&mut state, as_shot, step, places);
-        set.map(|()| Look::from(&state))
+        setting.set(&mut state, numbers, step, places)?;
+        if setting.step == COMPOSE {
+            return composed(&mut state, sensor);
+        }
+        Ok(Look::from(&state))
     });
     let mut next = || looks.next().ok_or(MeasureError::NoPreview)?;
     let mut window = Measured::open(sensor, next()?, setting.step, shown.clone())?;
@@ -328,10 +416,7 @@ struct Measured {
     kept: KeptImages,
     previews: Previews<Look, Arc<Picture>>,
     selected: Step,
-    view: View,
-    is_full_size: bool,
-    has_wipe: bool,
-    right_of_way: RightOfWay,
+    shown: Shows,
 }
 
 impl Measured {
@@ -339,12 +424,7 @@ impl Measured {
         sensor: &Arc<SensorValues>,
         look: Look,
         selected: Step,
-        Shows {
-            area,
-            level,
-            has_wipe,
-            right_of_way,
-        }: Shows,
+        shown: Shows,
     ) -> Result<Self, MeasureError> {
         let work = ExactWork {
             sensor: Arc::clone(sensor),
@@ -354,32 +434,32 @@ impl Measured {
             left: None,
         };
         let finished = work.run(&Workers::all())?;
-        let full = (
-            finished.image.width() as u32,
-            finished.image.height() as u32,
-        );
-        let mut zoom = Zoom::default();
-        zoom.zoom_to(level, full, area);
-        // In the middle, as for a photo that was just opened.
-        let has_left = has_wipe && finished.look.after(selected).is_some();
-        let line = Wipe::default().line(&zoom.place(full, area), area);
-        let line = line.filter(|_| has_left).map(|line| line.x);
         Ok(Self {
             sensor: Arc::clone(sensor),
             stage: finished.stage,
             kept: KeptImages::default(),
             previews: Previews::new(finished.look),
             selected,
-            view: zoom.view(full, area, line).ok_or(MeasureError::NoPreview)?,
-            is_full_size: level.is_full_size(),
-            has_wipe,
-            right_of_way,
+            shown,
         })
+    }
+
+    /// What is visible of the photo with this look. It is in the middle, as for a photo that was just opened.
+    fn view(&self, look: &Look) -> Option<View> {
+        let (width, height) = look.frame(self.stage.framing()).size();
+        let (full, area) = ((width as u32, height as u32), self.shown.area);
+        let mut zoom = Zoom::default();
+        zoom.zoom_to(self.shown.level, full, area);
+        let line = Wipe::default().line(&zoom.place(full, area), area);
+        let line = line.filter(|_| self.left_look(look).is_some());
+        zoom.view(full, area, line.map(|line| line.x))
     }
 
     /// How the left side of the wipe is to look, if it is shown.
     fn left_look(&self, look: &Look) -> Option<Look> {
-        look.after(self.selected).filter(|_| self.has_wipe)
+        // While a compose edit is in use, the wipe is hidden.
+        let is_shown = self.shown.has_wipe && self.selected != COMPOSE;
+        look.after(self.selected).filter(|_| is_shown)
     }
 
     /// The jobs for this look.
@@ -388,9 +468,10 @@ impl Measured {
             edits: look.clone(),
             left: self.left_look(look),
             is_moving,
+            is_urgent: false,
             is_costly: !self.stage.suits(&look.sensor_stage),
-            view: Some(self.view),
-            is_full_size: self.is_full_size,
+            view: self.view(look),
+            is_full_size: self.shown.level.is_full_size(),
         };
         self.previews.next(wanted, Instant::now())
     }
@@ -413,7 +494,7 @@ impl Measured {
             view,
             is_half,
             room: 1_000_000_000,
-            right_of_way: self.right_of_way.clone(),
+            right_of_way: self.shown.right_of_way.clone(),
         };
         let done = on_thread(move || work.run(&Workers::all()))??;
         self.kept = done.kept;
@@ -520,7 +601,15 @@ mod tests {
                 2,
                 &RightOfWay::default(),
             )?;
-            assert_eq!(times.len(), SETTINGS.len() + usize::from(has_wipe));
+            // Selecting another step with the wipe, and a compose edit without it, whose frame moves too.
+            let more = if has_wipe { 1 } else { 2 };
+            assert_eq!(times.len(), SETTINGS.len() + more);
+            let (of_frame, times): (Vec<_>, Vec<_>) = (times.into_iter()).partition(|times| {
+                matches!(times.setting, "Compose: the frame" | "Compose selected")
+            });
+            for times in of_frame {
+                assert_eq!((times.quick.len(), times.exact.len()), (2, 0));
+            }
             for times in times {
                 let moves = !times.setting.contains("switch") && !times.setting.contains("step");
                 let (quick, half) = if moves { (2, halves) } else { (0, 0) };

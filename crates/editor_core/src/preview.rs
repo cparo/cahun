@@ -27,6 +27,9 @@ use crate::state::Step;
 use crate::white_balance::ChosenLight;
 use crate::workers::Workers;
 
+/// The most edits of a chain for which the pictures of open frames are larger, so that they do not take too much memory.
+const MOST_LARGE: usize = 100;
+
 /// What the sensor stage gives at full size, kept so that a change to an edit does not need that stage again.
 #[derive(Debug)]
 pub struct KeptStage {
@@ -145,7 +148,8 @@ impl KeptStage {
     /// The same finished image, together with a small picture of the image after each step, and a histogram of the
     /// image that reaches each tone curve. Each picture is made by averaging the full-size image inside the frame that it
     /// has after that step, and is as large as fits in `room`, a width and a height. A histogram counts every pixel,
-    /// those outside the frame too.
+    /// those outside the frame too. From a compose edit on that shows all that it receives ([`EditChain::opened`]), pictures have
+    /// twice the width and height, since the user sees only a part of them.
     ///
     /// With a step in `after`, this also gives what [`finish`](Self::finish) would with the chain cut off after that
     /// step, but cut to the frame of the finished image.
@@ -160,9 +164,16 @@ impl KeptStage {
         room: (usize, usize),
         workers: &Workers,
     ) -> Result<FinishedSteps, Abandoned> {
+        let is_large = chain.edits.len() <= MOST_LARGE;
         let picture = |framed: &Framed| -> Result<Image<LinearSrgb>, Abandoned> {
             let frame = framed.frame.part();
-            let size = fitted_size(frame.size(), room);
+            // Of an open frame, only a part is seen in the strip, which then still has enough pixels.
+            let times = if is_large && framed.frame.is_open() {
+                2
+            } else {
+                1
+            };
+            let size = fitted_size(frame.size(), (times * room.0, times * room.1));
             let frame = frame.within(&framed.has);
             let small: Image<LinearSrgb> =
                 average_as(&framed.image, srgb_from_oklab, &frame, size, workers)?;
@@ -1256,6 +1267,77 @@ mod tests {
                 assert!(error < 0.03, "{angle}, {size:?}: {error}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_an_opened_chain_has_the_very_pixels_that_the_frame_is_cut_from()
+    -> Result<(), Box<dyn Error>> {
+        let (stage, workers) = (kept_stage()?, Workers::all());
+        let sharpening = || Edit::new(EditKind::Sharpening(Sharpening::default()));
+        for angle in [0.0, 90.0, -7.5, 130.0] {
+            let compose = |angle| turned(angle, [50.0, 25.0], [40.0, 30.0]).map(Edit::new);
+            let edits = vec![
+                compose(4.0)?,
+                sharpening(),
+                compose(angle)?,
+                exposure(0.3)?,
+                sharpening(),
+            ];
+            let chain = EditChain { edits };
+            let opened = chain.opened(2, stage.framing()).ok_or("no compose edit")?;
+            let shown = opened.frame(stage.framing());
+            let frame = chain.frame(stage.framing());
+            let part = shown.part_of(&frame).ok_or("the frame is elsewhere")?;
+            let whole = stage.finish(&opened, &workers)?;
+            assert_eq!((whole.width(), whole.height()), shown.size());
+            assert!(whole.part(&part, &workers)? == stage.finish(&chain, &workers)?);
+            // A quick preview of a part at full size has them too.
+            let settings = settings()?;
+            let quick = Quick {
+                size: shown.size(),
+                part,
+                ..quick(&settings, &opened, Step::Edit(2))
+            };
+            let found = KeptImages::default().render(&stage, &quick, 0, &workers)?;
+            assert_eq!(found.image, whole.part(&part, &workers)?);
+            // The strip's pictures show more from there on, and are larger.
+            let steps = stage.finish_with_steps(&opened, None, (30, 20), &workers)?;
+            assert!(steps.image == whole);
+            let sizes = steps.pictures.edits.iter().map(Image::width);
+            let sizes: Vec<usize> = sizes.collect();
+            let large = fitted_size(shown.size(), (60, 40)).0;
+            assert_eq!(sizes[2..], [large; 3]);
+            assert!(sizes[..2].iter().all(|width| *width <= 30));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_opened_stays_the_same_while_the_frame_is_placed() -> Result<(), Box<dyn Error>> {
+        let stage = kept_stage()?;
+        let framing = stage.framing();
+        let chain = |center, enabled| -> Result<EditChain, Box<dyn Error>> {
+            let first = turned(3.0, center, [40.0, 30.0])?;
+            let second = turned(9.0, [45.0, 30.0], [20.0, 20.0])?;
+            let mut edits = vec![Edit::new(first), exposure(0.5)?, Edit::new(second)];
+            edits[0].enabled = enabled;
+            Ok(EditChain { edits })
+        };
+        let placed = chain([40.0, 30.0], true)?;
+        let opened = placed.opened(0, framing).ok_or("no compose edit")?;
+        assert_eq!(
+            chain([50.0, 25.0], true)?.opened(0, framing),
+            Some(opened.clone())
+        );
+        // The later compose edit is left out, and a skipped one shows what it receives.
+        assert!(!opened.edits[2].enabled);
+        let skipped = chain([40.0, 30.0], false)?.opened(0, framing);
+        let skipped = skipped.ok_or("no compose edit")?.frame(framing);
+        assert!(skipped.is_open());
+        assert_eq!(skipped.part(), Part::whole(framing.size()));
+        assert_eq!(placed.opened(1, framing), None);
+        assert_eq!(placed.opened(3, framing), None);
         Ok(())
     }
 

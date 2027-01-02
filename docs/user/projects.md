@@ -23,7 +23,7 @@ If the folder cannot hold the project, because it is read-only for example, Cahu
 
 The strip under the photo shows how it is made, from left to right. First comes the **Sensor stage**, which turns the raw file into a picture, and
 then every edit, in the order in which they are applied. The order matters: sharpening before a tone curve does not look the same as after it.
-Each step has a picture of the photo as it is after that step, so those before a **Compose** edit show the full image. The pictures are updated when you finish a change.
+Each step has a picture of the photo as it is after that step, so those before a [**Compose**](#compose) edit show the full image. The pictures are updated when you finish a change.
 
 Click a step to select it. Its controls then appear beside the photo, and a line in the photo
 [compares the step with the finished photo](README.md#comparing-a-step-with-the-finished-photo). Without a project, you can look at
@@ -33,9 +33,9 @@ the steps, but not change them.
   - **Exposure**: starts at 0, and so changes nothing yet.
   - **Tone curve**: starts as a straight line, which changes nothing until you [shape it](#tone-curve).
   - **Sharpening**: sharpens with the [default settings](#sharpening), which you can then change.
-  - **Compose**: gives the photo the frame that you set in the camera, if any.
+  - **Compose**: gives the photo the frame that you set in the camera, if any, which you can then [change](#compose).
 - **Compose** – a photo taken with another [aspect ratio](glossary.md#aspect-ratio) than 3:2 has this edit from the start. Nothing outside the frame is
-  lost: turn the edit off or remove it to see the full image, or add it to get the frame back. It has no settings in the window yet.
+  lost: turn the edit off or remove it to see the full image, or add it to get the frame back.
 - **Moving an edit** – drag it to another place. A line shows where it will land. In a long strip, hold it at the left or right end to
   scroll. Press Escape before you let go to leave it where it was. The sensor stage always stays first.
 - **Enabled** (default on), beside the photo – turn it off to see the photo without the selected edit. The edit stays in the strip, marked
@@ -46,7 +46,7 @@ the steps, but not change them.
 ## Undo
 
 **Undo** (Cmd+Z) takes back your last change, and **Redo** (Shift+Cmd+Z) makes it again. Both are also in the **Edit** menu. Each
-change counts as one: a slider, or a point of a tone curve, moved and let go, a number entered, a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project),
+change counts as one: a slider, or a point of a tone curve or a [frame](#compose), moved and let go, a number or ratio entered, a ratio chosen, the photo turned by 90°, a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project),
 or an edit added, moved, removed, or turned on or off. Cahun selects the step that changes.
 
 - You can go back to how the photo was when you opened it. Once you close it, its earlier changes can no longer be undone.
@@ -65,6 +65,36 @@ beside the photo when its step is selected in [the strip](#the-strip):
 While you move a slider, Cahun shows a quick version of the photo, which can be a little coarser. When you let go, it is replaced within
 about a second by one that looks as the exported photo will. Fine detail and small bright spots may change slightly then. To see fine detail
 as it will be while you move a slider, [zoom](README.md#zoom-menu) to 100%.
+
+## Compose
+
+Crops and straightens the photo. While a compose edit is selected in [the strip](#the-strip), you see the finished photo with its frame over it. What
+lies outside the frame is darker, and is left out of the exported image. There is nothing to confirm: each change counts at once, and **Undo** takes it
+back. To see the photo cut to its frame, select another step.
+
+- **Moving the frame** – drag inside it. It stops at the edge of the photo.
+- **Resizing the frame** – drag an edge or a corner. The opposite one stays where it is. Press Escape before you let go to leave the frame as it was.
+- **Ratio** (default **As shot**) – the [aspect ratio](glossary.md#aspect-ratio) that the frame keeps when you resize it. Choosing another keeps the
+  middle of the frame, and about its area.
+  - **As shot**: the one set in the camera. Until you change the frame, it is as large as fits.
+  - **Free**: any shape.
+  - **Full image**: that of the whole photo, or of the frame before, if there is an earlier compose edit.
+  - **1:1**, **5:4**, **4:3**, **3:2** or **16:9**. If the frame stands upright, the menu has **4:5** and so on instead.
+- **Another ratio** – type two whole numbers from 1 to 10,000, such as 7:5, and press Return. Neither can be more than 100 times the other.
+- **Swap landscape and portrait** – makes a lying frame stand, and a standing one lie.
+- **90° left** and **90° right** – turn the photo together with its frame.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| **Angle** | -180 – 180° | 0° | How far the photo is turned. Positive numbers turn it clockwise. The slider moves in steps of 0.1°, and the field takes finer numbers. |
+
+- No corner of the image can be empty. If the frame does not fit in the turned photo, it moves, and gets smaller only if it must. Cahun remembers the
+  frame as you placed it, so it comes back when you set the angle back to 0. If you drag the frame after turning, the new one counts.
+- While a compose edit is selected, the photo starts at **Fit**. You can [zoom in](README.md#zoom-menu), and scroll to move around. When you select
+  another step, the zoom you had before is back.
+- If there are several compose edits, each has its frame inside the one before. The photo is then shown without the later ones.
+- **Use This Frame** – only there if the ratio came from a [preset](presets.md#compose) and has no frame yet. Cahun then proposes one with dashed edges.
+  The photo keeps its frame as shot until you press this button or change the proposal. If you select another step instead, nothing changes.
 
 ## Exposure
 

@@ -44,6 +44,20 @@ whole upright photo.
 
 ([ADR-0109](../adrs/0109-a-project-keeps-the-frame-as-the-user-placed-it.md))
 
+## Placing the frame
+
+`editor_core::placing` must decide what each action makes of a compose edit, without drawing. Whatever it gives must be allowed, and its visible
+frame must lie inside the frame that the edit receives.
+
+- Dragging must start from the visible frame, and store the one then visible. A drag must be worked out from the edit as it was when the pointer
+  was pressed. One that ends where it began must change nothing.
+- A ratio, swapping its sides and a quarter turn must start from the placed frame. Another angle must leave that as it is.
+- A dragged frame must stop at the limits of the area it can lie in. Dragging an edge or a corner must keep the opposite one in place.
+- Whatever changes an edit that [waits](#compose-in-starting-chains-and-presets) must place the proposal first. Selecting, leaving, skipping, removing
+  and moving it must not.
+
+([ADR-0155](../adrs/0155-an-action-starts-from-the-frame-it-changes-a-drag.md))
+
 ## Fitting the frame
 
 Version 1 of the edit must find the visible frame in this order (`editor_core::fitting`):
@@ -141,18 +155,33 @@ cancel it.
 - While it is off, dragging inside the frame must move the frame, and dragging an edge or a corner must resize it.
 - Choosing another ratio must keep the frame's center and about its area, changing them only as much as needed to stay inside the
   photo.
+- An edge must be taken within 9 logical pixels on either side, and a corner within 20 along the edges. Inside a small frame, each must reach over
+  a third of it at most. A drag must start once the pointer has moved by 3. A press beside the frame must do nothing.
+- Escape must give back the frame from before a drag.
+- The menu must offer the ratios of two numbers standing if the frame stands. A typed ratio must be taken as typed, and its field must work
+  like that of a [number](window.md#controls-of-numbers).
+- A compose edit that is skipped must show no frame, and nothing that can be dragged.
+- With several compose edits, the image that the selected one receives must be shown, and the later ones left out.
+- Each compose edit must start at fit when it comes into use, and have a zoom of its own, so that the photo's stays as it was.
 - Selecting compose must fit the whole image in the window, with what lies outside the frame. Leaving it must bring back the
   earlier zoom and position. Meanwhile the other zoom levels must work, with scrolling to move around.
 
-([ADR-0110](../adrs/0110-compose-is-in-use-while-its-step-is-selected-and.md))
+([ADR-0110](../adrs/0110-compose-is-in-use-while-its-step-is-selected-and.md),
+[ADR-0155](../adrs/0155-an-action-starts-from-the-frame-it-changes-a-drag.md),
+[ADR-0156](../adrs/0156-while-compose-is-in-use-the-preview-leaves-out-its.md))
 
 ## Compose overlays
 
 - While compose is in use, the window must show the picture beyond the frame as well as inside it, told apart. A fine
   grid must appear while the angle changes.
+- The picture beyond the frame must be darkened. Beside the photo, and beside the frame of an earlier compose edit, the color around the photo must be
+  drawn over the picture.
+- The frame's edges and the marks on them must be light with a dark line beside them. A proposal must have dashed edges and a lighter shade.
+- `editor_ui::compose_view` must decide where all of this is, without drawing.
 - The protractor must be a cross-hair through the pivot, with lines reaching the edges of the image, and a ring of
   128 px radius with a tick every 5°.
 - Guides and the protractor must be drawn as smooth lines about 1 px wide, in bright, fully saturated red.
 - These sizes are in screen units that scale with the display.
 
-([ADR-0053](../adrs/0053-a-compose-edit-keeps-its-guide-and-the-default-is.md))
+([ADR-0053](../adrs/0053-a-compose-edit-keeps-its-guide-and-the-default-is.md),
+[ADR-0156](../adrs/0156-while-compose-is-in-use-the-preview-leaves-out-its.md))

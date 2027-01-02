@@ -6,15 +6,18 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use editor_core::part::Part;
+use editor_core::placing::{End, Grip};
 use iced::widget::shader::{self, Action, Viewport};
 use iced::{Point, Rectangle, mouse, wgpu, window};
 
 use crate::app::Message;
+use crate::compose_view;
 use crate::photo_texture::{PhotoTexture, stride};
 use crate::picture::{BYTES_PER_PIXEL, Picture};
 use crate::previews::Size;
 use crate::shapes::{self, Shapes};
 use crate::state::{Event, ShownPhoto};
+use crate::view::SURROUND;
 use crate::wipe::{Labels, Line, Under, under};
 use crate::zoom::{Place, physical_room};
 
@@ -24,6 +27,9 @@ const NOTCH: f32 = 60.0;
 /// How far the pointer must move before it moves the photo and does not pick a place, in logical pixels, so that an
 /// unsteady click still picks one.
 const DRAG_START: f32 = 5.0;
+
+/// The same before it moves the frame of a compose edit.
+const FRAME_DRAG_START: f32 = 3.0;
 
 /// The photo in the area it is given.
 #[derive(Debug, Clone)]
@@ -41,6 +47,10 @@ pub enum Hold {
     Place(Point),
     /// The line of the wipe, this many physical pixels to the left of the pointer.
     Line(f32),
+    /// This part of a compose edit's frame, pressed here.
+    Press(Grip, Point),
+    /// The same once the pointer has moved far enough to drag it.
+    Frame(Grip),
 }
 
 impl PhotoView {
@@ -74,8 +84,36 @@ impl PhotoView {
         wipe?.line(&zoom.place(full, room), room)
     }
 
+    /// How the photo lies on the screen.
+    fn screen(&self, room: Size, scale: f32) -> compose_view::Screen {
+        let ShownPhoto { full, zoom, .. } = self.0;
+        compose_view::Screen {
+            place: zoom.place(full, room),
+            full,
+            scale,
+        }
+    }
+
+    /// Which place of the picture is under the pointer, which is at this place in the window. It can be beside the photo.
+    fn picture_place(&self, pointer: Point, bounds: Rectangle) -> [f64; 2] {
+        let screen = self.screen(self.room(bounds), self.0.scale);
+        screen.picture_place(self.area_pixel(pointer, bounds))
+    }
+
+    /// What of a compose edit's frame a press takes hold of with the pointer at this place in the window.
+    fn grip(&self, pointer: Point, bounds: Rectangle) -> Option<Grip> {
+        let screen = self.screen(self.room(bounds), self.0.scale);
+        let at = self.area_pixel(pointer, bounds);
+        self.0.compose.as_ref()?.grip(&screen, at)
+    }
+
     /// What a press takes hold of with the pointer at this place in the window.
     fn under(&self, pointer: Point, bounds: Rectangle) -> Under {
+        // While a compose edit is in use, drags are for its frame.
+        if self.0.compose.is_some() {
+            let grip = self.grip(pointer, bounds);
+            return grip.map_or(Under::Nothing, Under::Frame);
+        }
         let ShownPhoto {
             is_picking,
             can_move,
@@ -85,6 +123,20 @@ impl PhotoView {
         let line = self.line(self.room(bounds));
         let at = self.area_pixel(pointer, bounds);
         under(at, line.as_ref(), scale, is_picking, can_move)
+    }
+}
+
+/// The pointer's shape over this part of a frame.
+fn shape_for(grip: Grip, is_held: bool) -> mouse::Interaction {
+    match (grip.across, grip.down) {
+        (Some(_), None) => mouse::Interaction::ResizingHorizontally,
+        (None, Some(_)) => mouse::Interaction::ResizingVertically,
+        (Some(End::Start), Some(End::Start)) | (Some(End::End), Some(End::End)) => {
+            mouse::Interaction::ResizingDiagonallyDown
+        }
+        (Some(_), Some(_)) => mouse::Interaction::ResizingDiagonallyUp,
+        (None, None) if is_held => mouse::Interaction::Grabbing,
+        (None, None) => mouse::Interaction::Grab,
     }
 }
 
@@ -121,6 +173,7 @@ impl shader::Program<Message> for PhotoView {
                     Under::Line(beside) => Some(Hold::Line(beside)),
                     Under::Place => Some(Hold::Place(at)),
                     Under::Photo => Some(Hold::Photo(at)),
+                    Under::Frame(grip) => Some(Hold::Press(grip, at)),
                     Under::Nothing => None,
                 });
                 // The pointer's shape changes, and the line gets labels.
@@ -140,6 +193,16 @@ impl shader::Program<Message> for PhotoView {
                         let (x, _) = self.area_pixel(now, bounds);
                         return Some(publish(Event::WipeMoved(line.moved_to(x - beside))));
                     }
+                    Hold::Press(_, at) if now.distance(at) < FRAME_DRAG_START => return None,
+                    Hold::Press(grip, at) => {
+                        *hold = Hold::Frame(grip);
+                        let at = self.picture_place(at, bounds);
+                        return Some(publish(Event::FramePressed(grip, at)));
+                    }
+                    Hold::Frame(_) => {
+                        let at = self.picture_place(now, bounds);
+                        return Some(publish(Event::FrameDragged(at)));
+                    }
                     Hold::Place(at) if now.distance(at) < DRAG_START => return None,
                     Hold::Place(last) | Hold::Photo(last) => last,
                 };
@@ -150,6 +213,11 @@ impl shader::Program<Message> for PhotoView {
             mouse::Event::ButtonReleased(mouse::Button::Left) => {
                 let place = match held.take()? {
                     Hold::Line(_) => return Some(publish(Event::WipeReleased(Instant::now()))),
+                    Hold::Frame(_) => {
+                        let at = cursor.land().position();
+                        let at = at.map(|at| self.picture_place(at, bounds));
+                        return Some(publish(Event::FrameReleased(at)));
+                    }
                     // The picker may have been put away meanwhile.
                     Hold::Place(at) if self.0.is_picking => self.photo_pixel(at, bounds),
                     _ => None,
@@ -182,6 +250,7 @@ impl shader::Program<Message> for PhotoView {
         match held {
             Some(Hold::Photo(_)) if self.0.can_move => return mouse::Interaction::Grabbing,
             Some(Hold::Line(_)) => return mouse::Interaction::ResizingHorizontally,
+            Some(Hold::Frame(grip) | Hold::Press(grip, _)) => return shape_for(*grip, true),
             _ => {}
         }
         let under = cursor
@@ -191,6 +260,7 @@ impl shader::Program<Message> for PhotoView {
             Some(Under::Line(_)) => mouse::Interaction::ResizingHorizontally,
             Some(Under::Place) => mouse::Interaction::Crosshair,
             Some(Under::Photo) => mouse::Interaction::Grab,
+            Some(Under::Frame(grip)) => shape_for(grip, false),
             Some(Under::Nothing) | None => mouse::Interaction::None,
         }
     }
@@ -250,7 +320,11 @@ impl shader::Primitive for PhotoView {
             corner.0 as f32 - bounds.x * scale,
             corner.1 as f32 - bounds.y * scale,
         );
-        let shapes = line.map_or_else(Vec::new, |line| line.shapes(inside, scale));
+        let mut shapes = line.map_or_else(Vec::new, |line| line.shapes(inside, scale));
+        if let Some(compose) = &self.0.compose {
+            let screen = self.screen(room, scale);
+            shapes.extend(compose.shapes(&screen, room, inside, SURROUND));
+        }
         Shapes(shapes).prepare(&mut pipeline.line, device, queue, bounds, viewport);
     }
 
@@ -581,6 +655,7 @@ mod tests {
             can_move: true,
             scale: 1.0,
             is_picking: false,
+            compose: None,
         })
     }
 
@@ -977,6 +1052,77 @@ mod tests {
             let dragged = pass_on(&view, &mut held, moved, (81.0, 50.0));
             assert_eq!(matches!(dragged, Some(Event::PhotoDragged(..))), can_move);
         }
+    }
+
+    #[test]
+    fn test_press_on_the_frame_drags_it_in_pixels_of_the_picture() {
+        let bounds = area(10.0, 20.0, 100.0, 100.0);
+        let pass_on = |view: &PhotoView, held: &mut Option<Hold>, event, at: Option<(f32, f32)>| {
+            let cursor = at.map_or(mouse::Cursor::Unavailable, |(x, y)| {
+                mouse::Cursor::Available(Point::new(x, y))
+            });
+            let action = view.update(held, &iced::Event::Mouse(event), bounds, cursor);
+            match action?.into_inner() {
+                (Some(Message::State(event)), ..) => Some(event),
+                _ => None,
+            }
+        };
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+        let position = Point::ORIGIN;
+        let moved = mouse::Event::CursorMoved { position };
+        // Shown 100 x 50 pixels large, from 45 to 95. The frame is from (40, 53) to (80, 87) in the window.
+        let mut view = view(&[], Zoom::default());
+        view.0.full = (200, 100);
+        let whole = Part::whole((200, 100));
+        view.0.compose = Some(Box::new(compose_view::ComposeView {
+            area: whole.corners(),
+            frame: Some(Part {
+                left: 60,
+                top: 16,
+                width: 80,
+                height: 68,
+            }),
+            is_proposal: false,
+        }));
+        let mut held = None;
+        // An unsteady click moves nothing.
+        assert!(pass_on(&view, &mut held, press, Some((60.0, 70.0))).is_none());
+        assert!(pass_on(&view, &mut held, moved, Some((62.0, 71.0))).is_none());
+        assert!(pass_on(&view, &mut held, release, Some((62.0, 71.0))).is_none());
+        assert!(held.is_none());
+        let shape = |view: &PhotoView, held: &Option<Hold>, (x, y)| {
+            let cursor = mouse::Cursor::Available(Point::new(x, y));
+            view.mouse_interaction(held, bounds, cursor)
+        };
+        let resizing = mouse::Interaction::ResizingHorizontally;
+        assert_eq!(shape(&view, &held, (80.0, 70.0)), resizing);
+        assert_eq!(shape(&view, &held, (60.0, 70.0)), mouse::Interaction::Grab);
+        assert_eq!(shape(&view, &held, (15.0, 50.0)), mouse::Interaction::None);
+        pass_on(&view, &mut held, press, Some((80.0, 70.0)));
+        let pressed = pass_on(&view, &mut held, moved, Some((85.0, 70.0)));
+        let right = Grip {
+            across: Some(End::End),
+            down: None,
+        };
+        let Some(Event::FramePressed(grip, at)) = pressed else {
+            panic!("not taken: {pressed:?}");
+        };
+        assert_eq!((grip, at), (right, [140.0, 50.0]));
+        // It follows out of the area too, and keeps its shape there.
+        let dragged = pass_on(&view, &mut held, moved, Some((200.0, 0.0)));
+        assert!(matches!(dragged, Some(Event::FrameDragged([380.0, -90.0]))));
+        assert_eq!(shape(&view, &held, (200.0, 0.0)), resizing);
+        let released = pass_on(&view, &mut held, release, None);
+        assert!(matches!(released, Some(Event::FrameReleased(None))));
+        // Beside the frame, a press does nothing, even if the photo can be scrolled.
+        view.0.can_move = true;
+        pass_on(&view, &mut held, press, Some((15.0, 50.0)));
+        assert!(held.is_none());
+        let delta = mouse::ScrollDelta::Pixels { x: 3.0, y: 0.0 };
+        let wheel = mouse::Event::WheelScrolled { delta };
+        let scrolled = pass_on(&view, &mut held, wheel, Some((15.0, 50.0)));
+        assert!(matches!(scrolled, Some(Event::PhotoScrolled(3.0, 0.0))));
     }
 
     #[test]

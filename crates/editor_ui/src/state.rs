@@ -5,17 +5,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use editor_core::compose::Ratio;
 use editor_core::develop::{SensorStage, Warning};
 use editor_core::export::{ChromaSubsampling, ExportFormat};
-use editor_core::frame::Frame;
+use editor_core::frame::{Frame, Framing};
 use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
+use editor_core::placing::Grip;
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State as PhotoState, Step};
 use editor_core::white_balance::Light;
 use editor_core::workers::{AbandonSwitch, RightOfWay, Workers};
 
+use crate::compose_view::ComposeView;
 use crate::curve_pointer::Place;
 use crate::editing::{Editing, Save};
 use crate::exporting::{ExportPanel, Exporting};
@@ -32,13 +35,15 @@ use crate::rendering::{
     ExactWork, Finished, Left, LeftDone, LeftWork, Look, QuickDone, QuickWork, ReduceWork, Reduced,
     StepPictures,
 };
-use crate::strip::{Scroll, Strip, StripStep, step_at};
+use crate::strip::{Scroll, Strip, StripStep, WHOLE, step_at};
 use crate::wipe::{Labels, Wipe};
 use crate::zoom::{Level, Zoom, physical_room};
 
+mod composing;
 mod preset_saving;
 mod presets;
 
+use composing::Composing;
 pub use preset_saving::CommentsQuestion;
 use preset_saving::PresetSaving;
 
@@ -178,6 +183,22 @@ pub enum Event {
     HandlesSplit(bool),
     /// The user let the selected curve fall, or no longer.
     FallingAllowed(bool),
+    /// The pointer took hold of this part of a compose edit's frame, at this place in pixels of the picture shown.
+    FramePressed(Grip, [f64; 2]),
+    /// It was moved there, and may have left the picture.
+    FrameDragged([f64; 2]),
+    /// It was let go there, or else outside the window, where it has no place.
+    FrameReleased(Option<[f64; 2]>),
+    /// The user wants the frame that is proposed.
+    FrameUsed,
+    /// The user chose this ratio for the frame.
+    RatioChosen(Ratio),
+    /// The field of the ratio now holds this. It counts once it is entered ([`Event::NumberEntered`]).
+    RatioTyped(String),
+    /// The user wants a lying frame to stand, or a standing one to lie.
+    RatioSwapped,
+    /// The user wants the photo turned by 90 degrees, clockwise if this is true.
+    QuarterTurned(bool),
     /// The user turned the selected edit on or off.
     EditEnabled(bool),
     /// The user wants to take the last change back.
@@ -371,6 +392,8 @@ struct Photo {
     unchecked_stage: Option<SensorStage>,
     /// How large it is shown, and which part of it.
     zoom: Zoom,
+    /// The same while a compose edit is in use.
+    composing: Composing,
     /// Where the line of the wipe is, also while it is hidden.
     wipe: Wipe,
     /// The export panel, while it is shown.
@@ -545,6 +568,8 @@ pub struct ShownPhoto {
     pub scale: f32,
     /// Whether a click picks a place for the white balance.
     pub is_picking: bool,
+    /// What lies over it while a compose edit is in use.
+    pub compose: Option<Box<ComposeView>>,
 }
 
 impl State {
@@ -628,6 +653,7 @@ impl State {
             Event::Escaped => {
                 if self.editing_mut().is_some_and(Editing::cancel_drag)
                     || self.editing_mut().is_some_and(Editing::cancel_curve)
+                    || self.editing_mut().is_some_and(Editing::cancel_frame)
                     || self.menu.take().is_some()
                 {
                     return None;
@@ -820,6 +846,7 @@ impl State {
                 let is_leaving = self.is_leaving();
                 let photo = self.photo_mut(id)?;
                 let as_shot = light_as_shot(&photo.sensor);
+                let framing = photo.framing();
                 let PhotoFile::Raw(raw) = &mut photo.file else {
                     return None;
                 };
@@ -829,7 +856,7 @@ impl State {
                         let preset = raw.preset.take().map(|file| file.path);
                         photo.name = name(&project.path());
                         let (state, selected) = (raw.state.clone(), raw.selected);
-                        let editing = Editing::new(project, state, as_shot, selected);
+                        let editing = Editing::new(project, state, as_shot, framing, selected);
                         photo.file = PhotoFile::Project(Box::new(editing));
                         self.presets.used(preset);
                     }
@@ -861,8 +888,8 @@ impl State {
             Event::AdjustmentFinished => {
                 self.keep_export_settings();
                 let editing = self.editing_mut()?;
-                // A key that ends the movement of a slider does not let go of a curve.
-                if !editing.is_holding_curve() {
+                // A key that ends the movement of a slider does not let go of a curve or a frame.
+                if !editing.is_holding_curve() && !editing.is_holding_frame() {
                     editing.finish();
                 }
             }
@@ -915,6 +942,22 @@ impl State {
             Event::HandlesSplit(split) => self.change(|editing| editing.split_handles(split))?,
             Event::FallingAllowed(allowed) => {
                 self.change(|editing| editing.allow_falling(allowed))?;
+            }
+            Event::FramePressed(grip, at) => self.editing_mut()?.press_frame(grip, at),
+            Event::FrameDragged(at) => self.editing_mut()?.drag_frame(at),
+            Event::FrameReleased(at) => {
+                let editing = self.editing_mut()?;
+                if let Some(at) = at {
+                    editing.drag_frame(at);
+                }
+                editing.drop_frame();
+            }
+            Event::FrameUsed => self.change(Editing::use_frame)?,
+            Event::RatioChosen(ratio) => self.change(|editing| editing.choose_ratio(ratio))?,
+            Event::RatioTyped(text) => self.editing_mut()?.type_ratio(text),
+            Event::RatioSwapped => self.change(Editing::swap_ratio)?,
+            Event::QuarterTurned(clockwise) => {
+                self.change(|editing| editing.turn_quarter(clockwise))?;
             }
             Event::EditEnabled(enabled) => self.change(|editing| editing.enable_edit(enabled))?,
             Event::Undo => self.change(Editing::undo)?,
@@ -1169,8 +1212,8 @@ impl State {
     fn zoom(&mut self, change: impl FnOnce(&mut Zoom, Size, Size)) -> Option<()> {
         let room = physical_room(self.room, self.scale);
         let photo = self.photo.as_mut()?;
-        let full = full_size(photo.developed.as_ref()?.shown_frame());
-        change(&mut photo.zoom, full, room);
+        let frame = photo.developed.as_ref()?.shown_frame();
+        change(photo.zoom_mut(&frame), full_size(frame), room);
         Some(())
     }
 
@@ -1459,7 +1502,9 @@ impl State {
             }
             Source::Project { project, state } => {
                 let as_shot = light_as_shot(&opened.sensor);
-                let editing = Editing::new(project, state.clone(), as_shot, Step::first(&state));
+                let framing = Framing::of(&opened.sensor);
+                let first = Step::first(&state);
+                let editing = Editing::new(project, state.clone(), as_shot, framing, first);
                 (PhotoFile::Project(Box::new(editing)), state, false)
             }
         };
@@ -1475,6 +1520,7 @@ impl State {
             preset_step: PresetStep::Idle,
             unchecked_stage: None,
             zoom: Zoom::default(),
+            composing: Composing::default(),
             wipe: Wipe::default(),
             export_panel: None,
             labels: Labels::default(),
@@ -1534,7 +1580,7 @@ impl State {
             let pictures: Vec<_> = pictures
                 .filter(|sides| sides.right.frame() == frame)
                 .collect();
-            let (full, zoom) = (full_size(frame), photo.zoom);
+            let (full, zoom) = (full_size(frame), photo.zoom_of(&frame));
             let room = physical_room(self.room, self.scale);
             let can_move = zoom.can_move(full, room);
             let wipe = developed.previews.is_wipe_shown().then_some(photo.wipe);
@@ -1553,6 +1599,7 @@ impl State {
                 can_move,
                 scale: self.scale,
                 is_picking,
+                compose: photo.compose_view(&frame).map(Box::new),
             })
         });
         shown.map_or_else(
@@ -1564,7 +1611,8 @@ impl State {
     /// How large the photo is shown. `None` until there is one to zoom.
     pub fn zoom_level(&self) -> Option<Level> {
         let photo = self.photo.as_ref()?;
-        photo.developed.as_ref().map(|_| photo.zoom.level())
+        let frame = photo.developed.as_ref()?.shown_frame();
+        Some(photo.zoom_of(&frame).level())
     }
 
     /// Whether the photo shown stays behind its edits for so long that the user needs a sign of it.
@@ -1624,19 +1672,28 @@ impl State {
         let photo = self.photo.as_ref()?;
         let pictures = photo.developed.as_ref().map(|developed| &developed.steps);
         let edits = &photo.file.state().chain.edits;
+        // The edits that the pictures are made with, which a compose edit in use changes.
         let mut applied = 0;
+        let look = photo.look();
+        let places = look.chain.edits.iter().map(|edit| {
+            applied += usize::from(edit.enabled);
+            applied
+        });
+        let places: Vec<usize> = places.collect();
+        let picture_after = |at: usize| pictures.map(|pictures| pictures.after(places[at]));
+        let parts = photo.strip_parts(|at| picture_after(at).map(|picture| &**picture));
         let sensor_stage = StripStep {
             name: kinds::SENSOR_STAGE,
             picture: pictures.map(|pictures| Arc::clone(pictures.after(0))),
+            part: WHOLE,
             is_skipped: false,
         };
-        let steps = edits.iter().map(|edit| {
-            applied += usize::from(edit.enabled);
-            StripStep {
-                name: kinds::name(&edit.kind),
-                picture: pictures.map(|pictures| Arc::clone(pictures.after(applied))),
-                is_skipped: !edit.enabled,
-            }
+        let steps = edits.iter().zip(parts).enumerate();
+        let steps = steps.map(|(at, (edit, part))| StripStep {
+            name: kinds::name(&edit.kind),
+            picture: picture_after(at).filter(|_| part.is_some()).cloned(),
+            part: part.unwrap_or(WHOLE),
+            is_skipped: !edit.enabled,
         });
         let editing = self.editing();
         let drag = editing.and_then(Editing::drag);
@@ -1719,12 +1776,17 @@ impl Photo {
         let work = ExactWork {
             sensor: Arc::clone(&self.sensor),
             stage: None,
-            look: Look::from(self.file.state()),
+            look: self.look(),
             // The first preview comes from the finished image, once that tells how large it can be.
             size: None,
             left: None,
         };
         Action::Develop(self.id, work)
+    }
+
+    /// The size of the photo and the ratio set in the camera.
+    fn framing(&self) -> Framing {
+        Framing::of(&self.sensor)
     }
 
     /// The project, if it has one.
@@ -1751,29 +1813,35 @@ impl Photo {
 
     /// The previews to make now for an area of this size, in physical pixels. The quick ones get this right of way.
     fn next_previews(&mut self, room: Size, now: Instant, first: &RightOfWay) -> Vec<Action> {
-        let left = self.left_look();
+        self.fit_for_composing();
+        let (left, look) = (self.left_look(), self.look());
+        let selected = self.file.selected();
+        let frame = look.frame(&self.framing());
+        let zoom = self.zoom_of(&frame);
         let Some(developed) = &mut self.developed else {
             return Vec::new();
         };
-        let look = Look::from(self.file.state());
-        let selected = self.file.selected();
         let is_moving = match &self.file {
             PhotoFile::Raw(_) => false,
             PhotoFile::Project(editing) => editing.is_moving(),
         };
         // That of the image to make, which can have another frame than the last.
-        let full = full_size(look.frame(developed.stage.framing()));
+        let full = full_size(frame);
+        // With and without the frame of a compose edit, or at another angle of one, the photo lies elsewhere.
+        let shown = developed.shown_frame();
+        let is_urgent = shown != frame && (shown.is_open() || frame.is_open());
         let line = left.as_ref().and_then(|_| {
-            let line = self.wipe.line(&self.zoom.place(full, room), room)?;
+            let line = self.wipe.line(&zoom.place(full, room), room)?;
             Some(line.x)
         });
         let wanted = Wanted {
             edits: look.clone(),
             left: left.clone(),
             is_moving,
+            is_urgent,
             is_costly: !developed.stage.suits(&look.sensor_stage),
-            view: self.zoom.view(full, room, line),
-            is_full_size: self.zoom.level().is_full_size(),
+            view: zoom.view(full, room, line),
+            is_full_size: zoom.level().is_full_size(),
         };
         let jobs = developed.previews.next(wanted, now);
         developed.limit_left(&self.sensor, MAX_KEPT);
@@ -2401,6 +2469,7 @@ pub(crate) mod tests {
     }
 
     mod compose;
+    mod composing;
     mod exporting;
     mod preset_saving;
     mod presets;

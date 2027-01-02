@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crate::error::EditError;
-use crate::fitting::fitted;
+use crate::fitting::{fitted, opened};
 use crate::frame::{Frame, Framing, MAX_STRETCH};
 use crate::sensor::AspectRatio;
 use crate::setting::NumberSetting;
@@ -21,6 +21,8 @@ pub struct Compose {
     placed: Option<Placed>,
     ratio: Ratio,
     guide: Guide,
+    /// Whether it shows all that it receives, and no frame ([`opened`](Self::opened)).
+    is_open: bool,
 }
 
 /// A frame as the user last placed it, in pixels of the whole upright photo. It may reach outside the photo: the frame that is
@@ -45,6 +47,25 @@ impl Placed {
         } else {
             Err(EditError::BadFrame)
         }
+    }
+
+    /// One that gives this frame again.
+    pub(crate) fn like(frame: &Frame) -> Self {
+        let (width, height) = frame.size();
+        let size = [width as f64, height as f64];
+        let middle = [
+            frame.part().left as f64 + size[0] / 2.0,
+            frame.part().top as f64 + size[1] / 2.0,
+        ];
+        Self {
+            center: frame.pose().to_photo(middle),
+            size,
+        }
+    }
+
+    /// One with this center and size, which must be finite and above 0.
+    pub(crate) fn at(center: [f64; 2], size: [f64; 2]) -> Self {
+        Self { center, size }
     }
 
     /// How far right of the photo's left edge and below its top edge the center is.
@@ -84,6 +105,7 @@ impl Compose {
             placed: None,
             ratio,
             guide,
+            is_open: false,
         })
     }
 
@@ -100,6 +122,22 @@ impl Compose {
     /// The same edit with its frame placed here, or not placed.
     pub fn with_placed(self, placed: Option<Placed>) -> Self {
         Self { placed, ..self }
+    }
+
+    /// The same edit with this ratio. Its frame stays where it is.
+    pub(crate) fn with_ratio(self, ratio: Ratio) -> Self {
+        Self { ratio, ..self }
+    }
+
+    /// An edit that turns the picture by this angle, which must be allowed, and shows all that there is to place a frame in. It
+    /// depends on nothing else, so it stays the same while the frame is placed. No state ever has it.
+    pub(crate) fn opened(&self, angle: f32) -> Self {
+        Self {
+            version: self.version,
+            angle,
+            is_open: true,
+            ..Self::default()
+        }
     }
 
     /// Which version of the edit this is.
@@ -145,6 +183,9 @@ impl Compose {
 
     /// The frame after the edit, in a photo with this framing that has the frame `before`.
     pub(crate) fn frame(&self, framing: &Framing, before: &Frame) -> Frame {
+        if self.is_open {
+            return opened(before, self.angle);
+        }
         fitted(framing, before, self.used_angle(), self.placed.as_ref())
     }
 
@@ -170,6 +211,7 @@ impl Default for Compose {
             placed: None,
             ratio: Ratio::default(),
             guide: Guide::default(),
+            is_open: false,
         }
     }
 }
@@ -230,15 +272,21 @@ impl ChosenRatio {
         Self::new(number(width)?, number(height)?)
     }
 
+    /// The two numbers.
+    pub(crate) fn sides(self) -> AspectRatio {
+        self.0
+    }
+
+    /// The ratio with its two sides swapped.
+    pub fn swapped(self) -> Self {
+        Self(self.0.swapped())
+    }
+
     /// The ratio, lying if the image of this width and height does, and standing if that does.
     fn turned_like(self, (width, height): (usize, usize)) -> Self {
         let (one, other) = (self.0.width, self.0.height);
         let is_across = (width > height && one < other) || (width < height && one > other);
-        if is_across {
-            Self(self.0.swapped())
-        } else {
-            self
-        }
+        if is_across { self.swapped() } else { self }
     }
 }
 

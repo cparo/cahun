@@ -7,6 +7,7 @@ use editor_core::PickError;
 use editor_core::develop::WhiteBalanceSetting;
 use editor_core::edit::{Edit, EditChain};
 use editor_core::export::ExportSettings;
+use editor_core::frame::Framing;
 use editor_core::hot_pixels::HotPixelFix;
 use editor_core::state::{State, Step};
 use editor_core::white_balance::{ChosenLight, Light};
@@ -18,7 +19,18 @@ use crate::numbers::{Number, Shown};
 use crate::rendering::Look;
 use crate::strip::Drag;
 
+mod compose;
 mod curve;
+
+use compose::HeldFrame;
+
+/// What the user types something into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Number(Number),
+    /// The ratio of a compose edit.
+    Ratio,
+}
 
 /// The open project, whose edits the user changes.
 #[derive(Debug)]
@@ -28,6 +40,8 @@ pub struct Editing {
     state: State,
     /// The light that the camera found, if its levels suit any.
     as_shot: Option<Light>,
+    /// The size of the photo and the ratio set in the camera.
+    framing: Framing,
     /// The step whose controls are shown.
     selected: Step,
     /// The white balance picker, while it is in use.
@@ -36,6 +50,8 @@ pub struct Editing {
     point: Option<usize>,
     /// What the pointer holds of that curve, if anything.
     hold: Option<Hold>,
+    /// What it holds of the frame of a compose edit, if anything.
+    frame: Option<HeldFrame>,
     /// The edit that the pointer holds in the strip, if any.
     drag: Option<Drag>,
     /// The finished changes.
@@ -44,8 +60,8 @@ pub struct Editing {
     is_moving: bool,
     /// The state after the last adjustment that was finished, which is what is saved.
     finished: State,
-    /// What the user has typed for a number and not entered yet.
-    typed: Option<(Number, String)>,
+    /// What the user has typed into a field and not entered yet.
+    typed: Option<(Field, String)>,
     /// Whether that was entered and is not allowed.
     is_typed_wrong: bool,
     /// Whether the finished state is neither in the file nor on its way there.
@@ -85,19 +101,22 @@ pub struct Save {
 
 impl Editing {
     /// This project, which was just read or saved with this state. The controls of this step are shown. `as_shot` is
-    /// the light that the camera found.
+    /// the light that the camera found, and `framing` the size of the photo and the ratio set there.
     pub fn new(
         project: Arc<dyn Project>,
         state: State,
         as_shot: Option<Light>,
+        framing: Framing,
         selected: Step,
     ) -> Self {
         Self {
             as_shot,
+            framing,
             selected,
             picker: None,
             point: None,
             hold: None,
+            frame: None,
             drag: None,
             history: History::default(),
             project,
@@ -168,6 +187,7 @@ impl Editing {
     /// Finishes an adjustment, and takes what was typed if it is allowed.
     fn settle(&mut self) {
         self.drop_curve();
+        self.drop_frame();
         self.enter_typed();
         self.clear_typed();
     }
@@ -182,6 +202,7 @@ impl Editing {
         Shown {
             as_shot: self.as_shot,
             point: self.point,
+            framing: Some(self.framing),
         }
     }
 
@@ -199,28 +220,44 @@ impl Editing {
 
     /// What its field shows.
     pub fn text(&self, number: Number) -> String {
-        match &self.typed {
-            Some((typed_for, text)) if *typed_for == number => text.clone(),
-            _ => self.shown_text(number),
+        self.field_text(Field::Number(number))
+    }
+
+    /// What this field shows when nothing was typed.
+    fn untyped_text(&self, field: Field) -> String {
+        match field {
+            Field::Number(number) => self.shown_text(number),
+            Field::Ratio => self.shown_ratio(),
         }
+    }
+
+    /// What this field shows.
+    fn field_text(&self, field: Field) -> String {
+        match &self.typed {
+            Some((typed_for, text)) if *typed_for == field => text.clone(),
+            _ => self.untyped_text(field),
+        }
+    }
+
+    /// Whether what the user entered in this field is not allowed.
+    fn is_wrong(&self, field: Field) -> bool {
+        let typed = self.typed.as_ref();
+        self.is_typed_wrong && typed.is_some_and(|(typed, _)| *typed == field)
     }
 
     /// What is wrong with what the user entered for it, if anything.
     pub fn problem_with(&self, number: Number) -> Option<String> {
-        let is_for_it = self
-            .typed
-            .as_ref()
-            .is_some_and(|(typed, _)| *typed == number);
+        let is_wrong = self.is_wrong(Field::Number(number));
         let allowed = || number.allowed(&self.state, self.selected, self.shown());
-        (self.is_typed_wrong && is_for_it).then(|| format!("Enter {}.", allowed()))
+        is_wrong.then(|| format!("Enter {}.", allowed()))
     }
 
-    /// Finishes what was typed for another number than this.
-    fn leave_others(&mut self, number: Number) {
+    /// Finishes what was typed into another field than this.
+    fn leave_others(&mut self, field: Field) {
         if self
             .typed
             .as_ref()
-            .is_some_and(|(typed, _)| *typed != number)
+            .is_some_and(|(typed, _)| *typed != field)
         {
             self.settle();
         }
@@ -228,7 +265,7 @@ impl Editing {
 
     /// The slider of this number moved to this place.
     pub fn move_number(&mut self, number: Number, place: f32) {
-        self.leave_others(number);
+        self.leave_others(Field::Number(number));
         self.clear_typed();
         let shown = self.shown();
         let moved = number.move_to(&mut self.state, self.selected, shown, place);
@@ -237,8 +274,13 @@ impl Editing {
 
     /// The field of this number now holds this.
     pub fn type_number(&mut self, number: Number, text: String) {
-        self.leave_others(number);
-        self.typed = Some((number, text));
+        self.type_in(Field::Number(number), text);
+    }
+
+    /// This field now holds this.
+    fn type_in(&mut self, field: Field, text: String) {
+        self.leave_others(field);
+        self.typed = Some((field, text));
         self.is_typed_wrong = false;
     }
 
@@ -248,26 +290,36 @@ impl Editing {
         self.typed.take().is_some()
     }
 
-    /// Takes the number that was typed, if it is allowed, and finishes the adjustment.
+    /// Takes the number or the ratio that was typed, if it is allowed, and finishes the adjustment.
     pub fn enter_typed(&mut self) {
-        if let Some((number, text)) = self.typed.take() {
+        if let Some((field, text)) = self.typed.take() {
             // What the field showed already can be a rounded number, which must not replace the exact one. Nor must it
             // replace a white balance as shot.
-            let is_shown = text == self.shown_text(number);
-            let shown = self.shown();
-            let set = |value| number.set(&mut self.state, self.selected, shown, value);
-            if !is_shown && parse_number(&text).and_then(set).is_none() {
+            let is_shown = text == self.untyped_text(field);
+            if !is_shown && self.set_typed(field, &text).is_none() {
                 self.is_typed_wrong = true;
-                self.typed = Some((number, text));
+                self.typed = Some((field, text));
             }
         }
         self.finish();
+    }
+
+    /// Sets what this field is for to what was typed. `None` if that is not allowed.
+    fn set_typed(&mut self, field: Field, text: &str) -> Option<()> {
+        match field {
+            Field::Number(number) => {
+                let (shown, value) = (self.shown(), parse_number(text)?);
+                number.set(&mut self.state, self.selected, shown, value)
+            }
+            Field::Ratio => self.set_ratio(text),
+        }
     }
 
     /// The control was let go. If that changed anything, it can be undone and is to be saved.
     pub fn finish(&mut self) {
         self.is_moving = false;
         self.hold = None;
+        self.frame = None;
         if self.state != self.finished {
             let from = Look::from(&self.finished);
             self.history.add(from, self.selected, self.selected);
@@ -282,6 +334,7 @@ impl Editing {
         self.is_due = true;
         self.drag = None;
         self.hold = None;
+        self.frame = None;
     }
 
     /// Changes the chain as one step that can be undone. `before` is the step to select once it is undone. `change`
@@ -455,7 +508,7 @@ impl Editing {
     /// finished first, so that redoing brings its movement back.
     pub fn undo(&mut self) {
         let typed = self.typed.as_ref();
-        let is_new = typed.is_some_and(|(number, text)| *text != self.shown_text(*number));
+        let is_new = typed.is_some_and(|(field, text)| *text != self.untyped_text(*field));
         if self.clear_typed() && is_new {
             return;
         }
@@ -592,9 +645,11 @@ pub(crate) mod tests {
     use std::error::Error;
     use std::path::Path;
 
+    use editor_core::compose::Compose;
     use editor_core::edit::EditKind;
     use editor_core::export::ExportFormat;
     use editor_core::exposure::Exposure;
+    use editor_core::sensor::AspectRatio;
     use editor_core::setting::NumberSetting;
     use editor_core::sharpening::Sharpening;
     use editor_core::tone_curve::ToneCurve;
@@ -635,6 +690,15 @@ pub(crate) mod tests {
         }
     }
 
+    /// That of a photo of 600 x 400 pixels.
+    pub(crate) fn framing() -> Framing {
+        let ratio = AspectRatio {
+            width: 3,
+            height: 2,
+        };
+        Framing::new((600, 400), ratio)
+    }
+
     /// The first tone curve of this state.
     pub(crate) fn curve_of(state: &State) -> Option<ToneCurve> {
         state.chain.edits.iter().find_map(|edit| match &edit.kind {
@@ -648,14 +712,21 @@ pub(crate) mod tests {
             Arc::new(NoProject("a.cahun")),
             State::starting(0.72),
             None,
+            framing(),
             Step::Edit(0),
         )
     }
 
     /// The exposure that this save would keep.
     fn exposure_of(save: Option<Save>) -> Option<f32> {
-        Editing::new(Arc::new(NoProject("")), save?.state, None, Step::Edit(0))
-            .value(Number::Exposure)
+        Editing::new(
+            Arc::new(NoProject("")),
+            save?.state,
+            None,
+            framing(),
+            Step::Edit(0),
+        )
+        .value(Number::Exposure)
     }
 
     #[test]
@@ -766,7 +837,13 @@ pub(crate) mod tests {
             chain: EditChain { edits },
             ..State::default()
         };
-        let mut editing = Editing::new(Arc::new(NoProject("")), state, None, Step::Edit(0));
+        let mut editing = Editing::new(
+            Arc::new(NoProject("")),
+            state,
+            None,
+            framing(),
+            Step::Edit(0),
+        );
         assert_eq!(editing.value(Number::Exposure), Some(1.0));
         editing.select(Step::Edit(1));
         assert_eq!(editing.value(Number::Exposure), Some(2.0));
@@ -784,6 +861,7 @@ pub(crate) mod tests {
             Arc::new(NoProject("")),
             State::default(),
             None,
+            framing(),
             Step::SensorStage,
         );
         assert_eq!(editing.value(Number::Exposure), None);
@@ -795,17 +873,20 @@ pub(crate) mod tests {
         assert!(editing.next_save().is_none() && !editing.is_unsaved());
     }
 
-    /// A project with the starting chain and sharpening, and a light that the camera found. With it come the steps
+    /// A project with the starting chain, sharpening and a compose edit, and a light that the camera found. With it come the steps
     /// that have each of the numbers.
-    fn with_every_number() -> (Editing, [(Step, &'static [Number]); 4]) {
+    fn with_every_number() -> (Editing, [(Step, &'static [Number]); 5]) {
         let mut state = State::starting(0.72);
         let sharpening = EditKind::Sharpening(Sharpening::default());
         state.chain.edits.push(Edit::new(sharpening));
+        let compose = EditKind::Compose(Compose::default());
+        state.chain.edits.push(Edit::new(compose));
         let steps = [
             Step::SensorStage,
             Step::Edit(0),
             Step::Edit(1),
             Step::Edit(2),
+            Step::Edit(3),
         ];
         let numbers = steps.map(|step| (step, Number::of_step(&state, step, Some(1))));
         let as_shot = Light {
@@ -813,7 +894,7 @@ pub(crate) mod tests {
             tint: -3.46,
         };
         let project = Arc::new(NoProject("a.cahun"));
-        let editing = Editing::new(project, state, Some(as_shot), Step::SensorStage);
+        let editing = Editing::new(project, state, Some(as_shot), framing(), Step::SensorStage);
         (editing, numbers)
     }
 

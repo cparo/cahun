@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use editor_core::placing::Grip;
 use iced::Color;
 
 use crate::previews::Size;
@@ -178,6 +179,8 @@ pub enum Under {
     Place,
     /// The photo, to move it.
     Photo,
+    /// This part of a compose edit's frame.
+    Frame(Grip),
     /// Nothing.
     Nothing,
 }

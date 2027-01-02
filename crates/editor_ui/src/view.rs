@@ -20,7 +20,7 @@ use crate::wipe::{LABEL, LABELS};
 use crate::zoom::Level;
 
 /// A neutral gray around the photo, so that it does not change how the photo's colors look.
-const SURROUND: Color = Color::from_rgb(0.12, 0.12, 0.12);
+pub const SURROUND: Color = Color::from_rgb(0.12, 0.12, 0.12);
 
 /// The height of the bar with the menus.
 const MENU_BAR_HEIGHT: f32 = 30.0;

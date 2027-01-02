@@ -157,7 +157,7 @@ Folder" must open it in the Finder, and create it first if there is none. A pres
 
 - It must hold the sensor stage settings, chain and export settings as they are when the save dialog closes. A control that still moves must be
   finished first. Where no demosaicing method was chosen, the default for the photo's sensor must be written.
-- [Skipped edits](editing.md#skipped-edits) must be left out. So must compose edits, until the window can place the frame that their ratio needs.
+- [Skipped edits](editing.md#skipped-edits) must be left out. So must compose edits for now.
 - It must not be an undo step, leave the project unsaved, or change the last preset used.
 - The dialog must suggest the name `New preset.toml` in the [presets folder](#presets-folder), which must be created if there is none. If there
   can be none, it must suggest the project's folder.

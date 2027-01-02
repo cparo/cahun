@@ -41,6 +41,13 @@ impl Part {
         self.top + self.height
     }
 
+    /// Its four corners, one after the other around it, as places in the image.
+    pub fn corners(&self) -> [[f64; 2]; 4] {
+        let (left, right) = (self.left as f64, self.right() as f64);
+        let (top, bottom) = (self.top as f64, self.bottom() as f64);
+        [[left, top], [right, top], [right, bottom], [left, bottom]]
+    }
+
     /// Whether all of `other` lies in it.
     pub fn holds(&self, other: &Self) -> bool {
         self.left <= other.left

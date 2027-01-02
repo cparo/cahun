@@ -1,6 +1,7 @@
 //! Starting, changing, saving and leaving a project in the window.
 
 use super::*;
+use crate::editing::tests::framing;
 
 /// Lets the exposure go at this number of steps, and gives the work that follows.
 fn adjust(state: &mut State, steps: f32) -> Vec<Action> {
@@ -26,7 +27,13 @@ fn save_in(actions: Vec<Action>) -> Option<Save> {
 
 /// The exposure in this state, in steps.
 fn steps(state: &PhotoState) -> Option<f32> {
-    let editing = Editing::new(Arc::new(NoProject("")), state.clone(), None, Step::Edit(0));
+    let editing = Editing::new(
+        Arc::new(NoProject("")),
+        state.clone(),
+        None,
+        framing(),
+        Step::Edit(0),
+    );
     editing.value(Number::Exposure).map(|stops| stops * 3.0)
 }
 

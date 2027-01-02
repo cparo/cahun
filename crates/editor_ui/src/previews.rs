@@ -84,6 +84,8 @@ pub struct Wanted<E> {
     pub left: Option<E>,
     /// Whether a control is moving, and was not let go yet.
     pub is_moving: bool,
+    /// Whether new edits get a quick preview even without a movement, since what is shown is no stand-in for them.
+    pub is_urgent: bool,
     /// Whether there is no shortcut for a quick preview of these edits, so that it takes long at any size.
     pub is_costly: bool,
     /// What is visible of the photo, on each side of the wipe if one is wanted. `None` while there is no room for it.
@@ -123,8 +125,8 @@ pub struct Previews<E, P> {
     /// The edits wanted last for the left side of the wipe, unless that is hidden.
     left: Option<E>,
     version: u64,
-    /// Whether a moving control gave this version.
-    is_from_movement: bool,
+    /// Whether this version is to get a quick preview, as a moving control gave it or it is urgent.
+    has_quick: bool,
     is_costly: bool,
     /// The edits that the finished image was made with, and the last version in which they were wanted.
     finished: (E, u64),
@@ -212,7 +214,7 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
             edits,
             left: None,
             version: 0,
-            is_from_movement: false,
+            has_quick: false,
             is_costly: false,
             adjustment: 0,
             is_moving: false,
@@ -238,7 +240,7 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
         self.is_costly = wanted.is_costly;
         self.is_full_size = wanted.is_full_size;
         if wanted.edits != self.edits {
-            self.change(wanted.edits);
+            self.change(wanted.edits, wanted.is_urgent);
         }
         self.left = wanted.left;
         let quick = wanted.view.and_then(|view| self.next_quick(view, now));
@@ -246,10 +248,10 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
         quick.into_iter().chain(exact).collect()
     }
 
-    /// Makes these the edits that are wanted.
-    fn change(&mut self, edits: E) {
+    /// Makes these the edits that are wanted, with a quick preview if it `is_urgent`.
+    fn change(&mut self, edits: E, is_urgent: bool) {
         self.version += 1;
-        self.is_from_movement = self.is_moving;
+        self.has_quick = self.is_moving || is_urgent;
         if let Some(job) = self.exact_job.take() {
             job.switch.abandon();
         }
@@ -279,7 +281,7 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
             // The last position of a control that was let go. Without a shortcut, the exact preview is as fast.
             !holds && !self.is_costly
         };
-        let is_wanted = self.is_from_movement && !self.is_finished();
+        let is_wanted = self.has_quick && !self.is_finished();
         if !is_due || !is_wanted || self.quick_job.is_some() {
             return None;
         }
@@ -503,6 +505,7 @@ mod tests {
                 edits: 0,
                 left: None,
                 is_moving: false,
+                is_urgent: false,
                 is_costly: false,
                 view: Some(whole(SIZE)),
                 is_full_size: false,

@@ -248,14 +248,18 @@ impl ExactWork {
         let room = (STEP_PICTURE.0 as usize, STEP_PICTURE.1 as usize);
         let made = stage.finish_with_steps(&look.chain, left, room, workers)?;
         let (image, steps) = (made.image, made.pictures);
-        // Nothing but the strip shows these, and it has no use for a frame.
-        let small = |image: &Image<LinearSrgb>| {
-            let whole = Frame::whole((image.width(), image.height()));
-            Picture::whole(image, whole, workers).map(Arc::new)
+        let small = |image: &Image<LinearSrgb>, frame: Frame| {
+            Picture::whole(image, frame, workers).map(Arc::new)
         };
+        let frames = look.chain.frames(stage.framing());
+        let frames = look.chain.edits.iter().zip(frames);
+        let frames = frames.filter_map(|(edit, frame)| edit.enabled.then_some(frame));
+        let edits = steps.edits.iter().zip(frames);
         let steps = StepPictures {
-            sensor_stage: small(&steps.sensor_stage)?,
-            edits: steps.edits.iter().map(small).collect::<Result<_, _>>()?,
+            sensor_stage: small(&steps.sensor_stage, Frame::whole(stage.framing().size()))?,
+            edits: edits
+                .map(|(image, frame)| small(image, frame))
+                .collect::<Result<_, _>>()?,
             histograms: steps.histograms,
         };
         let frame = look.frame(stage.framing());

@@ -152,13 +152,19 @@ mod tests {
     use super::*;
     use crate::curve_changes::Side;
     use crate::curve_pointer::{STOP, handle_place, outline, place};
-    use crate::editing::tests::NoProject;
+    use crate::editing::tests::{NoProject, framing};
     use crate::numbers::Number;
 
     /// A project with the starting chain, whose curve is selected.
     fn editing() -> Editing {
         let state = State::starting(0.72);
-        Editing::new(Arc::new(NoProject("a.cahun")), state, None, Step::Edit(1))
+        Editing::new(
+            Arc::new(NoProject("a.cahun")),
+            state,
+            None,
+            framing(),
+            Step::Edit(1),
+        )
     }
 
     fn curve(editing: &Editing) -> Result<ToneCurve, &'static str> {
@@ -204,8 +210,13 @@ mod tests {
     fn test_selecting_and_undoing_change_no_number() -> Result<(), Box<dyn Error>> {
         for room in [0.72, 1.72] {
             let state = State::starting(room);
-            let mut editing =
-                Editing::new(Arc::new(NoProject("")), state.clone(), None, Step::Edit(1));
+            let mut editing = Editing::new(
+                Arc::new(NoProject("")),
+                state.clone(),
+                None,
+                framing(),
+                Step::Edit(1),
+            );
             for point in 0..4 {
                 let (x, y) = point_at(&editing, point)?;
                 click(&mut editing, (x + 2.0, y - 1.0));
