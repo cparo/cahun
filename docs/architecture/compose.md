@@ -57,7 +57,7 @@ frame must lie inside the frame that the edit receives.
   [straightening](#straightening) is on.
 - A dragged frame must stop at the limits of the area it can lie in. Dragging an edge or a corner must keep the opposite one in place.
 - Whatever changes an edit that [waits](#compose-in-starting-chains-and-presets) must place the proposal first. Selecting, leaving, skipping, removing
-  and moving it must not.
+  and moving it must not, nor choosing its [guide](#guides).
 
 ([ADR-0155](../adrs/0155-an-action-starts-from-the-frame-it-changes-a-drag.md))
 
@@ -137,6 +137,11 @@ the compose edit, kept in projects and presets. They must never change the image
 
 - The guide of a new compose edit must be the one last used on that photo, or else the preset's, or else golden ratio.
   A project must keep the last-used guide even when the compose edit is removed.
+- The last-used guide is the one that the user last chose in any compose edit of the photo, with its spiral. If there is none yet when a compose
+  edit is removed, the guide of that edit becomes it. Applying a preset must not change it, and neither must skipping or moving an edit.
+- "The preset's" is the guide of the last compose edit in the chain. An as-shot edit that is added to a photo cropped in the camera
+  must get the last-used guide, or else golden ratio.
+- Choosing a guide or an option of the spiral must be one undo step, which covers the last-used guide too.
 - Golden ratio lines must cross the frame at 38.2% and 61.8% of its width and height, whatever its shape.
 - With golden ratio, the user can also show a golden spiral. Its options are the quadrant its center lies in, whether it
   winds inward clockwise or counterclockwise, and whether it is stretched or true. It is off by default, and starts as
@@ -144,8 +149,12 @@ the compose edit, kept in projects and presets. They must never change the image
 - Counting its boxes from the largest inward, the fifth must have a corner on the crossing in the chosen quadrant, and
   lie on the outer side of both lines. A stretched spiral fills the frame, which meets this rule by itself.
   A true spiral keeps its proportions, and must be as large as fits inside the frame.
+- Each box must cut 61.8% off what the ones before left. The curve must be a quarter of an ellipse in each, going on without a corner from
+  box to box, and end where the boxes get narrower than three times the line.
 
-([ADR-0053](../adrs/0053-a-compose-edit-keeps-its-guide-and-the-default-is.md))
+([ADR-0053](../adrs/0053-a-compose-edit-keeps-its-guide-and-the-default-is.md),
+[ADR-0158](../adrs/0158-a-project-remembers-the-guide-last-chosen-which.md),
+[ADR-0159](../adrs/0159-the-golden-spiral-is-made-of-quarter-ellipses-and.md))
 
 ## Composing in the window
 
@@ -204,7 +213,10 @@ move the pivot.
 - The protractor must be a cross-hair through the pivot, with lines reaching the edges of the image, and a ring of
   128 px radius with a tick every 5°.
 - Guides and the protractor must be drawn as smooth lines about 1 px wide, in bright, fully saturated red.
+- The guide must lie inside the frame only and follow it, also while it is dragged and while the photo turns. It must stay while the protractor and
+  the fine grid are shown. A proposal must show it too.
 - These sizes are in screen units that scale with the display.
 
 ([ADR-0053](../adrs/0053-a-compose-edit-keeps-its-guide-and-the-default-is.md),
-[ADR-0156](../adrs/0156-while-compose-is-in-use-the-preview-leaves-out-its.md))
+[ADR-0156](../adrs/0156-while-compose-is-in-use-the-preview-leaves-out-its.md),
+[ADR-0159](../adrs/0159-the-golden-spiral-is-made-of-quarter-ellipses-and.md))

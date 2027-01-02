@@ -38,6 +38,16 @@ Working out the full color of every pixel from a sensor whose pixels each record
 Software for developing and finishing photographs, as a [darkroom](https://en.wikipedia.org/wiki/Darkroom)
 is for film.
 
+### Golden ratio
+
+A way to divide a length so that the whole is to the larger part as that is to the smaller one, about 1.618 to 1.
+[Read more](https://en.wikipedia.org/wiki/Golden_ratio).
+
+### Golden spiral
+
+A curve that gets wider by the golden ratio with every quarter of a turn.
+[Read more](https://en.wikipedia.org/wiki/Golden_spiral).
+
 ### Histogram
 
 A chart of how many pixels of a photo have each brightness, from dark at the left to bright at the right.
@@ -62,6 +72,11 @@ Random specks of brightness and color, which show most in dark areas and at high
 
 The unprocessed data from a camera's sensor, before it is made into a picture.
 [Read more](https://en.wikipedia.org/wiki/Raw_image_format).
+
+### Rule of thirds
+
+A rule of thumb for composing: put what matters on lines that divide the photo into thirds, or where they cross.
+[Read more](https://en.wikipedia.org/wiki/Rule_of_thirds).
 
 ### Sharpening
 

@@ -142,9 +142,9 @@ guide = "golden ratio"
     can be more than 100 times the other. A photo taken upright gets `"2:3"` for `"3:2"`. You have to place such a frame on
     each photo: [start a project](projects.md#starting-a-project), and select its [compose edit](projects.md#compose). Until then the photo keeps its
     frame as shot, and `cahun develop` says so in a line that starts with `Warning:`.
-- **guide** (default `"golden ratio"`) – lines to help you compose: `"none"`, `"center lines"`, `"thirds"`, `"golden ratio"` or `"diagonals"`. Cahun
-  keeps your choice, but does not draw the lines yet. They are never in the image.
-- **spiral** – for the golden ratio only. Leave it out for no spiral, or write
+- **guide** (default `"golden ratio"`) – lines to help you compose: `"none"`, `"center lines"`, `"thirds"`, `"golden ratio"` or `"diagonals"`. See
+  [Guides](projects.md#guides).
+- **spiral** – a [golden spiral](projects.md#guides), for the golden ratio only. Leave it out for no spiral, or write
   `spiral = { quadrant = "lower right", direction = "clockwise", stretched = true }`, which also shows the defaults. A **quadrant** is `"upper left"`,
   `"upper right"`, `"lower left"` or `"lower right"`, and a **direction** is `"clockwise"` or `"counterclockwise"`.
 

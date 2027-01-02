@@ -46,7 +46,7 @@ the steps, but not change them.
 ## Undo
 
 **Undo** (Cmd+Z) takes back your last change, and **Redo** (Shift+Cmd+Z) makes it again. Both are also in the **Edit** menu. Each
-change counts as one: a slider, or a point of a tone curve or a [frame](#compose), moved and let go, a number or ratio entered, a ratio chosen, the photo turned by 90° or with the [protractor](#straightening), a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project),
+change counts as one: a slider, or a point of a tone curve or a [frame](#compose), moved and let go, a number or ratio entered, a ratio or [guide](#guides) chosen, the photo turned by 90° or with the [protractor](#straightening), a gray place picked, a [preset applied](presets.md#applying-a-preset-to-a-project),
 or an edit added, moved, removed, or turned on or off. Cahun selects the step that changes.
 
 - You can go back to how the photo was when you opened it. Once you close it, its earlier changes can no longer be undone.
@@ -84,6 +84,7 @@ back. To see the photo cut to its frame, select another step.
 - **Swap landscape and portrait** – makes a lying frame stand, and a standing one lie.
 - **Straighten** – shows a protractor to [turn the photo](#straightening) with.
 - **90° left** and **90° right** – turn the photo together with its frame.
+- **Guide** – [lines inside the frame](#guides) that help you compose.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
@@ -116,6 +117,31 @@ To level a horizon, put the cross on it at one side of the photo. Then drag from
 - At **Fit**, the photo keeps its size while you turn it, and is fitted into the window again once you let go.
 - When zoomed in, scroll until you see the cross before you turn. The photo cannot be scrolled or zoomed while you turn it.
 - Press **Straighten** again to drag the frame. Selecting another step hides the protractor too. The next time, the cross starts in the middle of the frame.
+
+### Guides
+
+A guide is a set of red lines inside the frame that help you decide what to put where. It moves with the frame, and is never in the exported image.
+You see it only while a compose edit is selected, also while you turn the photo.
+
+**Guide** (default **Golden ratio**) offers:
+
+- **None** – no lines.
+- **Center lines** – one line across the middle and one down, to center something or compare two halves.
+- **Thirds** – two lines each way, which divide the frame into nine equal parts ([rule of thirds](glossary.md#rule-of-thirds)).
+- **Golden ratio** – the same with the lines closer to the middle, at 38.2% and 61.8% of the width and height
+  ([golden ratio](glossary.md#golden-ratio)).
+- **Diagonals** – two lines from corner to corner.
+
+With **Golden ratio**, you can add a [golden spiral](glossary.md#golden-spiral), which leads the eye toward its center:
+
+- **Golden spiral** (default off) – shows the spiral and its settings.
+- **Center** (default **Lower right**) – the part of the frame with the spiral's center: **Upper left**, **Upper right**, **Lower left** or
+  **Lower right**.
+- **Winds inward** (default **Clockwise**) – which way the spiral turns on its way to the center. The other is **Counterclockwise**.
+- **Stretch to fill the frame** (default on) – makes the spiral as wide and high as the frame. Turn it off to keep its true shape, as large as
+  fits. It may then be much smaller one way around than the other.
+
+Cahun remembers the guide you last chose for a photo, even if you remove the compose edit. The next one you add to it starts with that guide.
 
 ## Exposure
 
