@@ -1,7 +1,7 @@
 # ADR-0131 — A save writes only what differs in a copy that is made under a name unlikely to result in a collision
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #114
 - **Architecture:** [Protecting the saved project](../architecture/projects.md#protecting-the-saved-project)
