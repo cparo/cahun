@@ -157,7 +157,9 @@ fn test_finished_adjustment_is_saved_and_drawn() -> Result<(), Box<dyn StdError>
     let picture = finished.picture.clone().ok_or("no picture")?;
     state.handle(Event::ExactMade(id, ticket, Ok(finished)));
     assert!(due(&mut state).is_empty());
-    assert!(matches!(state.content(), Content::Photo(shown, _) if Arc::ptr_eq(&shown, &picture)));
+    assert!(
+        matches!(state.content(), Content::Photo(shown) if Arc::ptr_eq(&shown.pictures[0], &picture))
+    );
     // What the sensor stage warns about was said when the photo was opened.
     assert!(state.warnings().is_empty());
     Ok(())

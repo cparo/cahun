@@ -112,6 +112,11 @@ mod tests {
             (letter("s"), Code::KeyS, command, true),
             // The same key with a Cyrillic layout.
             (letter("я"), Code::KeyZ, command, true),
+            // Those for zooming, some of which could be part of a number.
+            (letter("0"), Code::Digit0, command, true),
+            (letter("1"), Code::Digit1, command, true),
+            (letter("-"), Code::Minus, command, true),
+            (letter("+"), Code::Equal, command | shift, true),
             (letter("z"), Code::KeyZ, Modifiers::empty(), false),
             (letter("1"), Code::Digit1, Modifiers::empty(), false),
             (letter("v"), Code::KeyV, command, false),

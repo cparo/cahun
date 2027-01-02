@@ -44,7 +44,7 @@ cahun DSCF0001.RAF
 
 ## The window
 
-The window shows one photo, as large as it fits, with the same colors that an [exported image](#image-files) would have. To edit a photo,
+The window shows one photo, at first as large as it fits, with the same colors that an [exported image](#image-files) would have. To edit a photo,
 [start a project](projects.md#starting-a-project) for it. Until then, you can only look at it. The raw file is never changed.
 
 ### Opening a photo
@@ -80,6 +80,19 @@ Developing the photo takes about a second on a fast Mac, and longer on others. A
 - **Close Photo** (Cmd+W) – close the photo and keep the window. With no photo open, it is called **Close Window**, and quits Cahun.
 
 Closing the window also quits Cahun, and so does Cmd+Q. Both wait for the project to be saved.
+
+### Zoom menu
+
+The menu's name shows how large the photo is now, such as **Zoom: Fit**. It is there once a photo is open, with or without a project.
+
+- **Fit** (Cmd+0) – the whole photo, as large as it fits, but never enlarged. Each photo opens this way.
+- **50%** – half as wide and high as the photo is.
+- **100%** (Cmd+1) – one pixel of the photo on each pixel of your screen. Judge sharpness and noise here.
+- **200%** and **400%** – each pixel of the photo as a plain square, to look at single pixels.
+- **Zoom In** (Cmd+plus) and **Zoom Out** (Cmd+minus) – go to the next larger or smaller of these.
+
+Zooming keeps what is in the middle of the view in place. To move around a photo that is larger than its area, drag it, or scroll with a
+trackpad or mouse wheel. Pinching a trackpad does not zoom. Zooming and moving around change nothing in the photo.
 
 ## Developing a photo
 

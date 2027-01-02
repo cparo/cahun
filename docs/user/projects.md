@@ -58,7 +58,8 @@ Highlights that show as plain white may still have detail in the raw file, and l
 | **Exposure**, field | -5 – 5 stops | 0 stops | Takes an exact number, such as 0.25. Press Return to apply it, or Escape to drop it. |
 
 While you move a control, Cahun shows a quick version of the photo, which can be a little coarser. When you let go, it is replaced within
-about a second by one that looks as the exported photo will. Fine detail and small bright spots may change slightly then.
+about a second by one that looks as the exported photo will. Fine detail and small bright spots may change slightly then. To see fine detail
+as it will be while you move a control, [zoom](README.md#zoom-menu) to 100%.
 
 The control is for the exposure edit that is selected in [the strip](#the-strip). To change the exposure of a project that has no such edit, add
 one.

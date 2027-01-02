@@ -16,7 +16,6 @@ use editor_core::exposure::Exposure;
 use editor_core::hot_pixels::HotPixelFix;
 use editor_core::noise_reduction::NoiseReduction;
 use editor_core::preview::{KeptImages, KeptStage};
-use editor_core::reduce::fitted_size;
 use editor_core::sensor::SensorValues;
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::state::{State, Step};
@@ -26,8 +25,9 @@ use editor_core::workers::Workers;
 
 use crate::error::MeasureError;
 use crate::picture::Picture;
-use crate::previews::{Job, Previews, Size, Wanted};
+use crate::previews::{Job, Previews, Size, View, Wanted};
 use crate::rendering::{ExactWork, Look, QuickWork};
+use crate::zoom::{Level, Zoom};
 
 /// How long the previews took that follow one setting.
 #[derive(Debug, Clone)]
@@ -176,7 +176,8 @@ fn set_light(look: &mut Look, temperature: f32, tint: f32) -> Result<(), EditErr
 }
 
 /// Measures the previews of a photo that has the starting chain and sharpening, for a photo area of this width and
-/// height in physical pixels. Each is made `runs` times.
+/// height in physical pixels, which shows the middle of the photo at this level. Each is made `runs` times. At 100% and
+/// above there are none with half the width and height.
 ///
 /// # Errors
 ///
@@ -184,6 +185,7 @@ fn set_light(look: &mut Look, temperature: f32, tint: f32) -> Result<(), EditErr
 pub fn time_previews(
     sensor: &Arc<SensorValues>,
     area: (u32, u32),
+    level: Level,
     runs: usize,
 ) -> Result<Vec<PreviewTimes>, MeasureError> {
     let mut look = Look::from(&State::starting(sensor.calibration().highlight_room));
@@ -191,7 +193,7 @@ pub fn time_previews(
     look.chain.edits.push(Edit::new(sharpening));
     SETTINGS
         .iter()
-        .map(|setting| time_setting(setting, sensor, &look, area, runs))
+        .map(|setting| time_setting(setting, sensor, &look, (area, level), runs))
         .collect()
 }
 
@@ -199,7 +201,7 @@ fn time_setting(
     setting: &Setting,
     sensor: &Arc<SensorValues>,
     look: &Look,
-    area: (u32, u32),
+    (area, level): (Size, Level),
     runs: usize,
 ) -> Result<PreviewTimes, MeasureError> {
     // Each movement goes to a place where the control was not yet.
@@ -220,7 +222,7 @@ fn time_setting(
             .ok_or(MeasureError::NoPreview)?
             .map_err(MeasureError::from)
     };
-    let mut window = Measured::open(sensor, next()?, setting.step, area)?;
+    let mut window = Measured::open(sensor, next()?, setting.step, (area, level))?;
     let mut first = None;
     let (mut quick, mut half) = (Vec::new(), Vec::new());
     if setting.moves {
@@ -228,9 +230,11 @@ fn time_setting(
         for _ in 0..runs {
             quick.push(window.quick(next()?, false)?);
         }
-        window.quick(next()?, true)?;
-        for _ in 0..runs.saturating_sub(1) {
-            half.push(window.quick(next()?, true)?);
+        if !level.is_full_size() {
+            window.quick(next()?, true)?;
+            for _ in 0..runs.saturating_sub(1) {
+                half.push(window.quick(next()?, true)?);
+            }
         }
     }
     let exact = (0..runs)
@@ -252,7 +256,8 @@ struct Measured {
     kept: KeptImages,
     previews: Previews<Look, Arc<Picture>>,
     selected: Step,
-    size: Size,
+    view: View,
+    is_full_size: bool,
 }
 
 impl Measured {
@@ -260,7 +265,7 @@ impl Measured {
         sensor: &Arc<SensorValues>,
         look: Look,
         selected: Step,
-        (width, height): (u32, u32),
+        (area, level): (Size, Level),
     ) -> Result<Self, MeasureError> {
         let work = ExactWork {
             sensor: Arc::clone(sensor),
@@ -269,15 +274,20 @@ impl Measured {
             size: None,
         };
         let finished = work.run(&Workers::all())?;
-        let full = (finished.image.width(), finished.image.height());
-        let (width, height) = fitted_size(full, (width as usize, height as usize));
+        let full = (
+            finished.image.width() as u32,
+            finished.image.height() as u32,
+        );
+        let mut zoom = Zoom::default();
+        zoom.zoom_to(level, full, area);
         Ok(Self {
             sensor: Arc::clone(sensor),
             stage: finished.stage,
             kept: KeptImages::default(),
             previews: Previews::new(finished.look),
             selected,
-            size: (width as u32, height as u32),
+            view: zoom.view(full, area).ok_or(MeasureError::NoPreview)?,
+            is_full_size: level.is_full_size(),
         })
     }
 
@@ -287,7 +297,8 @@ impl Measured {
             edits: look.clone(),
             is_moving,
             is_costly: !self.stage.suits(&look.sensor_stage),
-            size: Some(self.size),
+            view: Some(self.view),
+            is_full_size: self.is_full_size,
         };
         self.previews.next(wanted, Instant::now())
     }
@@ -297,17 +308,17 @@ impl Measured {
         let start = Instant::now();
         let jobs = self.next(&look, true);
         let job = jobs.into_iter().find_map(|job| match job {
-            Job::Quick(ticket, size, _) => Some((ticket, size)),
+            Job::Quick(ticket, view, _) => Some((ticket, view)),
             _ => None,
         });
-        let (ticket, size) = job.ok_or(MeasureError::NoPreview)?;
+        let (ticket, view) = job.ok_or(MeasureError::NoPreview)?;
         let work = QuickWork {
             sensor: Arc::clone(&self.sensor),
             stage: Arc::clone(&self.stage),
             kept: std::mem::take(&mut self.kept),
             look,
             selected: self.selected,
-            size,
+            view,
             is_half,
             room: 1_000_000_000,
         };
@@ -369,14 +380,17 @@ mod tests {
 
     #[test]
     fn test_time_previews_covers_every_setting() -> Result<(), Box<dyn Error>> {
-        let times = time_previews(&sensor()?, (6, 6), 2)?;
-        assert_eq!(times.len(), SETTINGS.len());
-        for times in times {
-            let is_switch = times.setting.contains("switch");
-            let quick = if is_switch { 0 } else { 2 };
-            assert_eq!(times.first.is_none(), is_switch);
-            assert_eq!(times.quick.len(), quick, "{}", times.setting);
-            assert_eq!(times.exact.len(), 2, "{}", times.setting);
+        for (level, halves) in [(Level::Fit, 1), (Level::Full, 0)] {
+            let times = time_previews(&sensor()?, (6, 6), level, 2)?;
+            assert_eq!(times.len(), SETTINGS.len());
+            for times in times {
+                let is_switch = times.setting.contains("switch");
+                let (quick, half) = if is_switch { (0, 0) } else { (2, halves) };
+                assert_eq!(times.first.is_none(), is_switch);
+                assert_eq!(times.quick.len(), quick, "{}", times.setting);
+                assert_eq!(times.half.len(), half, "{}", times.setting);
+                assert_eq!(times.exact.len(), 2, "{}", times.setting);
+            }
         }
         Ok(())
     }

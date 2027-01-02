@@ -13,6 +13,7 @@ use crate::photo_view::PhotoView;
 use crate::state::{Content, Error, Event, Menu, OpeningPanel, Question, State};
 use crate::strip_view;
 use crate::typing::ShortcutFilter;
+use crate::zoom::Level;
 
 /// A neutral gray around the photo, so that it does not change how the photo's colors look.
 const SURROUND: Color = Color::from_rgb(0.12, 0.12, 0.12);
@@ -52,7 +53,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let beside = state.opening_panel().map(opening_panel);
     let beside = beside.or_else(|| state.editing().map(controls));
     let window = column![
-        menu_bar(),
+        menu_bar(state),
         save_warning(state),
         warnings(state),
         row![photo_area(state), beside],
@@ -126,19 +127,25 @@ fn question(question: Question) -> Element<'static, Message> {
     opaque(center(panel.style(container::bordered_box)))
 }
 
-/// The names of the menus.
-fn menu_bar() -> Element<'static, Message> {
-    let menu = |name, menu| {
+/// The names of the menus. That for zooming says how large the photo is shown.
+fn menu_bar(state: &State) -> Element<'static, Message> {
+    let menu = |name: String, menu| {
         button(text(name).size(14))
             .style(button::text)
-            .width(MENU_NAME_WIDTH)
             .on_press(Message::State(Event::MenuToggled(menu)))
     };
-    container(row![menu("File", Menu::File), menu("Edit", Menu::Edit)])
-        .width(Fill)
-        .height(MENU_BAR_HEIGHT)
-        .align_y(Center)
-        .into()
+    let named = |name: &str, this| menu(name.to_owned(), this).width(MENU_NAME_WIDTH);
+    let zoom = state.zoom_level();
+    let zoom = zoom.map(|level| menu(format!("Zoom: {}", level.name()), Menu::Zoom));
+    container(row![
+        named("File", Menu::File),
+        named("Edit", Menu::Edit),
+        zoom
+    ])
+    .width(Fill)
+    .height(MENU_BAR_HEIGHT)
+    .align_y(Center)
+    .into()
 }
 
 /// This menu, open. A press anywhere else only closes it.
@@ -146,6 +153,7 @@ fn open_menu(state: &State, menu: Menu) -> Element<'_, Message> {
     let (commands, from_left) = match menu {
         Menu::File => (file_commands(state), 0.0),
         Menu::Edit => (edit_commands(state), MENU_NAME_WIDTH),
+        Menu::Zoom => (zoom_commands(), 2.0 * MENU_NAME_WIDTH),
     };
     let commands = container(opaque(commands))
         .width(220)
@@ -201,6 +209,31 @@ fn edit_commands(state: &State) -> Element<'_, Message> {
     .into()
 }
 
+fn zoom_commands() -> Element<'static, Message> {
+    let level = |level: Level| {
+        let shortcut = match level {
+            Level::Fit => format!("{COMMAND}0"),
+            Level::Full => format!("{COMMAND}1"),
+            _ => String::new(),
+        };
+        command(level.name(), shortcut, Some(Event::ZoomedTo(level)))
+    };
+    let zoom_in = command(
+        "Zoom In",
+        format!("{COMMAND}+"),
+        Some(Event::ZoomStepped(true)),
+    );
+    let zoom_out = command(
+        "Zoom Out",
+        format!("{COMMAND}−"),
+        Some(Event::ZoomStepped(false)),
+    );
+    column(Level::ALL.map(level))
+        .push(zoom_in)
+        .push(zoom_out)
+        .into()
+}
+
 /// A command in a menu, with its shortcut. Without an event, it cannot be chosen now.
 fn command(
     name: &'static str,
@@ -242,10 +275,7 @@ fn photo_area(state: &State) -> Element<'_, Message> {
             center(column![open, hint].spacing(12).align_x(Center)).into()
         }
         Content::Busy(words) => center(text(words)).into(),
-        Content::Photo(picture, size) => shader(PhotoView { picture, size })
-            .width(Fill)
-            .height(Fill)
-            .into(),
+        Content::Photo(photo) => shader(PhotoView(photo)).width(Fill).height(Fill).into(),
     };
     let working = state.is_working().then(working);
     let area = container(stack![content, working, state.error().map(error)])

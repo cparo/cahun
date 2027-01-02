@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use editor_core::part::Part;
 use editor_core::workers::AbandonSwitch;
 
 /// If a quick preview takes longer than this, the next ones have half the width and height.
@@ -13,6 +14,28 @@ const SLOW: Duration = Duration::from_millis(100);
 
 /// A width and height in pixels.
 pub type Size = (u32, u32);
+
+/// What is visible of a photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct View {
+    /// How many pixels the whole photo is to have. Above 100%, these are fewer than it takes on the screen.
+    pub size: Size,
+    /// The part of them that is visible.
+    pub part: Part,
+}
+
+impl View {
+    /// The photo's size as `editor_core` takes it.
+    pub fn photo(&self) -> (usize, usize) {
+        (self.size.0 as usize, self.size.1 as usize)
+    }
+
+    /// Whether everything that `other` shows is visible here too, in pixels of any size.
+    fn holds(&self, other: &Self) -> bool {
+        let part = self.part.resized(self.photo(), other.photo());
+        part.holds(&other.part)
+    }
+}
 
 /// Tells one job from the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -27,20 +50,22 @@ pub struct Wanted<E> {
     pub is_moving: bool,
     /// Whether there is no shortcut for a quick preview of these edits, so that it takes long at any size.
     pub is_costly: bool,
-    /// How large the photo is shown. `None` while there is no room for it.
-    pub size: Option<Size>,
+    /// What is visible of the photo. `None` while there is no room for it.
+    pub view: Option<View>,
+    /// Whether the photo's own pixels are shown, and not fewer. Quick previews are then never made with fewer either.
+    pub is_full_size: bool,
 }
 
 /// Something to calculate.
 #[derive(Debug, Clone)]
 pub enum Job {
-    /// A quick preview of the edits wanted now for this size, or with half its width and height:
+    /// A quick preview of the edits wanted now for this view, or with half its width and height:
     /// [`Previews::quick_ended`].
-    Quick(Ticket, Size, bool),
-    /// The finished image with the edits wanted now, and the exact preview of this size, if there is any room for
-    /// one: [`Previews::exact_ended`]. The switch abandons it.
+    Quick(Ticket, View, bool),
+    /// The finished image with the edits wanted now, and the exact preview of the whole photo in this size, if there is
+    /// any room for one: [`Previews::exact_ended`]. The switch abandons it.
     Exact(Ticket, Option<Size>, AbandonSwitch),
-    /// An exact preview of this size from the finished image that there is already: [`Previews::exact_ended`]. The
+    /// An exact preview of the whole photo in this size from the finished image that there is already: [`Previews::exact_ended`]. The
     /// switch abandons it.
     Reduce(Ticket, Size, AbandonSwitch),
 }
@@ -62,13 +87,14 @@ pub struct Previews<E, P> {
     /// The adjustment under way, or else the last. They are counted.
     adjustment: u64,
     is_moving: bool,
+    is_full_size: bool,
     /// The adjustment in which a quick preview was slow.
     slow: Option<u64>,
     last_ticket: Ticket,
     quick_job: Option<QuickJob>,
     exact_job: Option<ExactJob>,
     /// What the last quick preview, finished image and exact preview were started for. None is tried twice.
-    tried_quick: Option<(u64, Size)>,
+    tried_quick: Option<(u64, View)>,
     tried_finished: Option<u64>,
     tried_exact: Option<(u64, Size)>,
     /// The last pictures, each with its version. The quick one is there only while it is the newer.
@@ -106,6 +132,7 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
             is_costly: false,
             adjustment: 0,
             is_moving: false,
+            is_full_size: false,
             slow: None,
             last_ticket: Ticket::default(),
             quick_job: None,
@@ -125,11 +152,12 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
         }
         self.is_moving = wanted.is_moving;
         self.is_costly = wanted.is_costly;
+        self.is_full_size = wanted.is_full_size;
         if wanted.edits != self.edits {
             self.change(wanted.edits);
         }
-        let quick = wanted.size.and_then(|size| self.next_quick(size, now));
-        let exact = self.next_exact(wanted.size);
+        let quick = wanted.view.and_then(|view| self.next_quick(view, now));
+        let exact = self.next_exact(wanted.view.map(|view| view.size));
         quick.into_iter().chain(exact).collect()
     }
 
@@ -155,20 +183,22 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
     }
 
     /// The quick preview to start now, if one is due and none is running.
-    fn next_quick(&mut self, size: Size, now: Instant) -> Option<Job> {
+    fn next_quick(&mut self, view: View, now: Instant) -> Option<Job> {
         let tried = self.tried_quick;
-        let is_new = tried.is_none_or(|(version, _)| version != self.version);
+        let tried = tried.filter(|(version, _)| *version == self.version);
+        // Moving around the photo can show a part that the last one does not have.
+        let holds = tried.is_some_and(|(_, tried)| tried.holds(&view));
         let is_due = if self.is_moving {
-            tried != Some((self.version, size))
+            !holds || tried.is_some_and(|(_, tried)| tried.size != view.size)
         } else {
             // The last position of a control that was let go. Without a shortcut, the exact preview is as fast.
-            is_new && !self.is_costly
+            !holds && !self.is_costly
         };
         let is_wanted = self.is_from_movement && !self.is_finished();
         if !is_due || !is_wanted || self.quick_job.is_some() {
             return None;
         }
-        self.tried_quick = Some((self.version, size));
+        self.tried_quick = Some((self.version, view));
         let ticket = self.ticket();
         self.quick_job = Some(QuickJob {
             ticket,
@@ -177,8 +207,9 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
             is_costly: self.is_costly,
             started: now,
         });
-        let is_half = self.slow == Some(self.adjustment) && !self.is_costly;
-        Some(Job::Quick(ticket, size, is_half))
+        let is_slow = self.slow == Some(self.adjustment);
+        let is_half = is_slow && !self.is_costly && !self.is_full_size;
+        Some(Job::Quick(ticket, view, is_half))
     }
 
     /// The exact preview to start now, if one is due and none is running.
@@ -250,16 +281,11 @@ impl<E: Clone + PartialEq, P> Previews<E, P> {
         true
     }
 
-    /// The picture to show, perhaps for another size or for earlier edits. `None` until there is one.
-    pub fn picture(&self) -> Option<&P> {
-        let exact = self.exact.as_ref().map(|(_, _, picture)| picture);
-        self.quick.as_ref().map(|(_, picture)| picture).or(exact)
-    }
-
-    /// Every picture that is kept.
+    /// Every picture that is kept, and is to be shown, each over those before it. They can be for another size or for
+    /// earlier edits. The exact one has the whole photo. The quick one is newer, but can have only a part of the photo.
     pub fn pictures(&self) -> impl Iterator<Item = &P> {
         let exact = self.exact.iter().map(|(_, _, picture)| picture);
-        self.quick.iter().map(|(_, picture)| picture).chain(exact)
+        exact.chain(self.quick.iter().map(|(_, picture)| picture))
     }
 
     /// Whether the picture shown stays behind what the user wants for so long that they need a sign of it.
@@ -296,6 +322,12 @@ mod tests {
 
     const SIZE: Size = (300, 200);
 
+    /// The whole photo in this size.
+    fn whole(size: Size) -> View {
+        let part = Part::whole((size.0 as usize, size.1 as usize));
+        View { size, part }
+    }
+
     /// Made-up work on a made-up clock. Edits are numbers, and a picture is words that say what it was made from.
     struct Bench {
         previews: Previews<u32, String>,
@@ -312,7 +344,8 @@ mod tests {
                 edits: 0,
                 is_moving: false,
                 is_costly: false,
-                size: Some(SIZE),
+                view: Some(whole(SIZE)),
+                is_full_size: false,
             };
             let mut bench = Self {
                 previews: Previews::new(0),
@@ -350,7 +383,11 @@ mod tests {
         }
 
         fn resize(&mut self, size: Size) {
-            self.wanted.size = Some(size);
+            self.look_at(whole(size));
+        }
+
+        fn look_at(&mut self, view: View) {
+            self.wanted.view = Some(view);
             self.next();
         }
 
@@ -399,7 +436,10 @@ mod tests {
         }
 
         fn shown(&self) -> &str {
-            self.previews.picture().map_or("nothing", String::as_str)
+            self.previews
+                .pictures()
+                .last()
+                .map_or("nothing", String::as_str)
         }
     }
 
@@ -538,7 +578,8 @@ mod tests {
         assert_eq!(bench.running(), ["reduce 0"]);
         bench.end("reduce");
         let size = |job: &(Job, u32)| match &job.0 {
-            Job::Quick(_, size, _) | Job::Reduce(_, size, _) => Some(*size),
+            Job::Quick(_, view, _) => Some(view.size),
+            Job::Reduce(_, size, _) => Some(*size),
             Job::Exact(_, size, _) => *size,
         };
         assert_eq!(bench.running.first().and_then(size), Some((100, 67)));
@@ -560,7 +601,7 @@ mod tests {
         bench.end("reduce");
         assert_eq!(bench.shown(), "reduce 1");
         // Without any room, edits still give a finished image.
-        bench.wanted.size = None;
+        bench.wanted.view = None;
         bench.drag(2);
         bench.release();
         assert_eq!(bench.running(), ["exact 2"]);
@@ -572,6 +613,80 @@ mod tests {
         bench.resize(SIZE);
         bench.end("reduce");
         assert_eq!(bench.shown(), "reduce 2");
+    }
+
+    /// A photo of 6000 x 4000 pixels at 100%, with the visible part starting at this column.
+    fn zoomed(left: usize) -> View {
+        View {
+            size: (6000, 4000),
+            part: Part {
+                left,
+                top: 1000,
+                width: 300,
+                height: 200,
+            },
+        }
+    }
+
+    #[test]
+    fn test_next_makes_a_quick_preview_of_each_part_that_comes_into_view() {
+        let mut bench = Bench::new();
+        bench.wanted.is_full_size = true;
+        bench.look_at(zoomed(1000));
+        bench.end("reduce");
+        // With every edit in place, moving around needs nothing.
+        bench.look_at(zoomed(1100));
+        assert!(bench.running.is_empty());
+        bench.drag(1);
+        bench.end("quick");
+        // Zoomed in further, the same pixels are still there.
+        let mut closer = zoomed(1150);
+        closer.part.width = 100;
+        bench.look_at(closer);
+        assert!(bench.running.is_empty());
+        bench.look_at(zoomed(1101));
+        assert_eq!(bench.running(), ["quick 1"]);
+        bench.look_at(zoomed(3000));
+        assert_eq!(bench.running(), ["quick 1"]);
+        bench.end("quick");
+        assert_eq!(bench.running(), ["quick 1"]);
+        bench.end("quick");
+        // Also after the control was let go, until the exact preview is there.
+        bench.release();
+        assert_eq!(bench.running(), ["exact 1"]);
+        bench.look_at(zoomed(2000));
+        assert_eq!(bench.running(), ["exact 1", "quick 1"]);
+        bench.end("quick");
+        bench.look_at(whole(SIZE));
+        assert_eq!(bench.running(), ["exact 1", "quick 1"]);
+        // The exact one stays under the quick one, for what that does not have.
+        let pictures: Vec<&String> = bench.previews.pictures().collect();
+        assert_eq!(pictures, ["reduce 0", "quick 1"]);
+        bench.end("exact");
+        bench.end("quick");
+        bench.end("reduce");
+        bench.look_at(zoomed(1000));
+        bench.end("reduce");
+        assert!(bench.running.is_empty());
+        let pictures: Vec<&String> = bench.previews.pictures().collect();
+        assert_eq!(pictures, ["reduce 1"]);
+    }
+
+    #[test]
+    fn test_next_never_halves_the_photo_s_own_pixels() {
+        let mut bench = Bench::new();
+        bench.wanted.is_full_size = true;
+        bench.look_at(zoomed(1000));
+        bench.end("reduce");
+        for edits in 1..4 {
+            bench.drag(edits);
+            bench.wait(500);
+            assert_eq!(bench.end("quick"), format!("quick {edits}"));
+        }
+        // It was slow all the same, so that it is halved once zoomed out.
+        bench.wanted.is_full_size = false;
+        bench.look_at(whole(SIZE));
+        assert_eq!(bench.running(), ["half 3"]);
     }
 
     #[test]

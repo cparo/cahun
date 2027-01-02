@@ -1,7 +1,10 @@
 //! Making an image smaller, to show it in a window.
 
+use std::ops::Range;
+
 use crate::error::Abandoned;
 use crate::image::{ColorSpace, Image, Linear};
+use crate::part::Part;
 use crate::workers::Workers;
 
 /// The width and height of the largest image with the shape of `image` that fits in `room`, both as width and
@@ -31,7 +34,8 @@ pub fn reduce<S: Linear>(
     height: usize,
     workers: &Workers,
 ) -> Result<Image<S>, Abandoned> {
-    reduce_as(image, |pixel| pixel, (width, height), workers)
+    let whole = Part::whole((width, height));
+    reduce_as(image, |pixel| pixel, (width, height), &whole, workers)
 }
 
 /// The image reduced to this width and height, each at least 1 and at most the image's own, by averaging: each pixel
@@ -43,53 +47,71 @@ pub(crate) fn average_as<S: ColorSpace, T: Linear>(
     size: (usize, usize),
     workers: &Workers,
 ) -> Result<Image<T>, Abandoned> {
-    mix(image, to_linear, size, Mix::average, workers)
+    mix(
+        image,
+        to_linear,
+        size,
+        &Part::whole(size),
+        Mix::average,
+        workers,
+    )
 }
 
-/// [`reduce`] for an image that `to_linear` first brings into a color space whose light can be mixed, a row at
-/// a time.
+/// This part of the image that [`reduce`] gives, with exactly the same pixels, without calculating the rest. `to_linear`
+/// first brings the image into a color space whose light can be mixed, a row at a time.
 pub(crate) fn reduce_as<S: ColorSpace, T: Linear>(
     image: &Image<S>,
     to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
     size: (usize, usize),
+    part: &Part,
     workers: &Workers,
 ) -> Result<Image<T>, Abandoned> {
-    mix(image, to_linear, size, Mix::new, workers)
+    mix(image, to_linear, size, part, Mix::new, workers)
 }
 
-/// The image reduced with the mixes that `mix_for` gives, as [`Mix::new`] does.
+/// This part of the image reduced with the mixes that `mix_for` gives, as [`Mix::new`] does.
 fn mix<S: ColorSpace, T: Linear>(
     image: &Image<S>,
     to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
     (width, height): (usize, usize),
+    part: &Part,
     mix_for: fn(usize, usize, usize) -> Mix,
     workers: &Workers,
 ) -> Result<Image<T>, Abandoned> {
     let width = width.clamp(1, image.width());
     let height = height.clamp(1, image.height());
-    let columns: Vec<Mix> = (0..width)
+    let whole = Part::whole((width, height));
+    let part = part.overlap(&whole).unwrap_or(whole);
+    let columns: Vec<Mix> = (part.left..part.right())
         .map(|at| mix_for(at, width, image.width()))
         .collect();
-    let mut narrowed = vec![[0.0; 3]; width * image.height()];
-    workers.share_rows(&mut narrowed, width, |first, rows| {
-        let whole = image.pixels()[first * image.width()..].chunks_exact(image.width());
-        let mut row = vec![[0.0; 3]; image.width()];
-        for (sums, whole) in rows.chunks_exact_mut(width).zip(whole) {
-            for (linear, pixel) in row.iter_mut().zip(whole) {
+    let rows: Vec<Mix> = (part.top..part.bottom())
+        .map(|at| mix_for(at, height, image.height()))
+        .collect();
+    // Only these rows and columns of the image count.
+    let (used_rows, used_columns) = (used(&rows), used(&columns));
+    let mut narrowed = vec![[0.0; 3]; part.width * used_rows.len()];
+    workers.share_rows(&mut narrowed, part.width, |first, rows| {
+        let whole =
+            image.pixels()[(used_rows.start + first) * image.width()..].chunks_exact(image.width());
+        let mut row = vec![[0.0; 3]; used_columns.len()];
+        for (sums, whole) in rows.chunks_exact_mut(part.width).zip(whole) {
+            for (linear, pixel) in row.iter_mut().zip(&whole[used_columns.start..]) {
                 *linear = to_linear(*pixel);
             }
             for (sum, mix) in sums.iter_mut().zip(&columns) {
-                for (pixel, weight) in row[mix.first..].iter().zip(&mix.weights) {
+                let pixels = &row[mix.first - used_columns.start..];
+                for (pixel, weight) in pixels.iter().zip(&mix.weights) {
                     add(sum, pixel, *weight);
                 }
             }
         }
     })?;
-    let mut pixels = vec![[0.0; 3]; width * height];
-    workers.share_rows(&mut pixels, width, |first, rows| {
-        for (at, sums) in (first..).zip(rows.chunks_exact_mut(width)) {
-            let mix = mix_for(at, height, image.height());
-            let rows = narrowed[mix.first * width..].chunks_exact(width);
+    let mut pixels = vec![[0.0; 3]; part.width * part.height];
+    workers.share_rows(&mut pixels, part.width, |first, sums| {
+        for (sums, mix) in sums.chunks_exact_mut(part.width).zip(&rows[first..]) {
+            let first = mix.first - used_rows.start;
+            let rows = narrowed[first * part.width..].chunks_exact(part.width);
             for (row, weight) in rows.zip(&mix.weights) {
                 for (sum, pixel) in sums.iter_mut().zip(row) {
                     add(sum, pixel, *weight);
@@ -97,7 +119,14 @@ fn mix<S: ColorSpace, T: Linear>(
             }
         }
     })?;
-    Ok(Image::from_complete_rows(width, pixels))
+    Ok(Image::from_complete_rows(part.width, pixels))
+}
+
+/// The pixels of a line that these mixes, which are in order, take anything from.
+fn used(mixes: &[Mix]) -> Range<usize> {
+    let start = mixes.first().map_or(0, |mix| mix.first);
+    let end = mixes.last().map_or(0, |mix| mix.first + mix.weights.len());
+    start..end
 }
 
 /// Adds this share of a pixel to a sum.
@@ -224,6 +253,31 @@ mod tests {
         let turned = Image::<LinearSrgb>::new(1, whole.pixels().to_vec()).ok_or("none")?;
         let one: Image<LinearSrgb> = average_as(&turned, |pixel| pixel, (1, 1), &Workers::all())?;
         assert!((one.pixels()[0][0] - 19.0 / 5.0).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn test_reduce_as_of_a_part_equals_that_part_of_the_whole() -> Result<(), Box<dyn Error>> {
+        let workers = Workers::all();
+        let pixels = (0..83 * 57)
+            .map(|at| [(at * 7919 % 1009) as f32 / 1009.0, at as f32, 0.1])
+            .collect();
+        let image = Image::<LinearSrgb>::new(83, pixels).ok_or("no image")?;
+        for size in [(83, 57), (42, 29), (41, 28), (17, 50), (1, 1)] {
+            let whole = reduce(&image, size.0, size.1, &workers)?;
+            let (right, bottom) = (size.0 - 1, size.1 - 1);
+            let middle = (right / 2, bottom / 2);
+            // Each corner, each border and the middle.
+            for left in [0, middle.0, right] {
+                for top in [0, middle.1, bottom] {
+                    let one = Part::whole((1, 1));
+                    let part = Part { left, top, ..one }.widened(5, size);
+                    let found: Image<LinearSrgb> =
+                        reduce_as(&image, |pixel| pixel, size, &part, &workers)?;
+                    assert_eq!(found, whole.part(&part, &workers)?, "{size:?}, {part:?}");
+                }
+            }
+        }
         Ok(())
     }
 

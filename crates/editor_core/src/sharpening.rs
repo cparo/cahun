@@ -19,6 +19,12 @@ use crate::workers::{ROWS, Workers};
 /// Patent condition (ADR-0090): these are fixed numbers, the same for every photo.
 const SCALE_FACTORS: [f32; 5] = [1.0, 0.224, 0.096, 0.045, 0.022];
 
+/// How far apart the pixels are that make up each scale at full size, finest first.
+const STEPS: [usize; SCALE_FACTORS.len()] = [1, 2, 4, 8, 16];
+
+/// How many steps the smoothing of a scale reaches, to each side.
+const REACH: usize = 2;
+
 /// How quickly the strength falls away from the detail size, in scales.
 const SPREAD: f32 = 0.8;
 
@@ -128,6 +134,13 @@ impl Sharpening {
         image.map_with(&added, workers, change)
     }
 
+    /// How far this edit looks ([`EditKind::margin`](crate::edit::EditKind::margin)). Each scale is smoothed from the
+    /// one before, so what they reach adds up.
+    pub(crate) fn margin(reduction: f32) -> usize {
+        let steps = STEPS.map(|step| reduced_step(step, reduction));
+        steps.into_iter().flatten().map(|step| REACH * step).sum()
+    }
+
     /// How much lightness to add to each pixel.
     ///
     /// Patent condition (ADR-0090): this reads the one image it is given. An image reduced for the quick
@@ -148,7 +161,7 @@ impl Sharpening {
         })?;
         let mut smoother = vec![0.0; smoothed.len()];
         let mut added = vec![0.0; smoothed.len()];
-        let steps = [1, 2, 4, 8, 16].map(|step| reduced_step(step, reduction));
+        let steps = STEPS.map(|step| reduced_step(step, reduction));
         for (scale, step) in self.scales().iter().zip(steps) {
             let Some(step) = step else { continue };
             let smoothing = Smoothing {
@@ -255,7 +268,7 @@ struct Smoothing<'a> {
 impl Smoothing<'_> {
     /// Space for a row, with what the kernel reaches on either side.
     fn padded_row(&self) -> Vec<f32> {
-        vec![0.0; self.width + 4 * self.step]
+        vec![0.0; self.width + 2 * REACH * self.step]
     }
 
     /// Smooths one row into `output`. What `padded` holds before does not matter.
@@ -265,7 +278,7 @@ impl Smoothing<'_> {
             width,
             step,
         } = *self;
-        let edge = 2 * step;
+        let edge = REACH * step;
         let height = values.len() / width;
         let rows = [0, step, edge, 3 * step, 4 * step]
             .map(|offset| &values[mirrored(row + offset, edge, height) * width..][..width]);
@@ -529,7 +542,7 @@ mod tests {
 
     #[test]
     fn test_reduced_step_leaves_out_what_is_too_fine_and_keeps_scales_apart() {
-        let steps = |reduction| [1, 2, 4, 8, 16].map(|step| reduced_step(step, reduction));
+        let steps = |reduction| STEPS.map(|step| reduced_step(step, reduction));
         assert_eq!(steps(1.0), [1, 2, 4, 8, 16].map(Some));
         assert_eq!(steps(2.0), [None, Some(1), Some(2), Some(4), Some(8)]);
         assert_eq!(steps(2.5), [None, Some(1), Some(2), Some(3), Some(6)]);
@@ -539,6 +552,28 @@ mod tests {
             assert!(kept.windows(2).all(|pair| pair[0] < pair[1]), "{reduction}");
             assert!(kept.first().is_none_or(|step| *step > 0), "{reduction}");
         }
+    }
+
+    #[test]
+    fn test_margin_is_as_far_as_the_edit_looks() -> Result<(), Box<dyn Error>> {
+        assert_eq!(Sharpening::margin(1.0), 62);
+        assert_eq!(Sharpening::margin(2.0), 30);
+        assert_eq!(Sharpening::margin(100.0), 0);
+        let sharpening = Sharpening::new(1, STRONG)?;
+        for reduction in [1.0, 2.0, 2.5] {
+            let margin = Sharpening::margin(reduction);
+            // A dot strong enough to be seen as far as the smoothing of the coarsest scale reaches.
+            let dot = image([2 * margin + 21, 1], |_, column| {
+                [if column == margin + 10 { 1e9 } else { 0.0 }, 0.0, 0.0]
+            })?;
+            let changed = sharpening.apply(dot, reduction, &Workers::all())?;
+            let changed = changed.pixels().iter().map(|pixel| pixel[0] != 0.0);
+            let changed: Vec<bool> = changed.collect();
+            let first = changed.iter().position(|changed| *changed);
+            let last = changed.iter().rposition(|changed| *changed);
+            assert_eq!((first, last), (Some(10), Some(2 * margin + 10)));
+        }
+        Ok(())
     }
 
     #[test]

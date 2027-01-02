@@ -4,6 +4,7 @@
 use std::marker::PhantomData;
 
 use crate::error::Abandoned;
+use crate::part::Part;
 use crate::sensor::Turn;
 use crate::workers::Workers;
 
@@ -112,6 +113,17 @@ impl<S: ColorSpace> Image<S> {
             run.copy_from_slice(&self.pixels[first..][..run.len()]);
         })?;
         Ok(Self::from_complete_rows(self.width, pixels))
+    }
+
+    /// A copy of this part of the image, which must lie in it.
+    pub(crate) fn part(&self, part: &Part, workers: &Workers) -> Result<Self, Abandoned> {
+        let mut pixels = vec![[0.0; 3]; part.width * part.height];
+        workers.share_rows(&mut pixels, part.width, |first, rows| {
+            for (row, pixels) in (part.top + first..).zip(rows.chunks_exact_mut(part.width)) {
+                pixels.copy_from_slice(&self.pixels[row * self.width + part.left..][..part.width]);
+            }
+        })?;
+        Ok(Self::from_complete_rows(part.width, pixels))
     }
 
     /// The image with `change` applied to every pixel, which gives values in the color space `T`.

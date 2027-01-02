@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use iced::event::Status;
-use iced::keyboard::key::Named;
+use iced::keyboard::key::{Code, Named, Physical};
 use iced::keyboard::{self, Key, Modifiers};
 use iced::{Element, Size, Subscription, Task, Theme, window};
 
@@ -17,6 +17,7 @@ use crate::system::{Request, Requests, System};
 use crate::typing::{is_typing, meant};
 use crate::view::view;
 use crate::work;
+use crate::zoom::Level;
 
 /// Something for the window to act on.
 #[derive(Debug, Clone)]
@@ -193,13 +194,21 @@ fn shortcut(event: &keyboard::Event) -> Option<Event> {
     if *key == Key::Named(Named::Escape) && modifiers.is_empty() {
         return Some(Event::Escaped);
     }
-    if *modifiers != Modifiers::COMMAND {
+    let sign = key.to_latin(*physical_key)?;
+    // On many keyboards, plus needs Shift. Without it, the key gives an equals sign.
+    let is_shifted_plus = sign == '+' && *modifiers == Modifiers::COMMAND | Modifiers::SHIFT;
+    if *modifiers != Modifiers::COMMAND && !is_shifted_plus {
         return None;
     }
-    match key.to_latin(*physical_key)? {
-        'o' => Some(Event::ChooseFile),
-        's' => Some(Event::Save),
-        'w' => Some(Event::Close),
+    match (sign, *physical_key) {
+        ('o', _) => Some(Event::ChooseFile),
+        ('s', _) => Some(Event::Save),
+        ('w', _) => Some(Event::Close),
+        ('+' | '=', _) => Some(Event::ZoomStepped(true)),
+        ('-', _) => Some(Event::ZoomStepped(false)),
+        // On some keyboards, such as French ones, digits need Shift. Their keys count all the same.
+        ('0', _) | (_, Physical::Code(Code::Digit0)) => Some(Event::ZoomedTo(Level::Fit)),
+        ('1', _) | (_, Physical::Code(Code::Digit1)) => Some(Event::ZoomedTo(Level::Full)),
         _ => None,
     }
 }
@@ -233,8 +242,6 @@ fn edit_shortcut(event: &keyboard::Event) -> Option<Event> {
 
 #[cfg(test)]
 mod tests {
-    use iced::keyboard::key::{Code, Physical};
-
     use super::*;
 
     /// The key pressed with these modifiers.
@@ -332,6 +339,45 @@ mod tests {
             ));
             assert!(delete(command, false).is_none());
             assert!(delete(Modifiers::empty(), true).is_none());
+        }
+    }
+
+    #[test]
+    fn test_shortcut_zooms() {
+        let (command, shift) = (Modifiers::COMMAND, Modifiers::SHIFT);
+        let sign = |text: &str, code, modifiers| {
+            shortcut(&press(Key::Character(text.into()), code, modifiers, false))
+        };
+        for (text, code) in [
+            ("0", Code::Digit0),
+            ("0", Code::Numpad0),
+            ("à", Code::Digit0),
+        ] {
+            let event = sign(text, code, command);
+            assert!(matches!(event, Some(Event::ZoomedTo(Level::Fit))), "{text}");
+        }
+        for (text, code) in [("1", Code::Digit1), ("&", Code::Digit1)] {
+            let event = sign(text, code, command);
+            assert!(
+                matches!(event, Some(Event::ZoomedTo(Level::Full))),
+                "{text}"
+            );
+        }
+        // American keyboards without and with Shift, a German one, and the number pad.
+        for (text, code, modifiers) in [
+            ("=", Code::Equal, command),
+            ("+", Code::Equal, command | shift),
+            ("+", Code::BracketRight, command),
+            ("+", Code::NumpadAdd, command),
+        ] {
+            let event = sign(text, code, modifiers);
+            assert!(matches!(event, Some(Event::ZoomStepped(true))), "{text}");
+        }
+        let minus = sign("-", Code::Minus, command);
+        assert!(matches!(minus, Some(Event::ZoomStepped(false))));
+        for (text, code) in [("0", Code::Digit0), ("+", Code::Equal), ("-", Code::Minus)] {
+            assert!(sign(text, code, Modifiers::empty()).is_none());
+            assert!(sign(text, code, command | Modifiers::ALT).is_none());
         }
     }
 

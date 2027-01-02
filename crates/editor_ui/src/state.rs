@@ -7,7 +7,6 @@ use std::time::Instant;
 
 use editor_core::image::{Image, LinearSrgb};
 use editor_core::preview::{KeptImages, KeptStage};
-use editor_core::reduce::fitted_size;
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State as PhotoState, Step};
 use editor_core::workers::AbandonSwitch;
@@ -19,9 +18,7 @@ use crate::picture::Picture;
 use crate::previews::{Job, Previews, Size, Ticket, Wanted};
 use crate::rendering::{ExactWork, Finished, Look, QuickDone, QuickWork, StepPictures};
 use crate::strip::{Scroll, Strip, StripStep, step_at};
-
-/// The widest and highest picture that every graphics processor iced accepts can hold.
-const MAX_PICTURE_SIDE: u32 = 8192;
+use crate::zoom::{Level, Zoom, physical_room};
 
 /// The most memory that everything kept for an open photo may take, in bytes: 2 GB.
 const MAX_KEPT: usize = 2_000_000_000;
@@ -37,6 +34,8 @@ pub enum Menu {
     File,
     /// What to do with the edits.
     Edit,
+    /// How large to show the photo.
+    Zoom,
 }
 
 /// Something that happened.
@@ -122,6 +121,14 @@ pub enum Event {
     CloseWithoutSaving,
     /// The user wants none of the ways to go on that were offered.
     QuestionCancelled,
+    /// The user wants to see the photo at this level.
+    ZoomedTo(Level),
+    /// The user wants to see it at the next larger level, or else the next smaller one.
+    ZoomStepped(bool),
+    /// The photo is to move this far to the right and down, in logical pixels.
+    PhotoDragged(f32, f32),
+    /// The same in physical pixels.
+    PhotoScrolled(f32, f32),
     /// The area for the photo has this width and height, in logical pixels.
     Room(f32, f32),
     /// A logical pixel is now this many physical pixels wide.
@@ -224,6 +231,8 @@ struct Photo {
     sensor: Arc<SensorValues>,
     /// Empty until the photo is developed.
     developed: Option<Developed>,
+    /// How large it is shown, and which part of it.
+    zoom: Zoom,
 }
 
 /// What is kept of a photo once it is developed.
@@ -315,8 +324,21 @@ pub enum Content {
     Empty,
     /// Words that say what is going on.
     Busy(String),
-    /// The photo, and how wide and high to draw it in physical pixels.
-    Photo(Arc<Picture>, (u32, u32)),
+    /// The photo.
+    Photo(ShownPhoto),
+}
+
+/// How to draw the photo.
+#[derive(Debug, Clone)]
+pub struct ShownPhoto {
+    /// The pictures of it, each over those before it. The last can have only a part of it.
+    pub pictures: Vec<Arc<Picture>>,
+    /// The width and height of the full-size photo.
+    pub full: Size,
+    /// How large it is shown, and which part of it.
+    pub zoom: Zoom,
+    /// Whether some of it is out of view.
+    pub can_move: bool,
 }
 
 impl State {
@@ -574,6 +596,21 @@ impl State {
                 }
             }
             Event::QuestionCancelled => self.cancel_question(),
+            Event::ZoomedTo(level) => {
+                self.menu = None;
+                self.zoom(|zoom, full, room| zoom.zoom_to(level, full, room))?;
+            }
+            Event::ZoomStepped(is_in) => {
+                self.menu = None;
+                self.zoom(|zoom, full, room| zoom.step(is_in, full, room))?;
+            }
+            Event::PhotoDragged(right, down) => {
+                let moved = (right * self.scale, down * self.scale);
+                self.zoom(|zoom, full, room| zoom.move_by(moved, full, room))?;
+            }
+            Event::PhotoScrolled(right, down) => {
+                self.zoom(|zoom, full, room| zoom.move_by((right, down), full, room))?;
+            }
             Event::Room(width, height) => self.room = (width, height),
             Event::Scale(scale) => self.scale = scale,
             Event::ErrorDismissed => self.error = None,
@@ -588,7 +625,7 @@ impl State {
     /// The work that is due now besides what [`handle`](Self::handle) gave: saving the project, and previews of its
     /// latest edits. To be called after each event, with the time.
     pub fn due(&mut self, now: Instant) -> Vec<Action> {
-        let room = self.physical_room();
+        let room = physical_room(self.room, self.scale);
         let scroll = self.scroll.take_wanted().map(Action::ScrollStrip);
         let Some(photo) = &mut self.photo else {
             return Vec::new();
@@ -628,6 +665,15 @@ impl State {
         change(editing);
         let (step, edits) = (editing.selected(), editing.state().chain.edits.len());
         self.scroll.show(step, edits);
+        Some(())
+    }
+
+    /// Changes what is visible of the photo, given its full size and that of its area. `None` before it is developed.
+    fn zoom(&mut self, change: impl FnOnce(&mut Zoom, Size, Size)) -> Option<()> {
+        let room = physical_room(self.room, self.scale);
+        let photo = self.photo.as_mut()?;
+        let full = photo.developed.as_ref()?.full();
+        change(&mut photo.zoom, full, room);
         Some(())
     }
 
@@ -792,6 +838,7 @@ impl State {
             file,
             sensor: opened.sensor,
             developed: None,
+            zoom: Zoom::default(),
         });
         Action::Develop(id, work)
     }
@@ -821,13 +868,6 @@ impl State {
         Action::Read(self.last_id, path)
     }
 
-    /// The width and height available to the photo, in physical pixels.
-    fn physical_room(&self) -> (u32, u32) {
-        // Only whole pixels count. The small addition makes up for rounding in the area's logical size.
-        let physical = |side: f32| ((side * self.scale + 0.01) as u32).min(MAX_PICTURE_SIDE);
-        (physical(self.room.0), physical(self.room.1))
-    }
-
     /// What to show in the middle of the window.
     pub fn content(&self) -> Content {
         let Some(photo) = &self.photo else {
@@ -836,18 +876,27 @@ impl State {
                 None => Content::Empty,
             };
         };
-        match photo
-            .developed
-            .as_ref()
-            .and_then(|developed| developed.previews.picture())
-        {
-            Some(picture) => {
-                let size = photo.size(self.physical_room());
-                let size = size.unwrap_or(picture.size());
-                Content::Photo(Arc::clone(picture), size)
-            }
-            None => Content::Busy(format!("Developing {}…", photo.name)),
-        }
+        let shown = photo.developed.as_ref().and_then(|developed| {
+            let pictures: Vec<_> = developed.previews.pictures().cloned().collect();
+            let (full, zoom) = (developed.full(), photo.zoom);
+            let can_move = zoom.can_move(full, physical_room(self.room, self.scale));
+            (!pictures.is_empty()).then_some(ShownPhoto {
+                pictures,
+                full,
+                zoom,
+                can_move,
+            })
+        });
+        shown.map_or_else(
+            || Content::Busy(format!("Developing {}…", photo.name)),
+            Content::Photo,
+        )
+    }
+
+    /// How large the photo is shown. `None` until there is one to zoom.
+    pub fn zoom_level(&self) -> Option<Level> {
+        let photo = self.photo.as_ref()?;
+        photo.developed.as_ref().map(|_| photo.zoom.level())
     }
 
     /// Whether the photo shown stays behind its edits for so long that the user needs a sign of it.
@@ -999,18 +1048,8 @@ impl Photo {
         }
     }
 
-    /// The width and height to show the photo with in an area of this size, both in physical pixels. `None`
-    /// until it is developed.
-    fn size(&self, room: Size) -> Option<Size> {
-        let image = &self.developed.as_ref()?.finished;
-        let room = (room.0 as usize, room.1 as usize);
-        let (width, height) = fitted_size((image.width(), image.height()), room);
-        Some((width as u32, height as u32))
-    }
-
     /// The previews to make now for an area of this size, in physical pixels.
     fn next_previews(&mut self, room: Size, now: Instant) -> Vec<Action> {
-        let size = self.size(room).filter(|_| room.0 > 0 && room.1 > 0);
         let Some(developed) = &mut self.developed else {
             return Vec::new();
         };
@@ -1024,7 +1063,8 @@ impl Photo {
             edits: look.clone(),
             is_moving,
             is_costly: !developed.stage.suits(&look.sensor_stage),
-            size,
+            view: self.zoom.view(developed.full(), room),
+            is_full_size: self.zoom.level().is_full_size(),
         };
         let jobs = developed.previews.next(wanted, now);
         let for_reduced = developed.room_for_reduced(&self.sensor, MAX_KEPT);
@@ -1032,14 +1072,14 @@ impl Photo {
             kept.limit_to(for_reduced);
         }
         let actions = jobs.into_iter().map(|job| match job {
-            Job::Quick(ticket, size, is_half) => {
+            Job::Quick(ticket, view, is_half) => {
                 let work = QuickWork {
                     sensor: Arc::clone(&self.sensor),
                     stage: Arc::clone(&developed.stage),
                     kept: developed.kept.take().unwrap_or_default(),
                     look: look.clone(),
                     selected,
-                    size,
+                    view,
                     is_half,
                     room: for_reduced,
                 };
@@ -1064,6 +1104,11 @@ impl Photo {
 }
 
 impl Developed {
+    /// The width and height of the full-size photo.
+    fn full(&self) -> Size {
+        (self.finished.width() as u32, self.finished.height() as u32)
+    }
+
     /// Keeps this of the sensor stage from now on, and gives what there is to tell the user that the last did not.
     fn take_stage(&mut self, stage: Arc<KeptStage>) -> Vec<String> {
         let last = std::mem::replace(&mut self.stage, stage);
@@ -1271,7 +1316,11 @@ pub(crate) mod tests {
     /// The size of the picture shown, and the size it is drawn at.
     fn shown(state: &State) -> Option<[(u32, u32); 2]> {
         match state.content() {
-            Content::Photo(picture, size) => Some([picture.size(), size]),
+            Content::Photo(photo) => {
+                let room = physical_room(state.room, state.scale);
+                let size = photo.zoom.place(photo.full, room).size;
+                photo.pictures.last().map(|picture| [picture.size(), size])
+            }
             _ => None,
         }
     }
@@ -1531,4 +1580,5 @@ pub(crate) mod tests {
     mod previews;
     mod projects;
     mod strip;
+    mod zoom;
 }

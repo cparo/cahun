@@ -8,6 +8,7 @@
 //! - `kinds`: what each kind of edit is called, and which can be added.
 //! - `strip`: where the steps are in the strip under the photo, and what the pointer does to them.
 //! - `previews`: which preview to calculate next, and which to show.
+//! - `zoom`: how large the photo is shown, and where it is in its area.
 //! - `view`: what it looks like.
 //! - `controls`: the controls of the selected step, beside the photo.
 //! - `strip_view`: what the strip looks like.
@@ -16,7 +17,8 @@
 //! - `work`: what takes too long for the window's thread.
 //! - `rendering`: calculating the previews.
 //! - `preview_times`: measuring how soon the previews follow each control.
-//! - `photo_view`: draws the photo with the graphics processor.
+//! - `photo_view`: draws the photo with the graphics processor, and moves it with the pointer.
+//! - `photo_texture`: sends the visible part of it there.
 //! - `step_picture`: draws the strip's pictures with it.
 //! - `picture`: the photo as the graphics processor gets it.
 //! - `files`: what the window needs to reach files.
@@ -32,6 +34,7 @@ mod error;
 mod files;
 mod history;
 mod kinds;
+mod photo_texture;
 mod photo_view;
 mod picture;
 mod preview_times;
@@ -46,9 +49,11 @@ mod typing;
 mod unseen;
 mod view;
 mod work;
+mod zoom;
 
 pub use app::run;
 pub use error::{MeasureError, WindowError};
 pub use files::{Choice, Files, Opened, Project, RawPhoto, SaveError, Source, StartError};
 pub use preview_times::{PreviewTimes, time_previews};
 pub use system::{Request, Requests, System};
+pub use zoom::Level;
