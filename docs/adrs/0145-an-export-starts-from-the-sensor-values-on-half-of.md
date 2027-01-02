@@ -1,7 +1,7 @@
 # ADR-0145 — An export starts from the sensor values on half of the cores
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-02
 - **Issue:** #121
 - **Architecture:** [Exporting from the window](../architecture/export.md#exporting-from-the-window)

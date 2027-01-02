@@ -1,7 +1,7 @@
 # ADR-0146 — A failed export stops closing and quitting
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-02
 - **Issue:** #121
 - **Architecture:** [Closing and quitting](../architecture/window.md#closing-and-quitting)
