@@ -1,7 +1,7 @@
 # ADR-0138 — The whole photo is kept as shown and only its visible part is on the graphics processor
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #116
 - **Architecture:** [Zoom](../architecture/preview.md#zoom)
