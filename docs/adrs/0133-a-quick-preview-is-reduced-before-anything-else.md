@@ -1,7 +1,7 @@
 # ADR-0133 — A quick preview is reduced before anything else and sharpening's scales are matched to it
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #115
 - **Architecture:** [Shortcuts in the quick preview](../architecture/preview.md#shortcuts-in-the-quick-preview)
