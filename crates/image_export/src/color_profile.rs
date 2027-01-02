@@ -176,6 +176,7 @@ mod tests {
 
     use editor_core::color::encode_srgb;
     use editor_core::image::{Image, LinearSrgb};
+    use editor_core::workers::Workers;
 
     use super::*;
 
@@ -294,7 +295,11 @@ mod tests {
         let linear = [0.0, 0.001, 0.003, 0.0032, 0.01, 0.18, 0.5, 1.0];
         let pixels = linear.map(|value| [value; 3]).to_vec();
         let image: Image<LinearSrgb> = Image::new(1, pixels).ok_or("no image")?;
-        for (pixel, expected) in encode_srgb(image).pixels().iter().zip(linear) {
+        for (pixel, expected) in encode_srgb(image, &Workers::all())?
+            .pixels()
+            .iter()
+            .zip(linear)
+        {
             let x = f64::from(pixel[0]);
             let light = if x >= d { (a * x + b).powf(g) } else { c * x };
             let expected = f64::from(expected);

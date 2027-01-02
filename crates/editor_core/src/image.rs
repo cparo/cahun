@@ -3,7 +3,9 @@
 
 use std::marker::PhantomData;
 
+use crate::error::Abandoned;
 use crate::sensor::Turn;
+use crate::workers::Workers;
 
 /// A color space that an [`Image`] can be in, which says what its three numbers mean.
 pub trait ColorSpace {}
@@ -93,11 +95,17 @@ impl<S: ColorSpace> Image<S> {
     }
 
     /// The image with `change` applied to every pixel, which gives values in the color space `T`.
-    pub(crate) fn map<T: ColorSpace>(mut self, change: impl Fn([f32; 3]) -> [f32; 3]) -> Image<T> {
-        for pixel in &mut self.pixels {
-            *pixel = change(*pixel);
-        }
-        Image::from_complete_rows(self.width, self.pixels)
+    pub(crate) fn map<T: ColorSpace>(
+        mut self,
+        workers: &Workers,
+        change: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+    ) -> Result<Image<T>, Abandoned> {
+        workers.share_runs(&mut self.pixels, |_, pixels| {
+            for pixel in pixels {
+                *pixel = change(*pixel);
+            }
+        })?;
+        Ok(Image::from_complete_rows(self.width, self.pixels))
     }
 
     /// The image with `change` applied to every pixel and the number for it in `numbers`, which has one for
@@ -105,37 +113,40 @@ impl<S: ColorSpace> Image<S> {
     pub(crate) fn map_with(
         mut self,
         numbers: &[f32],
-        change: impl Fn([f32; 3], f32) -> [f32; 3],
-    ) -> Self {
-        for (pixel, number) in self.pixels.iter_mut().zip(numbers) {
-            *pixel = change(*pixel, *number);
-        }
-        self
+        workers: &Workers,
+        change: impl Fn([f32; 3], f32) -> [f32; 3] + Sync,
+    ) -> Result<Self, Abandoned> {
+        workers.share_runs(&mut self.pixels, |first, pixels| {
+            for (pixel, number) in pixels.iter_mut().zip(&numbers[first..]) {
+                *pixel = change(*pixel, *number);
+            }
+        })?;
+        Ok(self)
     }
 
     /// The image turned by this much. Pixels move without changing.
-    pub(crate) fn turned(mut self, turn: Turn) -> Self {
+    pub(crate) fn turned(self, turn: Turn, workers: &Workers) -> Result<Self, Abandoned> {
         let (width, height) = (self.width, self.height());
-        // Goes through the new image row by row, taking each pixel from its old row and column.
-        let quarter = |from: &dyn Fn(usize, usize) -> (usize, usize)| {
-            let mut pixels = Vec::with_capacity(self.pixels.len());
-            for row in 0..width {
-                pixels.extend((0..height).map(|column| {
-                    let (old_row, old_column) = from(row, column);
-                    self.pixels[old_row * width + old_column]
-                }));
-            }
-            Self::from_complete_rows(height, pixels)
+        let new_width = match turn {
+            Turn::None => return Ok(self),
+            Turn::Half => width,
+            Turn::Clockwise | Turn::Counterclockwise => height,
         };
-        match turn {
-            Turn::None => self,
-            Turn::Clockwise => quarter(&|row, column| (height - 1 - column, row)),
-            Turn::Half => {
-                self.pixels.reverse();
-                self
+        let mut pixels = vec![[0.0; 3]; self.pixels.len()];
+        workers.share_rows(&mut pixels, new_width, |first, rows| {
+            for (row, pixels) in (first..).zip(rows.chunks_exact_mut(new_width)) {
+                for (column, pixel) in pixels.iter_mut().enumerate() {
+                    let (old_row, old_column) = match turn {
+                        Turn::None => (row, column),
+                        Turn::Clockwise => (height - 1 - column, row),
+                        Turn::Half => (height - 1 - row, width - 1 - column),
+                        Turn::Counterclockwise => (column, width - 1 - row),
+                    };
+                    *pixel = self.pixels[old_row * width + old_column];
+                }
             }
-            Turn::Counterclockwise => quarter(&|row, column| (column, width - 1 - row)),
-        }
+        })?;
+        Ok(Self::from_complete_rows(new_width, pixels))
     }
 }
 
@@ -154,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn test_turned_moves_every_pixel_to_its_place() {
+    fn test_turned_moves_every_pixel_to_its_place() -> Result<(), Abandoned> {
         // 0 1 2
         // 3 4 5
         let pixels = (0..6).map(|at| [at as f32; 3]).collect();
@@ -165,11 +176,12 @@ mod tests {
             (Turn::Half, 3, [5, 4, 3, 2, 1, 0]),
             (Turn::Counterclockwise, 2, [2, 5, 1, 4, 0, 3]),
         ] {
-            let turned = image.clone().turned(turn);
+            let turned = image.clone().turned(turn, &Workers::all())?;
             assert_eq!(turned.width(), width, "{turn:?}");
             assert_eq!(turned.height(), 6 / width, "{turn:?}");
             let expected = expected.map(|value| [value as f32; 3]);
             assert_eq!(turned.pixels(), expected, "{turn:?}");
         }
+        Ok(())
     }
 }

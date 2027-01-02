@@ -1,8 +1,9 @@
 //! The exposure edit.
 
-use crate::error::EditError;
+use crate::error::{Abandoned, EditError};
 use crate::image::{Image, Oklab};
 use crate::setting::NumberSetting;
+use crate::workers::Workers;
 
 /// An edit that multiplies light by a number of stops.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,10 +49,14 @@ impl Exposure {
     }
 
     /// The image with this edit applied. No value is limited.
-    pub(crate) fn apply(&self, image: Image<Oklab>) -> Image<Oklab> {
+    pub(crate) fn apply(
+        &self,
+        image: Image<Oklab>,
+        workers: &Workers,
+    ) -> Result<Image<Oklab>, Abandoned> {
         // Oklab's numbers all grow with the cube root of light.
         let factor = (self.stops / 3.0).exp2();
-        image.map(|pixel| pixel.map(|value| value * factor))
+        image.map(workers, |pixel| pixel.map(|value| value * factor))
     }
 }
 
@@ -84,7 +89,7 @@ mod tests {
 
     fn image() -> Result<Image<Oklab>, Box<dyn Error>> {
         let linear: Image<LinearSrgb> = Image::new(5, LINEAR.to_vec()).ok_or("no image")?;
-        Ok(to_oklab(linear))
+        Ok(to_oklab(linear, &Workers::all())?)
     }
 
     #[test]
@@ -110,7 +115,7 @@ mod tests {
     #[test]
     fn test_apply_multiplies_light() -> Result<(), Box<dyn Error>> {
         for (stops, gain) in [(1.0, 2.0), (-2.0, 0.25), (5.0, 32.0), (1.5, 2.828_427)] {
-            let edited = Exposure::new(1, stops)?.apply(image()?);
+            let edited = Exposure::new(1, stops)?.apply(image()?, &Workers::all())?;
             for (pixel, before) in edited.pixels().iter().zip(LINEAR) {
                 let size = before.iter().fold(1.0_f32, |size, v| size.max(v.abs()));
                 for (value, before) in srgb_from_oklab(*pixel).iter().zip(before) {
@@ -124,15 +129,18 @@ mod tests {
 
     #[test]
     fn test_apply_changes_nothing_at_0() -> Result<(), Box<dyn Error>> {
-        assert_eq!(Exposure::default().apply(image()?), image()?);
+        assert_eq!(
+            Exposure::default().apply(image()?, &Workers::all())?,
+            image()?
+        );
         Ok(())
     }
 
     #[test]
     fn test_apply_can_be_undone_with_highlights_above_white() -> Result<(), Box<dyn Error>> {
         for stops in [0.33, 1.0, 5.0] {
-            let lowered = Exposure::new(1, -stops)?.apply(image()?);
-            let raised = Exposure::new(1, stops)?.apply(lowered);
+            let lowered = Exposure::new(1, -stops)?.apply(image()?, &Workers::all())?;
+            let raised = Exposure::new(1, stops)?.apply(lowered, &Workers::all())?;
             for (after, before) in raised.pixels().iter().zip(image()?.pixels()) {
                 for (after, before) in after.iter().zip(before) {
                     let error = (after - before).abs();

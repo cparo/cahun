@@ -1,6 +1,8 @@
 //! Demosaicing: finding the two colors that each pixel did not record.
 
+use crate::error::Abandoned;
 use crate::sensor::{Crop, FilterLayout, TILE};
+use crate::workers::Workers;
 
 /// How far from a pixel the average reaches, in rows and columns.
 const REACH: isize = 2;
@@ -68,12 +70,15 @@ impl Average {
     }
 
     /// The color of every pixel, row by row.
-    pub fn all(&self, mosaic: &Mosaic<'_>) -> Vec<[f32; 3]> {
-        let (height, width) = (mosaic.crop.height, mosaic.crop.width);
-        let places = (0..height).flat_map(|row| (0..width).map(move |column| (row, column)));
-        places
-            .map(|(row, column)| self.at(mosaic, row, column))
-            .collect()
+    pub fn all(&self, mosaic: &Mosaic<'_>, workers: &Workers) -> Result<Vec<[f32; 3]>, Abandoned> {
+        let width = mosaic.crop.width;
+        let mut pixels = vec![[0.0; 3]; mosaic.values.len()];
+        workers.share_runs(&mut pixels, |first, run| {
+            for (at, pixel) in (first..).zip(run) {
+                *pixel = self.at(mosaic, at / width, at % width);
+            }
+        })?;
+        Ok(pixels)
     }
 }
 
@@ -130,12 +135,13 @@ mod tests {
     }
 
     /// The colors found for the crop.
-    fn average(values: &[f32], layout: &FilterLayout) -> Vec<[f32; 3]> {
-        Average::new(layout).all(&Mosaic {
+    fn average(values: &[f32], layout: &FilterLayout) -> Result<Vec<[f32; 3]>, Abandoned> {
+        let mosaic = Mosaic {
             values,
             crop: CROP,
             layout,
-        })
+        };
+        Average::new(layout).all(&mosaic, &Workers::all())
     }
 
     #[test]
@@ -143,7 +149,7 @@ mod tests {
         let layout = x_trans()?;
         let flat = [0.25, 0.5, 2.0];
         let mosaic = mosaic(|r, c| flat[layout.color(CROP.top + r, CROP.left + c) as usize]);
-        for pixel in average(&mosaic, &layout) {
+        for pixel in average(&mosaic, &layout)? {
             for (value, expected) in pixel.iter().zip(flat) {
                 assert!((value - expected).abs() < 1e-6, "{pixel:?}");
             }
@@ -157,7 +163,7 @@ mod tests {
         // The pixel in the crop's row 2, column 2 is the sensor's (6, 6), which records red. Of the
         // greens around it, only the one at (6, 8), two columns away, is lit here.
         let mosaic = mosaic(|r, c| if (r, c) == (2, 4) { 1.0 } else { 0.0 });
-        let pixels = average(&mosaic, &layout);
+        let pixels = average(&mosaic, &layout)?;
         let mut weights = 0.0;
         for down in -2_isize..=2 {
             for right in -2_isize..=2 {

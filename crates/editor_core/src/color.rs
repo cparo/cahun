@@ -1,7 +1,8 @@
 //! Color spaces and the conversions between them.
 
-use crate::error::SensorError;
+use crate::error::{Abandoned, SensorError};
 use crate::image::{EncodedSrgb, Image, LinearCamera, LinearSrgb, Oklab};
+use crate::workers::Workers;
 
 /// Three rows of three numbers that turn one kind of color into another.
 type Matrix = [[f64; 3]; 3];
@@ -106,8 +107,12 @@ impl CameraColors {
     }
 
     /// Converts white-balanced camera colors to sRGB, still linear.
-    pub(crate) fn to_linear_srgb(self, image: Image<LinearCamera>) -> Image<LinearSrgb> {
-        image.map(|pixel| apply(&self.to_srgb, pixel))
+    pub(crate) fn to_linear_srgb(
+        self,
+        image: Image<LinearCamera>,
+        workers: &Workers,
+    ) -> Result<Image<LinearSrgb>, Abandoned> {
+        image.map(workers, |pixel| apply(&self.to_srgb, pixel))
     }
 
     /// The matrix that turns white-balanced camera colors into CIE XYZ, each divided by that of white. So
@@ -132,8 +137,11 @@ fn apply(matrix: &[[f32; 3]; 3], [x, y, z]: [f32; 3]) -> [f32; 3] {
 }
 
 /// Converts linear sRGB to Oklab. No value is limited.
-pub(crate) fn to_oklab(image: Image<LinearSrgb>) -> Image<Oklab> {
-    image.map(oklab_from_srgb)
+pub(crate) fn to_oklab(
+    image: Image<LinearSrgb>,
+    workers: &Workers,
+) -> Result<Image<Oklab>, Abandoned> {
+    image.map(workers, oklab_from_srgb)
 }
 
 /// The Oklab color of one linear sRGB color, which may lie outside sRGB.
@@ -156,8 +164,12 @@ pub(crate) fn srgb_from_oklab(oklab: [f32; 3]) -> [f32; 3] {
 ///
 /// A color outside sRGB keeps its lightness and hue, and its chroma is lowered only until it just
 /// fits. Lightness above white becomes white, and below black, black. Other colors do not change.
-pub fn fit_to_srgb(image: Image<Oklab>) -> Image<LinearSrgb> {
-    image.map(fit_color)
+///
+/// # Errors
+///
+/// When the work was abandoned.
+pub fn fit_to_srgb(image: Image<Oklab>, workers: &Workers) -> Result<Image<LinearSrgb>, Abandoned> {
+    image.map(workers, fit_color)
 }
 
 /// [`fit_to_srgb`] for one color.
@@ -285,8 +297,15 @@ fn invert(m: &Matrix) -> Option<Matrix> {
 }
 
 /// Applies sRGB's tone encoding. Values below 0 and above 1 are kept.
-pub fn encode_srgb(image: Image<LinearSrgb>) -> Image<EncodedSrgb> {
-    image.map(|pixel| pixel.map(encode_value))
+///
+/// # Errors
+///
+/// When the work was abandoned.
+pub fn encode_srgb(
+    image: Image<LinearSrgb>,
+    workers: &Workers,
+) -> Result<Image<EncodedSrgb>, Abandoned> {
+    image.map(workers, |pixel| pixel.map(encode_value))
 }
 
 /// The sRGB encoding of one linear value (IEC 61966-2-1).
@@ -341,7 +360,7 @@ mod tests {
         let to_camera = multiply(&CAMERA, &SRGB_TO_XYZ);
         let red = to_camera.map(|row| (row[0] / row.iter().sum::<f64>()) as f32);
         let image = Image::new(2, vec![[0.5; 3], red]).ok_or("no image")?;
-        let converted = colors.to_linear_srgb(image);
+        let converted = colors.to_linear_srgb(image, &Workers::all())?;
         for (pixel, expected) in converted.pixels().iter().zip([[0.5; 3], [1.0, 0.0, 0.0]]) {
             for (value, expected) in pixel.iter().zip(expected) {
                 assert!((value - expected).abs() < 1e-5, "{pixel:?}");

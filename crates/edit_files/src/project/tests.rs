@@ -4,6 +4,7 @@ use editor_core::develop::{SensorStage, develop};
 use editor_core::edit::{Edit, EditKind};
 use editor_core::exposure::Exposure;
 use editor_core::metadata::{Field, Place, Value};
+use editor_core::workers::Workers;
 use rawzip::{CompressionMethod, ZipArchiveWriter};
 use test_files::folder::TemporaryFolder;
 
@@ -305,8 +306,9 @@ fn test_read_survives_changes_with_the_right_checksum() -> Result<(), Box<dyn Er
                 };
                 // Whatever is accepted must be safe to develop.
                 if found.sensor != project.sensor || found.state != project.state {
-                    let image = develop(&found.sensor, &found.state.sensor_stage).image;
-                    let image = found.state.chain.apply(image);
+                    let image =
+                        develop(&found.sensor, &found.state.sensor_stage, &Workers::all())?.image;
+                    let image = found.state.chain.apply(image, &Workers::all())?;
                     let finite = image.pixels().iter().flatten().all(|v| v.is_finite());
                     assert!(finite, "{name}, byte {at} as {value}");
                     developed += 1;
@@ -372,7 +374,7 @@ fn test_read_develops_the_most_extreme_sensor_values() -> Result<(), Box<dyn Err
     let found = read_bytes(&write(&project)?)?;
     assert_eq!(found.sensor, project.sensor);
     for stage in [SensorStage::default(), project.state.sensor_stage] {
-        let image = develop(&found.sensor, &stage).image;
+        let image = develop(&found.sensor, &stage, &Workers::all())?.image;
         assert!(image.pixels().iter().flatten().all(|v| v.is_finite()));
     }
     Ok(())

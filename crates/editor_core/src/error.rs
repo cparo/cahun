@@ -5,6 +5,11 @@ use thiserror::Error;
 use crate::setting::NumberSetting;
 use crate::tone_curve::ToneCurve;
 
+/// The work was abandoned through its switch before it was done, so there is no result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("the work was abandoned")]
+pub struct Abandoned;
+
 /// Why an edit cannot be made with this version or these settings.
 #[derive(Debug, Clone, Copy, PartialEq, Error)]
 pub enum EditError {

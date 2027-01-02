@@ -58,7 +58,7 @@ There are four ways to open a raw file. Each works whether or not a photo is ope
 - Naming it on the command line, as above. This always opens a new window. A file named exactly `develop` or `metadata` is taken for
   the command of that name, unless you put its folder in front, as in `./develop`.
 
-Developing the photo takes a few seconds. It looks the way [`cahun develop`](#developing-a-photo) makes it without a preset.
+Developing the photo takes about a second on a fast Mac, and longer on others. It looks the way [`cahun develop`](#developing-a-photo) makes it without a preset.
 
 - The window holds one photo. Opening another closes the first, but only once Cahun has read and checked the new file. If that
   fails, the first photo stays open.
@@ -84,6 +84,7 @@ cahun develop DSCF0001.RAF DSCF0001-export.jpg
 This turns a [raw file](glossary.md#raw-file) into a full-size color image, as a
 [JPEG or TIFF file](#image-files). The raw file is not changed. The image has the
 [white balance](glossary.md#white-balance) the camera chose, unless a preset [sets another](presets.md#white-balance), and about the brightness it intended.
+Cahun uses all of the processor's cores for this.
 
 To edit the photo as well, name a [preset](presets.md):
 

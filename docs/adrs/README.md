@@ -153,3 +153,4 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0127](0127-cahun-is-offered-for-all-camera-raw-files-so-that.md) | Cahun is offered for all camera raw files so that it does not take over RAF files | Accepted | [App bundle](../architecture/releases.md#app-bundle) |
 | [ADR-0128](0128-quitting-waits-by-extending-the-application.md) | Quitting waits by extending the application delegate that winit sets | Accepted | [Closing and quitting](../architecture/window.md#closing-and-quitting) |
 | [ADR-0129](0129-a-project-names-every-part-of-its-entries-and.md) | A project names every part of its entries and refuses what it does not know | Accepted | [Project entries](../architecture/projects.md#project-entries) |
+| [ADR-0130](0130-each-step-starts-its-own-threads-and-can-be.md) | Each step starts its own threads and can be abandoned | Accepted | [Where processing runs](../architecture/preview.md#where-processing-runs) |

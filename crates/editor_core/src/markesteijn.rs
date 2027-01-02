@@ -11,8 +11,10 @@
 use std::ops::Range;
 
 use crate::demosaic::{Average, Mosaic};
+use crate::error::Abandoned;
 use crate::homogeneity::{self, Homogeneity};
 use crate::sensor::TILE;
+use crate::workers::Workers;
 use crate::x_trans::{self, DIRECTIONS, Mix, RED, STEPS, Site};
 
 /// How many passes estimate the colors. Those after the first work out green again.
@@ -121,23 +123,58 @@ impl Area {
 /// The outer 8 pixels on each side are averaged instead. `to_xyz` turns white-balanced camera colors into CIE XYZ where white is (1, 1, 1). No value is limited,
 /// other than each estimate of green to the range of the greens around it. The color a pixel recorded is
 /// kept as it is.
-pub fn markesteijn(mosaic: &Mosaic<'_>, to_xyz: &[[f32; 3]; 3]) -> Option<Vec<[f32; 3]>> {
+///
+/// # Errors
+///
+/// When the work was abandoned.
+pub fn markesteijn(
+    mosaic: &Mosaic<'_>,
+    to_xyz: &[[f32; 3]; 3],
+    workers: &Workers,
+) -> Result<Option<Vec<[f32; 3]>>, Abandoned> {
+    let Some(sites) = x_trans::sites(mosaic.layout, STRIDE) else {
+        return Ok(None);
+    };
     let (height, width) = (mosaic.crop.height, mosaic.crop.width);
     let mut pixels = vec![[0.0; 3]; height * width];
-    let mut block = Block::new(mosaic, to_xyz)?;
-    for top in (0..height).step_by(BLOCK) {
-        for left in (0..width).step_by(BLOCK) {
-            let area = Area {
-                rows: top..height.min(top + BLOCK),
-                columns: left..width.min(left + BLOCK),
-            };
-            block.demosaic(&area, |row, column, colors| {
-                let start = row * width + column;
-                pixels[start..start + colors.len()].copy_from_slice(colors);
+    let bands = pixels.chunks_mut(BLOCK * width).enumerate();
+    let pieces: Vec<_> = bands
+        .flat_map(|(band, pixels)| blocks_of_band(band * BLOCK, pixels, width))
+        .collect();
+    workers.share(
+        pieces.into_iter(),
+        || Block::new(mosaic, to_xyz, &sites),
+        |block, (area, mut rows)| {
+            block.demosaic(&area, |row, _, colors| {
+                rows[row - area.rows.start].copy_from_slice(colors);
             });
+        },
+    )?;
+    Ok(Some(pixels))
+}
+
+/// The area of each block in a band of the image that starts at the row `top`, and the block's part of each
+/// of the band's rows.
+fn blocks_of_band(
+    top: usize,
+    band: &mut [[f32; 3]],
+    width: usize,
+) -> impl Iterator<Item = (Area, Vec<&mut [[f32; 3]]>)> {
+    let height = band.len() / width;
+    let mut blocks: Vec<Vec<_>> = (0..width.div_ceil(BLOCK)).map(|_| Vec::new()).collect();
+    for row in band.chunks_exact_mut(width) {
+        for (block, part) in blocks.iter_mut().zip(row.chunks_mut(BLOCK)) {
+            block.push(part);
         }
     }
-    Some(pixels)
+    let lefts = (0..width).step_by(BLOCK);
+    lefts.zip(blocks).map(move |(left, rows)| {
+        let area = Area {
+            rows: top..top + height,
+            columns: left..width.min(left + BLOCK),
+        };
+        (area, rows)
+    })
 }
 
 /// One block after another, with everything needed to demosaic it.
@@ -146,7 +183,7 @@ struct Block<'a> {
     to_xyz: &'a [[f32; 3]; 3],
     average: Average,
     /// What to mix at each place of the sensor's tile.
-    sites: Vec<Site>,
+    sites: &'a [Site],
     /// The row and column of the crop where the block starts.
     origin: (usize, usize),
     /// The sensor values.
@@ -160,20 +197,20 @@ struct Block<'a> {
 type Positions = std::iter::StepBy<Range<usize>>;
 
 impl<'a> Block<'a> {
-    /// Room for a block. `None` if the sensor does not have the X-Trans layout.
-    fn new(mosaic: &'a Mosaic<'a>, to_xyz: &'a [[f32; 3]; 3]) -> Option<Self> {
+    /// Room for a block, given the sensor's [`x_trans::sites`] for images with rows [`STRIDE`] apart.
+    fn new(mosaic: &'a Mosaic<'a>, to_xyz: &'a [[f32; 3]; 3], sites: &'a [Site]) -> Self {
         let size = STRIDE * STRIDE;
         let colors = || [(); 3].map(|()| vec![0.0; size]);
-        Some(Self {
+        Self {
             mosaic,
             to_xyz,
             average: Average::new(mosaic.layout),
-            sites: x_trans::sites(mosaic.layout, STRIDE)?,
+            sites,
             origin: (0, 0),
             values: vec![0.0; size],
             versions: (0..VERSIONS).map(|_| colors()).collect(),
             homogeneity: Homogeneity::new(VERSIONS, size),
-        })
+        }
     }
 
     /// Demosaics `area`, which has at most [`BLOCK`] rows and columns. Passes on each of its rows, with the
@@ -531,7 +568,7 @@ mod tests {
                 crop,
                 layout: &layout,
             };
-            let pixels = markesteijn(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
+            let pixels = markesteijn(&mosaic, &TO_XYZ, &Workers::all())?.ok_or("not X-Trans")?;
             assert_eq!(pixels.len(), values.len());
             for pixel in pixels {
                 assert!(difference(pixel, flat) < 1e-5, "{start}: {pixel:?}");
@@ -551,7 +588,7 @@ mod tests {
                 crop,
                 layout: &layout,
             };
-            let pixels = markesteijn(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
+            let pixels = markesteijn(&mosaic, &TO_XYZ, &Workers::all())?.ok_or("not X-Trans")?;
             assert!(
                 pixels
                     .iter()
@@ -572,12 +609,15 @@ mod tests {
                 crop,
                 layout: &layout,
             };
-            let pixels = markesteijn(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
+            let pixels = markesteijn(&mosaic, &TO_XYZ, &Workers::all())?.ok_or("not X-Trans")?;
             for (at, pixel) in pixels.iter().enumerate() {
                 assert_eq!(pixel[mosaic.color(at / 70, at % 70)], values[at]);
                 assert!(pixel.iter().all(|value| value.is_finite()));
             }
-            assert_eq!(markesteijn(&mosaic, &TO_XYZ), Some(pixels));
+            assert_eq!(
+                markesteijn(&mosaic, &TO_XYZ, &Workers::all())?,
+                Some(pixels)
+            );
         }
         Ok(())
     }
@@ -601,8 +641,8 @@ mod tests {
             crop,
             layout: &layout,
         };
-        let sharp = markesteijn(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
-        let soft = Average::new(&layout).all(&mosaic);
+        let sharp = markesteijn(&mosaic, &TO_XYZ, &Workers::all())?.ok_or("not X-Trans")?;
+        let soft = Average::new(&layout).all(&mosaic, &Workers::all())?;
         Ok([sharp, soft].map(|pixels| {
             let inside = AWAY_FROM_BORDER..SIZE - AWAY_FROM_BORDER;
             let (mut worst, mut sum) = (0.0_f32, 0.0);
@@ -674,7 +714,8 @@ mod tests {
             crop: crop(0, 0, SIZE, SIZE),
             layout: &layout,
         };
-        let mut block = Block::new(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
+        let sites = x_trans::sites(&layout, STRIDE).ok_or("not X-Trans")?;
+        let mut block = Block::new(&mosaic, &TO_XYZ, &sites);
         let all = Area {
             rows: 0..SIZE,
             columns: 0..SIZE,
@@ -772,8 +813,8 @@ mod tests {
             crop: crop(0, 0, 40, 30),
             layout: &layout,
         };
-        let pixels = markesteijn(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
-        let averaged = Average::new(&layout).all(&mosaic);
+        let pixels = markesteijn(&mosaic, &TO_XYZ, &Workers::all())?.ok_or("not X-Trans")?;
+        let averaged = Average::new(&layout).all(&mosaic, &Workers::all())?;
         for (at, (pixel, average)) in pixels.iter().zip(averaged).enumerate() {
             let (row, column) = (at / 40, at % 40);
             let inside = (8..22).contains(&row) && (8..32).contains(&column);
@@ -793,8 +834,9 @@ mod tests {
             crop: crop(3, 1, WIDTH, HEIGHT),
             layout: &layout,
         };
-        let whole = markesteijn(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
-        let mut block = Block::new(&mosaic, &TO_XYZ).ok_or("not X-Trans")?;
+        let whole = markesteijn(&mosaic, &TO_XYZ, &Workers::all())?.ok_or("not X-Trans")?;
+        let sites = x_trans::sites(&layout, STRIDE).ok_or("not X-Trans")?;
+        let mut block = Block::new(&mosaic, &TO_XYZ, &sites);
         for (rows, columns) in [
             (0..1, 0..1),
             (30..41, BLOCK - 20..BLOCK + 9),
@@ -825,7 +867,7 @@ mod tests {
             crop: crop(0, 0, 9, 9),
             layout: &layout,
         };
-        assert_eq!(markesteijn(&mosaic, &TO_XYZ), None);
+        assert_eq!(markesteijn(&mosaic, &TO_XYZ, &Workers::all())?, None);
         Ok(())
     }
 }

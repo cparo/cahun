@@ -6,9 +6,14 @@ All image processing must run on the processor, in `editor_core`. The graphics p
 
 - Work must be spread over cores with the standard library's threads, divided in a way that does not depend on how many
   there are, so that the result does not either.
+- Each step must share its work out through `editor_core::workers`, in pieces that threads take as they come free. Each piece
+  must write only its own part of the result.
+- A step must not return before all of its threads have ended.
+- Work that is abandoned must give an error and no image. It stops as soon as the pieces already started are done.
 - Processing must not run on the window's own thread.
 
-([ADR-0067](../adrs/0067-all-image-processing-runs-on-the-processor.md))
+([ADR-0067](../adrs/0067-all-image-processing-runs-on-the-processor.md),
+[ADR-0130](../adrs/0130-each-step-starts-its-own-threads-and-can-be.md))
 
 ## Quick and exact previews
 
