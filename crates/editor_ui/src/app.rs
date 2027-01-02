@@ -91,17 +91,30 @@ impl App {
             }
             Message::State(event) => event,
         };
-        let Some(action) = self.state.handle(event) else {
-            return Task::none();
-        };
+        let next = self.state.handle(event);
+        let due = self.state.due();
+        Task::batch(next.into_iter().chain(due).map(|action| self.act(action)))
+    }
+
+    /// Does what the state asks for, without waiting for it.
+    fn act(&self, action: Action) -> Task<Message> {
         let task = match action {
             Action::ChooseFile => Task::perform(self.files.choose_photo(), Event::Chosen),
+            Action::ChoosePlace(id, suggested) => {
+                let chosen = move |place| Event::PlaceChosen(id, place);
+                Task::perform(self.files.choose_place(&suggested), chosen)
+            }
             Action::Read(id, path) => work::read(id, path, &self.files),
-            Action::Develop(id, sensor) => work::develop(id, sensor),
+            Action::Develop(id, sensor, state) => work::develop(id, sensor, state),
+            Action::Render(id, revision, stage, chain, switch) => {
+                work::render(id, revision, stage, chain, &switch)
+            }
             Action::Reduce(id, image, size) => work::reduce(id, image, size),
+            Action::Start(id, raw, state, place) => work::start(id, raw, state, place),
+            Action::Save(id, save) => work::save(id, save),
             Action::Quit => return iced::exit(),
-            Action::AgreeToQuit => {
-                self.system.agree_to_quit();
+            Action::AnswerQuit(may_quit) => {
+                self.system.answer_quit(may_quit);
                 return Task::none();
             }
         };
@@ -136,8 +149,16 @@ fn events() -> Subscription<Message> {
     })
 }
 
-/// What a key does, if anything. A key that is held down acts once.
+/// What a key does, if anything, when it is pressed or released. A key that is held down acts once.
 fn shortcut(event: &keyboard::Event) -> Option<Event> {
+    // iced's sliders also follow these keys, and the wheel while Control is held, but do not say when that ends.
+    if let keyboard::Event::KeyReleased {
+        key: Key::Named(Named::ArrowUp | Named::ArrowDown | Named::Control),
+        ..
+    } = event
+    {
+        return Some(Event::AdjustmentFinished);
+    }
     let keyboard::Event::KeyPressed {
         key,
         physical_key,
@@ -156,6 +177,7 @@ fn shortcut(event: &keyboard::Event) -> Option<Event> {
     }
     match key.to_latin(*physical_key)? {
         'o' => Some(Event::ChooseFile),
+        's' => Some(Event::Save),
         'w' => Some(Event::Close),
         _ => None,
     }
@@ -194,6 +216,10 @@ mod tests {
             letter("w", Code::KeyW, command),
             Some(Event::Close)
         ));
+        assert!(matches!(
+            letter("s", Code::KeyS, command),
+            Some(Event::Save)
+        ));
         // The same key with a Cyrillic layout.
         assert!(matches!(
             letter("щ", Code::KeyO, command),
@@ -208,6 +234,30 @@ mod tests {
             false,
         );
         assert!(matches!(shortcut(&escape), Some(Event::Escaped)));
+    }
+
+    #[test]
+    fn test_shortcut_finishes_what_keys_did_to_a_slider() {
+        let release = |key, code| {
+            shortcut(&keyboard::Event::KeyReleased {
+                key: Key::Named(key),
+                modified_key: Key::Named(key),
+                physical_key: Physical::Code(code),
+                location: keyboard::Location::Standard,
+                modifiers: Modifiers::empty(),
+            })
+        };
+        for (key, code) in [
+            (Named::ArrowUp, Code::ArrowUp),
+            (Named::ArrowDown, Code::ArrowDown),
+            (Named::Control, Code::ControlLeft),
+        ] {
+            assert!(matches!(
+                release(key, code),
+                Some(Event::AdjustmentFinished)
+            ));
+        }
+        assert!(release(Named::ArrowLeft, Code::ArrowLeft).is_none());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Cahun, an old-school photo editor. One program serves both uses: editing in a window, and
 //! applying a preset to a file from the command line.
 //!
-//! So far it can show a raw file in a window, turn one into an image, with or without a preset, show its metadata,
-//! and turn a project into an image. Modules:
+//! So far its window can show a raw file, start a project for it, and change the exposure. The command line can turn a
+//! raw file, with or without a preset, or a project into an image, and show a raw file's metadata. Modules:
 //!
 //! - `arguments`: what the command line asks for.
 //! - `develop`: turning a raw file or a project into an image file.

@@ -1,13 +1,15 @@
 //! Reads and writes the files that hold edits: presets, to apply to other photographs, and projects,
 //! which hold one photograph with its edits.
 //!
-//! So far it reads presets, with [`read_preset`], and reads and writes projects, with [`read_project`] and
-//! [`write_project`]. Modules:
+//! So far it reads presets, with [`read_preset`], and projects, with [`read_project`]. [`SavedProject`] is a project
+//! whose file can be saved again and again. Modules:
 //!
 //! - `preset`: what a preset may hold, and reading it.
 //! - `curve`: reading the settings of a tone curve.
-//! - `state`: the settings and edits that a project keeps, and writing them.
+//! - `state`: writing the settings and edits that a project keeps.
 //! - `project`: a whole project, entry by entry.
+//! - `saved_project`: a project on a disk, and saving it without ever risking it.
+//! - `disk`: what saving does to files, one operation at a time.
 //! - `archive`: the ZIP archive that a project is, and every check of its structure.
 //! - `description`: what is needed to use the sensor values.
 //! - `metadata`: the metadata of a photo.
@@ -20,15 +22,17 @@
 mod archive;
 mod curve;
 mod description;
+mod disk;
 mod error;
 mod metadata;
 mod preset;
 mod project;
+mod saved_project;
 mod state;
 mod table;
 mod text;
 
-pub use error::{Mistake, PresetError, ProjectError};
+pub use error::{Mistake, PresetError, ProjectError, SaveError};
 pub use preset::{Preset, read_preset};
 pub use project::{Project, Snapshot, read_project, write_project};
-pub use state::State;
+pub use saved_project::SavedProject;

@@ -21,6 +21,7 @@
 //! - `bezier`: the segments that a tone curve is made of.
 //! - [`reduce`]: making a finished image smaller, to show it.
 //! - [`export`]: the export settings.
+//! - [`state`]: everything about a photo that the user can change.
 //! - [`setting`]: what a setting may be.
 //! - `demosaic`: the sensor values to demosaic, and averaging them to find the colors not recorded.
 //! - `markesteijn`: Markesteijn's algorithm, which finds them for X-Trans sensors.
@@ -54,6 +55,7 @@ pub mod sensor;
 pub mod setting;
 pub mod sharpening;
 mod starting_curve;
+pub mod state;
 pub mod tone_curve;
 pub mod white_balance;
 pub mod workers;

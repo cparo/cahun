@@ -57,6 +57,23 @@ pub enum ProjectError {
     /// The system could not write the project.
     #[error("the project could not be written")]
     Write(#[source] std::io::Error),
+    /// A new project was to get a name that is taken.
+    #[error("there is already a file with that name")]
+    AlreadyExists,
+}
+
+/// Why an open project was not saved. Its file is as it was.
+#[derive(Debug, Error)]
+pub enum SaveError {
+    /// Somebody else has changed the file since it was opened or last saved.
+    #[error("another program has changed the project's file")]
+    Changed,
+    /// The file is no longer where it was.
+    #[error("the project's file is no longer where it was")]
+    Gone,
+    /// It could not be read or written.
+    #[error(transparent)]
+    Failed(#[from] ProjectError),
 }
 
 /// Something wrong with a preset or with the state in a project, whatever the photo.

@@ -9,7 +9,7 @@ use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded
 pub enum Request {
     /// Open these files, which the user chose together outside the program. Their paths are untrusted.
     Open(Vec<PathBuf>),
-    /// May the program quit? [`System::agree_to_quit`] is the answer.
+    /// May the program quit? [`System::answer_quit`] is the answer.
     Quit,
 }
 
@@ -41,8 +41,8 @@ pub trait System: Send + Sync + 'static {
     /// From now on, pass what the system asks to `requests`. Called once, before the window appears.
     fn connect(&self, requests: Requests);
 
-    /// Let the system end the program, after it asked with [`Requests::quit`].
-    fn agree_to_quit(&self);
+    /// Tell the system whether it may end the program, after it asked with [`Requests::quit`].
+    fn answer_quit(&self, may_quit: bool);
 }
 
 #[cfg(test)]

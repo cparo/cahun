@@ -12,8 +12,8 @@ impl System for Platform {
         macos_platform::connect(move |paths| files.open(paths), move || requests.quit());
     }
 
-    fn agree_to_quit(&self) {
-        macos_platform::agree_to_quit();
+    fn answer_quit(&self, may_quit: bool) {
+        macos_platform::answer_quit(may_quit);
     }
 }
 
@@ -21,5 +21,5 @@ impl System for Platform {
 impl System for Platform {
     fn connect(&self, _requests: Requests) {}
 
-    fn agree_to_quit(&self) {}
+    fn answer_quit(&self, _may_quit: bool) {}
 }

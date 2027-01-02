@@ -4,10 +4,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use editor_core::image::{Image, LinearSrgb};
+use editor_core::edit::EditChain;
+use editor_core::image::{Image, LinearSrgb, Oklab};
 use editor_core::reduce::fitted_size;
 use editor_core::sensor::SensorValues;
+use editor_core::state::State as PhotoState;
+use editor_core::workers::AbandonSwitch;
 
+use crate::editing::{Editing, Save};
+use crate::files::{Opened, Project, RawPhoto, SaveError, Source, StartError};
 use crate::picture::Picture;
 
 /// The widest and highest picture that every graphics processor iced accepts can hold.
@@ -38,34 +43,44 @@ pub enum Event {
     CloseWindow,
     /// The system wants to end the program, and waits for an answer.
     QuitAsked,
-    /// Work began that must not be cut off.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "saving and exporting, which are to send it, are not built yet"
-        )
-    )]
-    WorkBegan,
-    /// Such work ended.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "saving and exporting, which are to send it, are not built yet"
-        )
-    )]
-    WorkEnded,
     /// The user pressed the name of the menu.
     MenuToggled,
     /// The user wants nothing of what lies over the photo: an open menu, or else an error.
     Escaped,
     /// A file was read, or says what is wrong with it.
-    Read(PhotoId, Result<Arc<SensorValues>, String>),
+    Read(PhotoId, Result<Opened, String>),
     /// A photo was developed, or says why it could not be.
     Developed(PhotoId, Result<Finished, String>),
+    /// A photo was drawn again with the edits of this revision, or says why it could not be.
+    Rendered(PhotoId, u64, Result<Arc<Image<LinearSrgb>>, String>),
     /// A photo was reduced to the size that was asked for.
     Reduced(PhotoId, Option<Arc<Picture>>),
+    /// The user wants to start a project for the raw file.
+    StartProject,
+    /// A project was started, or says why not.
+    Started(PhotoId, Result<Arc<dyn Project>, StartError>),
+    /// The dialog for where to save a project was closed, with the place chosen in it, if any.
+    PlaceChosen(PhotoId, Option<PathBuf>),
+    /// The slider for the exposure moved to this number of steps.
+    ExposureMoved(f32),
+    /// A slider was let go.
+    AdjustmentFinished,
+    /// The field for the exposure now holds this.
+    ExposureTyped(String),
+    /// The user entered what the field holds.
+    ExposureEntered,
+    /// The user wants to save the project now.
+    Save,
+    /// The project was saved, or says why not. If it went to another file, this has the project there.
+    Saved(PhotoId, Result<Option<Arc<dyn Project>>, SaveError>),
+    /// The user wants to save the project whatever somebody else did to its file.
+    SaveAnyway,
+    /// The user wants to save the project in another file.
+    SaveElsewhere,
+    /// The user wants to close the photo although it is not saved.
+    CloseWithoutSaving,
+    /// The user wants none of the ways to go on that were offered.
+    QuestionCancelled,
     /// The area for the photo has this width and height, in logical pixels.
     Room(f32, f32),
     /// A logical pixel is now this many physical pixels wide.
@@ -81,23 +96,33 @@ pub enum Event {
 pub enum Action {
     /// Show the system's dialog for choosing a file: [`Event::Chosen`].
     ChooseFile,
-
+    /// Show the system's dialog for where to save a project, with this place first: [`Event::PlaceChosen`].
+    ChoosePlace(PhotoId, PathBuf),
     /// Read and check the file: [`Event::Read`].
     Read(PhotoId, PathBuf),
-    /// Develop the photo: [`Event::Developed`].
-    Develop(PhotoId, Arc<SensorValues>),
+    /// Develop the photo with this state: [`Event::Developed`].
+    Develop(PhotoId, Arc<SensorValues>, PhotoState),
+    /// Apply these edits, which have this revision, to the sensor stage's image: [`Event::Rendered`]. The switch
+    /// abandons it.
+    Render(PhotoId, u64, Arc<Image<Oklab>>, EditChain, AbandonSwitch),
     /// Reduce the photo to this width and height: [`Event::Reduced`].
     Reduce(PhotoId, Arc<Image<LinearSrgb>>, (u32, u32)),
+    /// Start a project with this state, at this place if there is one: [`Event::Started`].
+    Start(PhotoId, Arc<dyn RawPhoto>, PhotoState, Option<PathBuf>),
+    /// Save the project: [`Event::Saved`].
+    Save(PhotoId, Save),
     /// Close the window, which ends the program.
     Quit,
-    /// Let the system end the program, as it asked to.
-    AgreeToQuit,
+    /// Tell the system whether it may end the program, as it asked to.
+    AnswerQuit(bool),
 }
 
-/// A developed photo at full size, in the colors that an export would have.
+/// A developed photo at full size.
 #[derive(Debug, Clone)]
 pub struct Finished {
-    /// The image.
+    /// The image after the sensor stage, kept so that a change to an edit does not need that stage again.
+    pub stage: Arc<Image<Oklab>>,
+    /// The finished image, in the colors that an export would have.
     pub image: Arc<Image<LinearSrgb>>,
     /// What to tell the user.
     pub warnings: Vec<String>,
@@ -107,8 +132,8 @@ pub struct Finished {
 #[derive(Debug)]
 pub struct State {
     last_id: PhotoId,
-    /// The file that is being read, if any.
-    opening: Option<(PhotoId, PathBuf)>,
+    /// The file that is to replace the open photo, if any.
+    opening: Option<Opening>,
     photo: Option<Photo>,
     error: Option<Error>,
     /// What developing the open photo gave to warn about.
@@ -120,10 +145,12 @@ pub struct State {
     /// Whether the system's dialog is shown.
     is_choosing: bool,
     is_menu_open: bool,
-    /// How many pieces of work are under way that must not be cut off.
-    unfinished: usize,
-    /// Who ends the program once there is none, if the program is to end.
+    /// Whether the photo is to close, once nothing is pending.
+    is_closing: bool,
+    /// Who ends the program once nothing is pending, if the program is to end.
     quitting: Option<Quitting>,
+    /// How many saves have succeeded.
+    saves: u64,
     /// The width and height of the area for the photo, in logical pixels.
     room: (f32, f32),
     scale: f32,
@@ -138,34 +165,103 @@ enum Quitting {
     System,
 }
 
+/// A file on its way to being the open photo.
+#[derive(Debug)]
+struct Opening {
+    id: PhotoId,
+    path: PathBuf,
+    /// How many saves had succeeded when reading it began.
+    saves: u64,
+    /// Empty until it was read.
+    read: Option<Opened>,
+}
+
 /// The open photo.
 #[derive(Debug)]
 struct Photo {
     id: PhotoId,
     /// The name of its file.
     name: String,
-    /// Empty until it is developed.
+    file: PhotoFile,
+    /// The image after the sensor stage. Empty until the photo is developed.
+    stage: Option<Arc<Image<Oklab>>>,
+    /// The finished image, at first empty too.
     finished: Option<Arc<Image<LinearSrgb>>>,
-    /// The last reduced image, perhaps for another size.
+    /// The revision of the edits that were drawn last or are being drawn.
+    revision: u64,
+    /// Abandons the drawing under way, if there is any.
+    rendering: Option<AbandonSwitch>,
+    /// The last reduced image, perhaps for another size or from an earlier finished image.
     picture: Option<Arc<Picture>>,
-    /// Whether one is being made.
-    is_reducing: bool,
+    /// Whether `picture` was made from `finished`.
+    is_picture_current: bool,
+    /// Whether one is being made, and if so, whether from `finished`.
+    reducing: Option<bool>,
 }
 
-/// A file that could not be opened.
+/// What the open photo came from.
+#[derive(Debug)]
+enum PhotoFile {
+    Raw(Box<RawFile>),
+    Project(Box<Editing>),
+}
+
+/// A raw file without a project.
+#[derive(Debug)]
+struct RawFile {
+    path: PathBuf,
+    raw: Arc<dyn RawPhoto>,
+    /// The project that it already has, if any.
+    project: Option<PathBuf>,
+    /// The state that the photo is shown with, and a project starts with.
+    state: PhotoState,
+    /// Whether a project is being started.
+    is_starting: bool,
+    /// Why the last attempt failed.
+    problem: Option<String>,
+}
+
+/// What the opening panel shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpeningPanel {
+    /// The project that the raw file already has, if any.
+    pub project: Option<PathBuf>,
+    /// Whether a project is being started.
+    pub is_starting: bool,
+    /// Why the project could not be saved at the last place tried.
+    pub problem: Option<String>,
+}
+
+/// A question about a project that is not saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    /// What the matter is, as a whole sentence.
+    pub problem: String,
+    /// What to call saving whatever somebody else did to the file, if that is why.
+    pub save_anyway: Option<&'static str>,
+    /// Whether the photo is to be closed.
+    pub is_leaving: bool,
+}
+
+/// A file that could not be opened, or given a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     /// The name of the file.
     pub file: String,
     /// What is wrong, as a whole sentence.
     pub problem: String,
+    /// Whether the file is open, and no project could be started for it.
+    pub is_open: bool,
 }
 
 impl Error {
-    /// This problem with a file, worded to follow other words.
+    /// This problem with opening a file, worded to follow other words.
     fn new(file: String, problem: &str) -> Self {
-        let problem = sentence(problem);
-        Self { file, problem }
+        Self {
+            file,
+            problem: sentence(problem),
+            is_open: false,
+        }
     }
 }
 
@@ -193,8 +289,9 @@ impl State {
             is_same_drop: false,
             is_choosing: false,
             is_menu_open: false,
-            unfinished: 0,
+            is_closing: false,
             quitting: None,
+            saves: 0,
             room: (0.0, 0.0),
             scale: 1.0,
         }
@@ -233,73 +330,159 @@ impl State {
                     return self.handle(Event::CloseWindow);
                 }
                 self.opening = None;
-                self.photo = None;
-                self.error = None;
-                self.warnings.clear();
-                self.left_out.clear();
+                self.is_closing = true;
+                self.finish_adjustments();
+                return self.leave();
             }
             Event::CloseWindow => {
                 // If the system asked already, it is still owed an answer.
                 self.quitting.get_or_insert(Quitting::Window);
-                return self.quit();
+                self.finish_adjustments();
+                return self.leave();
             }
             Event::QuitAsked => {
                 self.quitting = Some(Quitting::System);
-                return self.quit();
-            }
-            Event::WorkBegan => self.unfinished += 1,
-            Event::WorkEnded => {
-                self.unfinished = self.unfinished.saturating_sub(1);
-                if let Some(quit) = self.quit() {
-                    return Some(quit);
-                }
+                self.finish_adjustments();
+                return self.leave();
             }
             Event::MenuToggled => self.is_menu_open = !self.is_menu_open,
             Event::Escaped => {
-                if !std::mem::replace(&mut self.is_menu_open, false) {
-                    self.error = None;
+                if self.is_menu_open {
+                    self.is_menu_open = false;
+                } else if self.question().is_some() {
+                    self.cancel_question();
+                } else if self.error.take().is_none() {
+                    self.editing_mut()?.clear_typed();
                 }
             }
             Event::Read(id, result) => {
-                let (_, path) = self.opening.take_if(|(opening, _)| *opening == id)?;
-                let name = name(&path);
+                let opening = self.opening.as_mut().filter(|opening| opening.id == id)?;
                 match result {
-                    Ok(sensor) => {
-                        self.warnings.clear();
-                        self.photo = Some(Photo {
-                            id,
-                            name,
-                            finished: None,
-                            picture: None,
-                            is_reducing: false,
-                        });
-                        return Some(Action::Develop(id, sensor));
+                    Ok(opened) => {
+                        opening.read = Some(opened);
+                        self.finish_adjustments();
+                        return self.leave();
                     }
                     Err(problem) => {
-                        self.error = Some(Error::new(name, &problem));
+                        self.error = Some(Error::new(name(&opening.path), &problem));
+                        self.opening = None;
                     }
                 }
             }
             Event::Developed(id, result) => {
-                let photo = self.photo.as_mut().filter(|photo| photo.id == id)?;
+                let photo = self.photo_mut(id)?;
                 match result {
                     Ok(finished) => {
+                        photo.stage = Some(finished.stage);
                         photo.finished = Some(finished.image);
                         self.warnings.extend(finished.warnings);
                     }
                     Err(problem) => {
-                        let file = photo.name.clone();
-                        self.photo = None;
-                        self.error = Some(Error::new(file, &problem));
+                        // A project that was changed already is saved first.
+                        let error = Error::new(photo.name.clone(), &problem);
+                        self.is_closing = true;
+                        let next = self.leave();
+                        self.error = Some(error);
+                        return next;
+                    }
+                }
+            }
+            Event::Rendered(id, revision, result) => {
+                let photo = self.photo_mut(id)?;
+                if photo.revision != revision {
+                    return None;
+                }
+                photo.rendering = None;
+                match result {
+                    Ok(image) => {
+                        photo.finished = Some(image);
+                        photo.is_picture_current = false;
+                        photo.reducing = photo.reducing.map(|_| false);
+                    }
+                    // The edits are kept and saved all the same.
+                    Err(problem) => {
+                        let warning = format!("the photo could not be drawn again: {problem}");
+                        self.warnings.push(warning);
                     }
                 }
             }
             Event::Reduced(id, picture) => {
-                let photo = self.photo.as_mut().filter(|photo| photo.id == id)?;
-                photo.is_reducing = false;
+                let photo = self.photo_mut(id)?;
+                let is_current = photo.reducing.take() == Some(true);
                 // Without one, the last stays. Trying the same again at once would not help.
                 photo.picture = Some(picture?);
+                photo.is_picture_current = is_current;
             }
+            Event::StartProject => return self.start(None),
+            Event::Started(id, result) => {
+                let is_leaving = self.is_leaving();
+                let photo = self.photo_mut(id)?;
+                let PhotoFile::Raw(raw) = &mut photo.file else {
+                    return None;
+                };
+                raw.is_starting = false;
+                match result {
+                    Ok(project) => {
+                        photo.name = name(&project.path());
+                        let editing = Editing::new(project, raw.state.clone());
+                        photo.file = PhotoFile::Project(Box::new(editing));
+                    }
+                    // Nothing was edited yet, so nothing is lost without a project.
+                    Err(_) if is_leaving => {}
+                    Err(StartError::Place(problem)) => {
+                        raw.problem = Some(sentence(&problem));
+                        return self.choose_place();
+                    }
+                    Err(StartError::Other(problem)) => {
+                        self.error = Some(Error {
+                            is_open: true,
+                            ..Error::new(photo.name.clone(), &problem)
+                        });
+                    }
+                }
+                return self.leave();
+            }
+            Event::PlaceChosen(id, place) => {
+                self.is_choosing = false;
+                let place = place?;
+                match &mut self.photo_mut(id)?.file {
+                    PhotoFile::Raw(_) => return self.start(Some(place)),
+                    PhotoFile::Project(editing) => editing.save_at(place),
+                }
+            }
+            Event::ExposureMoved(steps) => self.editing_mut()?.move_exposure(steps),
+            Event::AdjustmentFinished => self.editing_mut()?.finish(),
+            Event::ExposureTyped(text) => self.editing_mut()?.type_exposure(text),
+            Event::ExposureEntered => self.editing_mut()?.enter_typed(),
+            Event::Save => {
+                self.is_menu_open = false;
+                let editing = self.editing_mut()?;
+                editing.enter_typed();
+                editing.save_now();
+            }
+            Event::Saved(id, result) => {
+                self.saves += u64::from(result.is_ok());
+                let photo = self.photo_mut(id)?;
+                if let PhotoFile::Project(editing) = &mut photo.file {
+                    editing.saved(result);
+                    photo.name = name(&editing.project().path());
+                }
+                return self.leave();
+            }
+            Event::SaveAnyway => {
+                // Only as the answer to the question.
+                if self.question()?.save_anyway.is_some() {
+                    self.editing_mut()?.save_anyway();
+                }
+            }
+            Event::SaveElsewhere => return self.choose_place(),
+            Event::CloseWithoutSaving => {
+                if self.question()?.is_leaving {
+                    self.photo = None;
+                    return self.leave();
+                }
+            }
+            Event::QuestionCancelled => self.cancel_question(),
             Event::Room(width, height) => self.room = (width, height),
             Event::Scale(scale) => self.scale = scale,
             Event::ErrorDismissed => self.error = None,
@@ -311,21 +494,185 @@ impl State {
         self.reduce()
     }
 
-    /// The way to end the program, if it is to end and no work is under way that must not be cut off.
-    fn quit(&self) -> Option<Action> {
-        if self.unfinished > 0 {
+    /// The work that is due now besides what [`handle`](Self::handle) gave: saving the project, and drawing it with
+    /// its latest edits. To be called after each event.
+    pub fn due(&mut self) -> Vec<Action> {
+        let Some(photo) = &mut self.photo else {
+            return Vec::new();
+        };
+        let PhotoFile::Project(editing) = &mut photo.file else {
+            return Vec::new();
+        };
+        let save = editing.next_save().map(|save| Action::Save(photo.id, save));
+        let revision = editing.revision();
+        let is_drawn = revision == photo.revision;
+        let render = photo.stage.as_ref().filter(|_| !is_drawn).map(|stage| {
+            let switch = AbandonSwitch::default();
+            if let Some(last) = photo.rendering.replace(switch.clone()) {
+                last.abandon();
+            }
+            photo.revision = revision;
+            let chain = editing.finished().chain.clone();
+            Action::Render(photo.id, revision, Arc::clone(stage), chain, switch)
+        });
+        save.into_iter().chain(render).collect()
+    }
+
+    /// The open photo, if it is the one with this number.
+    fn photo_mut(&mut self, id: PhotoId) -> Option<&mut Photo> {
+        self.photo.as_mut().filter(|photo| photo.id == id)
+    }
+
+    /// The open project, if there is one.
+    fn editing_mut(&mut self) -> Option<&mut Editing> {
+        match &mut self.photo.as_mut()?.file {
+            PhotoFile::Project(editing) => Some(editing),
+            PhotoFile::Raw(_) => None,
+        }
+    }
+
+    /// Counts a control that still moves, and a value that was typed, as finished, since the photo may close.
+    fn finish_adjustments(&mut self) {
+        if let Some(editing) = self.editing_mut() {
+            editing.enter_typed();
+        }
+    }
+
+    /// Starts a project for the raw file, at this place if there is one.
+    fn start(&mut self, place: Option<PathBuf>) -> Option<Action> {
+        let photo = self.photo.as_mut()?;
+        let PhotoFile::Raw(raw) = &mut photo.file else {
+            return None;
+        };
+        if raw.is_starting || self.is_choosing {
             return None;
         }
-        Some(match self.quitting? {
-            Quitting::Window => Action::Quit,
-            Quitting::System => Action::AgreeToQuit,
-        })
+        raw.is_starting = true;
+        raw.problem = None;
+        let source = Arc::clone(&raw.raw);
+        Some(Action::Start(photo.id, source, raw.state.clone(), place))
+    }
+
+    /// Lets the user choose where to save the project.
+    fn choose_place(&mut self) -> Option<Action> {
+        let photo = self.photo.as_ref()?;
+        let suggested = match &photo.file {
+            PhotoFile::Raw(raw) => raw.path.with_extension("cahun"),
+            PhotoFile::Project(editing) => editing.project().path(),
+        };
+        // A second dialog would only cover the first.
+        let is_first = !std::mem::replace(&mut self.is_choosing, true);
+        is_first.then_some(Action::ChoosePlace(photo.id, suggested))
+    }
+
+    /// Whether the open photo is to close.
+    fn is_leaving(&self) -> bool {
+        let next = self.opening.as_ref();
+        let is_next_read = next.is_some_and(|opening| opening.read.is_some());
+        self.quitting.is_some() || self.is_closing || is_next_read
+    }
+
+    /// Closes the photo, if it is to close and nothing is pending, and goes on with what it makes way for. Asks the
+    /// user first if it could not be saved.
+    fn leave(&mut self) -> Option<Action> {
+        if !self.is_leaving() {
+            return self.reduce();
+        }
+        match self.photo.as_mut().map(|photo| &mut photo.file) {
+            Some(PhotoFile::Raw(raw)) if raw.is_starting => return None,
+            Some(PhotoFile::Project(editing)) if editing.is_busy() => return None,
+            Some(PhotoFile::Project(editing)) if editing.is_unsaved() => {
+                editing.ask();
+                // macOS waits only so long for an answer, and the user may take longer. So it gets one now, and
+                // the window ends the program once the user has decided.
+                let is_system = self.quitting == Some(Quitting::System);
+                return is_system.then(|| {
+                    self.quitting = Some(Quitting::Window);
+                    Action::AnswerQuit(false)
+                });
+            }
+            _ => {}
+        }
+        match self.quitting.take() {
+            Some(Quitting::Window) => return Some(Action::Quit),
+            Some(Quitting::System) => return Some(Action::AnswerQuit(true)),
+            None => {}
+        }
+        if std::mem::replace(&mut self.is_closing, false) {
+            self.photo = None;
+            self.error = None;
+            self.warnings.clear();
+            self.left_out.clear();
+        }
+        let mut opening = self.opening.take_if(|opening| opening.read.is_some())?;
+        let opened = opening.read.take()?;
+        if opening.saves != self.saves && matches!(opened.source, Source::Project { .. }) {
+            // It can be the project that was saved since, perhaps under another name.
+            let read = Action::Read(opening.id, opening.path.clone());
+            opening.saves = self.saves;
+            self.opening = Some(opening);
+            return Some(read);
+        }
+        Some(self.show(opening.id, opening.path, opened))
+    }
+
+    /// Makes this the open photo.
+    fn show(&mut self, id: PhotoId, path: PathBuf, opened: Opened) -> Action {
+        let name = name(&path);
+        let (file, state) = match opened.source {
+            Source::Raw { raw, project } => {
+                let state = PhotoState::starting(opened.sensor.calibration().highlight_room);
+                let raw = RawFile {
+                    path,
+                    raw,
+                    project,
+                    state: state.clone(),
+                    is_starting: false,
+                    problem: None,
+                };
+                (PhotoFile::Raw(Box::new(raw)), state)
+            }
+            Source::Project { project, state } => {
+                let editing = Editing::new(project, state.clone());
+                (PhotoFile::Project(Box::new(editing)), state)
+            }
+        };
+        self.warnings.clear();
+        self.photo = Some(Photo {
+            id,
+            name,
+            file,
+            stage: None,
+            finished: None,
+            revision: 0,
+            rendering: None,
+            picture: None,
+            is_picture_current: false,
+            reducing: None,
+        });
+        Action::Develop(id, opened.sensor, state)
+    }
+
+    /// The user wants to go on as before, with the project unsaved for now.
+    fn cancel_question(&mut self) {
+        if let Some(editing) = self.editing_mut() {
+            editing.stop_asking();
+        }
+        self.quitting = None;
+        self.is_closing = false;
+        // One that is still being read asks again once it was.
+        self.opening.take_if(|opening| opening.read.is_some());
     }
 
     /// Starts to open the file at `path`. An open photo stays until the file has been read and checked.
     fn open(&mut self, path: PathBuf) -> Action {
         self.last_id.0 += 1;
-        self.opening = Some((self.last_id, path.clone()));
+        self.opening = Some(Opening {
+            id: self.last_id,
+            path: path.clone(),
+            saves: self.saves,
+            read: None,
+        });
         self.error = None;
         self.left_out.clear();
         Action::Read(self.last_id, path)
@@ -343,14 +690,12 @@ impl State {
         let room = self.physical_room();
         let photo = self.photo.as_mut()?;
         let size = photo.size(room)?;
-        let is_made = photo
-            .picture
-            .as_ref()
-            .is_some_and(|made| made.size() == size);
-        if is_made || photo.is_reducing || room.0 == 0 || room.1 == 0 {
+        let picture = photo.picture.as_ref();
+        let is_made = photo.is_picture_current && picture.is_some_and(|made| made.size() == size);
+        if is_made || photo.reducing.is_some() || room.0 == 0 || room.1 == 0 {
             return None;
         }
-        photo.is_reducing = true;
+        photo.reducing = Some(true);
         let image = Arc::clone(photo.finished.as_ref()?);
         Some(Action::Reduce(photo.id, image, size))
     }
@@ -359,7 +704,7 @@ impl State {
     pub fn content(&self) -> Content {
         let Some(photo) = &self.photo else {
             return match &self.opening {
-                Some((_, path)) => Content::Busy(format!("Opening {}…", name(path))),
+                Some(opening) => Content::Busy(format!("Opening {}…", name(&opening.path))),
                 None => Content::Empty,
             };
         };
@@ -393,6 +738,59 @@ impl State {
         warnings.map(|warning| sentence(warning)).collect()
     }
 
+    /// What the opening panel shows. `None` unless a raw file without a project is open.
+    pub fn opening_panel(&self) -> Option<OpeningPanel> {
+        match &self.photo.as_ref()?.file {
+            PhotoFile::Raw(raw) => Some(OpeningPanel {
+                project: raw.project.clone(),
+                is_starting: raw.is_starting,
+                problem: raw.problem.clone(),
+            }),
+            PhotoFile::Project(_) => None,
+        }
+    }
+
+    /// The open project, if there is one.
+    pub fn editing(&self) -> Option<&Editing> {
+        match &self.photo.as_ref()?.file {
+            PhotoFile::Project(editing) => Some(editing),
+            PhotoFile::Raw(_) => None,
+        }
+    }
+
+    /// The warning that the project is not saved, until it is.
+    pub fn save_warning(&self) -> Option<String> {
+        let problem = problem_text(self.editing()?.problem()?);
+        Some(format!(
+            "Your latest changes are not saved: {problem}. Cahun tries again after each change."
+        ))
+    }
+
+    /// What the user is to decide about a project that is not saved.
+    pub fn question(&self) -> Option<Question> {
+        let editing = self.editing().filter(|editing| editing.is_asking())?;
+        let problem = editing.problem()?;
+        Some(Question {
+            problem: sentence(problem_text(problem)),
+            save_anyway: match problem {
+                SaveError::Changed => Some("Replace It"),
+                SaveError::Gone => Some("Create It Again"),
+                SaveError::Failed(_) => None,
+            },
+            is_leaving: self.is_leaving(),
+        })
+    }
+
+    /// Whether the photo closes as soon as it is saved.
+    pub fn is_waiting_for_save(&self) -> bool {
+        let is_busy = match self.photo.as_ref().map(|photo| &photo.file) {
+            Some(PhotoFile::Raw(raw)) => raw.is_starting,
+            Some(PhotoFile::Project(editing)) => editing.is_busy(),
+            None => false,
+        };
+        is_busy && self.is_leaving()
+    }
+
     /// Whether a photo is open or being opened.
     pub fn has_photo(&self) -> bool {
         self.photo.is_some() || self.opening.is_some()
@@ -421,6 +819,15 @@ fn name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// Why a project was not saved, worded to follow other words.
+fn problem_text(problem: &SaveError) -> &str {
+    match problem {
+        SaveError::Changed => "another program has changed the project's file",
+        SaveError::Gone => "the project's file is no longer where it was",
+        SaveError::Failed(problem) => problem,
+    }
+}
+
 /// Words that could follow others, as a sentence of their own.
 fn sentence(words: &str) -> String {
     let mut letters = words.chars();
@@ -440,6 +847,35 @@ pub(crate) mod tests {
     use editor_core::workers::Workers;
 
     use super::*;
+    use crate::editing::tests::NoProject;
+
+    /// A raw file that never gives a project.
+    #[derive(Debug)]
+    struct NoRaw;
+
+    impl RawPhoto for NoRaw {
+        fn start_project(
+            &self,
+            _state: &PhotoState,
+            _place: Option<&Path>,
+        ) -> Result<Arc<dyn Project>, StartError> {
+            Err(StartError::Other("not here".to_owned()))
+        }
+    }
+
+    /// The tiny photo, read from a raw file without a project.
+    fn raw_photo() -> Result<Opened, SensorError> {
+        let raw = Arc::new(NoRaw);
+        let source = Source::Raw { raw, project: None };
+        sensor().map(|sensor| Opened { sensor, source })
+    }
+
+    /// The tiny photo, read from the project `name` with this state.
+    fn project_photo(name: &'static str, state: PhotoState) -> Result<Opened, SensorError> {
+        let project = Arc::new(NoProject(name));
+        let source = Source::Project { project, state };
+        sensor().map(|sensor| Opened { sensor, source })
+    }
 
     /// A tiny photo of an even gray, from a made-up camera with a Bayer sensor.
     pub(crate) fn sensor() -> Result<Arc<SensorValues>, SensorError> {
@@ -485,7 +921,9 @@ pub(crate) mod tests {
     /// A developed photo of this width and height.
     fn finished(width: usize, height: usize, warnings: &[&str]) -> Result<Finished, String> {
         let image = Image::new(width, vec![[0.5; 3]; width * height]).ok_or("no image")?;
+        let stage = Image::new(1, vec![[0.5, 0.0, 0.0]]).ok_or("no image")?;
         Ok(Finished {
+            stage: Arc::new(stage),
             image: Arc::new(image),
             warnings: warnings.iter().map(ToString::to_string).collect(),
         })
@@ -517,8 +955,8 @@ pub(crate) mod tests {
         state.handle(Event::Scale(2.0));
         state.handle(Event::Room(150.0, 150.0));
         let id = open(&mut state, "photos/first.raf")?;
-        let action = state.handle(Event::Read(id, Ok(sensor()?)));
-        assert!(matches!(action, Some(Action::Develop(develop, _)) if develop == id));
+        let action = state.handle(Event::Read(id, Ok(raw_photo()?)));
+        assert!(matches!(action, Some(Action::Develop(develop, ..)) if develop == id));
         let developed = finished(600, 400, &["the noise could not be measured"]);
         let action = state.handle(Event::Developed(id, developed));
         assert!(reduce(&mut state, action)?.is_none());
@@ -539,7 +977,7 @@ pub(crate) mod tests {
         assert!(matches!(state.content(), Content::Empty));
         let id = open(&mut state, "photos/first.raf")?;
         assert!(matches!(state.content(), Content::Busy(words) if words == "Opening first.raf…"));
-        state.handle(Event::Read(id, Ok(sensor()?)));
+        state.handle(Event::Read(id, Ok(raw_photo()?)));
         assert!(
             matches!(state.content(), Content::Busy(words) if words == "Developing first.raf…")
         );
@@ -575,7 +1013,7 @@ pub(crate) mod tests {
     fn test_handle_second_photo_replaces_the_first_once_read() -> Result<(), Box<dyn StdError>> {
         let (mut state, first) = with_photo()?;
         let second = open(&mut state, "second.raf")?;
-        state.handle(Event::Read(second, Ok(sensor()?)));
+        state.handle(Event::Read(second, Ok(raw_photo()?)));
         assert_eq!(state.photo_name(), Some("second.raf"));
         assert!(state.warnings().is_empty());
         // Results for the first photo come too late.
@@ -593,14 +1031,18 @@ pub(crate) mod tests {
         let mut state = State::new();
         let first = open(&mut state, "first.raf")?;
         let second = open(&mut state, "second.raf")?;
-        assert!(state.handle(Event::Read(first, Ok(sensor()?))).is_none());
+        assert!(state.handle(Event::Read(first, Ok(raw_photo()?))).is_none());
         assert!(
             state
                 .handle(Event::Read(first, Err("late".into())))
                 .is_none()
         );
         assert!(state.error().is_none());
-        assert!(state.handle(Event::Read(second, Ok(sensor()?))).is_some());
+        assert!(
+            state
+                .handle(Event::Read(second, Ok(raw_photo()?)))
+                .is_some()
+        );
         assert_eq!(state.photo_name(), Some("second.raf"));
         Ok(())
     }
@@ -618,7 +1060,7 @@ pub(crate) mod tests {
         assert_eq!(path, Path::new("a/one.raf"));
         assert!(state.handle(Event::Dropped("a/two.raf".into())).is_none());
         assert!(state.handle(Event::Dropped("a/three.raf".into())).is_none());
-        state.handle(Event::Read(id, Ok(sensor()?)));
+        state.handle(Event::Read(id, Ok(raw_photo()?)));
         let warning =
             "Only one file can be opened at a time, so these were left out: two.raf, three.raf.";
         assert_eq!(state.warnings(), [warning]);
@@ -686,7 +1128,7 @@ pub(crate) mod tests {
         // An open photo that was only looked at has nothing to lose.
         let (mut state, _) = with_photo()?;
         let answer = state.handle(Event::QuitAsked);
-        assert!(matches!(answer, Some(Action::AgreeToQuit)));
+        assert!(matches!(answer, Some(Action::AnswerQuit(true))));
         let (mut state, _) = with_photo()?;
         let answer = state.handle(Event::CloseWindow);
         assert!(matches!(answer, Some(Action::Quit)));
@@ -694,53 +1136,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_handle_quitting_waits_for_all_pending_work() {
-        for (ask, is_system) in [(Event::QuitAsked, true), (Event::CloseWindow, false)] {
-            let mut state = State::new();
-            state.handle(Event::WorkBegan);
-            state.handle(Event::WorkBegan);
-            assert!(state.handle(ask.clone()).is_none());
-            // Nothing else gives the answer, and neither does asking again.
-            assert!(state.handle(Event::Scale(2.0)).is_none());
-            assert!(state.handle(ask).is_none());
-            assert!(state.handle(Event::WorkEnded).is_none());
-            match state.handle(Event::WorkEnded) {
-                Some(Action::AgreeToQuit) => assert!(is_system),
-                Some(Action::Quit) => assert!(!is_system),
-                other => panic!("{other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn test_handle_work_that_ends_does_not_quit_unasked() {
-        let mut state = State::new();
-        state.handle(Event::WorkBegan);
-        assert!(state.handle(Event::WorkEnded).is_none());
-    }
-
-    #[test]
-    fn test_handle_system_gets_its_answer_when_the_window_closes_too() {
-        for asks in [
-            [Event::QuitAsked, Event::CloseWindow],
-            [Event::CloseWindow, Event::QuitAsked],
-        ] {
-            let mut state = State::new();
-            state.handle(Event::WorkBegan);
-            for ask in asks {
-                assert!(state.handle(ask).is_none());
-            }
-            let answer = state.handle(Event::WorkEnded);
-            assert!(matches!(answer, Some(Action::AgreeToQuit)));
-        }
-    }
-
-    #[test]
     fn test_handle_close_abandons_a_file_being_read() -> Result<(), Box<dyn StdError>> {
         let mut state = State::new();
         let id = open(&mut state, "first.raf")?;
         assert!(state.handle(Event::Close).is_none());
-        assert!(state.handle(Event::Read(id, Ok(sensor()?))).is_none());
+        assert!(state.handle(Event::Read(id, Ok(raw_photo()?))).is_none());
         assert!(matches!(state.content(), Content::Empty));
         Ok(())
     }
@@ -802,7 +1202,7 @@ pub(crate) mod tests {
     fn test_handle_failure_while_developing_is_an_error() -> Result<(), Box<dyn StdError>> {
         let mut state = State::new();
         let id = open(&mut state, "first.raf")?;
-        state.handle(Event::Read(id, Ok(sensor()?)));
+        state.handle(Event::Read(id, Ok(raw_photo()?)));
         state.handle(Event::Developed(id, Err("something went wrong".into())));
         assert_eq!(
             state.error().map(|error| error.file.as_str()),
@@ -811,4 +1211,6 @@ pub(crate) mod tests {
         assert!(matches!(state.content(), Content::Empty));
         Ok(())
     }
+
+    mod projects;
 }

@@ -4,9 +4,11 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use editor_core::metadata::Metadata;
 use editor_core::sensor::SensorValues;
+use editor_core::state::State;
 use rawzip::{FileReader, ReaderAt};
 use toml::de::{DeTable, DeValue};
 
@@ -15,7 +17,7 @@ use crate::description::{MAX_VALUES, read_description, write_description};
 use crate::error::{PresetError, ProjectError};
 use crate::metadata::{self, read_metadata, write_metadata};
 use crate::preset::{self, Layout, MAX_EDITS, parse_state};
-use crate::state::{State, write_state};
+use crate::state::write_state;
 use crate::text::count_separators;
 
 /// The most bytes of `project.toml`, which has about 1 KB.
@@ -40,7 +42,7 @@ const STATE_TOO_LARGE: &str =
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     /// What the camera's sensor recorded.
-    pub sensor: SensorValues,
+    pub sensor: Arc<SensorValues>,
     /// Everything the raw file says about the photo.
     pub metadata: Metadata,
     /// The snapshots, in their order.
@@ -118,7 +120,7 @@ fn read(file: impl ReaderAt, length: u64) -> Result<Project, ProjectError> {
         other => ProjectError::Damaged(other.to_string()),
     })?;
     Ok(Project {
-        sensor,
+        sensor: Arc::new(sensor),
         metadata,
         snapshots,
         state,
@@ -158,11 +160,16 @@ fn check_snapshot(content: &str) -> Result<(), &'static str> {
 /// When `out` cannot be written, or the project has more than [`read_project`] would accept. In the second case
 /// nothing was written.
 pub fn write_project(project: &Project, out: impl Write) -> Result<(), ProjectError> {
+    write_with(project, &project.state, out)
+}
+
+/// Writes this project like [`write_project`], but with `state` in place of its own.
+pub fn write_with(project: &Project, state: &State, out: impl Write) -> Result<(), ProjectError> {
     let Project {
         sensor,
         metadata,
         snapshots,
-        state,
+        ..
     } = project;
     if state.chain.edits.len() > MAX_EDITS {
         return Err(ProjectError::TooMuch(TOO_MANY_EDITS));
@@ -205,4 +212,4 @@ pub fn write_project(project: &Project, out: impl Write) -> Result<(), ProjectEr
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

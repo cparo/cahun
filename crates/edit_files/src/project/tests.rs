@@ -14,13 +14,13 @@ use crate::{description, state};
 const SNAPSHOT: &str = "# kept\nname = \"caf\u{e9}\"\ntime = 2027-01-02T03:04:05+13:45\n\n\
     [sensor_stage]\nmagic = 3 # from a newer Cahun\n\n[[edit]]\ntype = \"bloom\"\n";
 
-fn project() -> Result<Project, Box<dyn Error>> {
+pub fn project() -> Result<Project, Box<dyn Error>> {
     let snapshot = |number, content: &str| Snapshot {
         number,
         content: content.to_owned(),
     };
     Ok(Project {
-        sensor: description::tests::sensor(&description::tests::example()?)?,
+        sensor: description::tests::sensor(&description::tests::example()?)?.into(),
         metadata: metadata::tests::example(),
         snapshots: vec![
             snapshot(1, SNAPSHOT),
@@ -30,7 +30,7 @@ fn project() -> Result<Project, Box<dyn Error>> {
     })
 }
 
-fn write(project: &Project) -> Result<Vec<u8>, ProjectError> {
+pub fn write(project: &Project) -> Result<Vec<u8>, ProjectError> {
     let mut file = Vec::new();
     write_project(project, &mut file)?;
     Ok(file)
@@ -370,7 +370,7 @@ fn test_read_develops_the_most_extreme_sensor_values() -> Result<(), Box<dyn Err
     calibration.white_balance.green = 1.0;
     calibration.white_balance.blue = 1.0;
     let mut project = project()?;
-    project.sensor = description::tests::sensor(&description)?;
+    project.sensor = description::tests::sensor(&description)?.into();
     let found = read_bytes(&write(&project)?)?;
     assert_eq!(found.sensor, project.sensor);
     for stage in [SensorStage::default(), project.state.sensor_stage] {

@@ -3,11 +3,10 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use edit_files::State;
 use editor_core::color::{encode_srgb, fit_to_srgb};
 use editor_core::develop::Warning;
-use editor_core::edit::EditChain;
 use editor_core::sensor::SensorValues;
+use editor_core::state::State;
 use editor_core::workers::Workers;
 
 use crate::arguments::ExportOptions;
@@ -52,10 +51,7 @@ pub fn develop(
             chain: preset.chain,
             export: preset.export,
         },
-        None => State {
-            chain: EditChain::starting(sensor.calibration().highlight_room),
-            ..State::default()
-        },
+        None => State::starting(sensor.calibration().highlight_room),
     };
     create(&sensor, &state, output, options)
 }
@@ -284,13 +280,10 @@ mod tests {
                 chain: preset.chain,
                 export: preset.export,
             },
-            None => State {
-                chain: EditChain::starting(sensor.calibration().highlight_room),
-                ..State::default()
-            },
+            None => State::starting(sensor.calibration().highlight_room),
         };
         let project = Project {
-            sensor,
+            sensor: sensor.into(),
             metadata: raw_import::read_metadata(raw)?,
             snapshots: Vec::new(),
             state,

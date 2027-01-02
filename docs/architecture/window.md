@@ -73,10 +73,12 @@ read or write.
   application delegate in place to do so.
 - After each upgrade of `iced`, a person must try every way of quitting with work pending.
 - After a failed save, each of them must first ask as
-  [Protecting the saved project](projects.md#protecting-the-saved-project) requires.
+  [Protecting the saved project](projects.md#protecting-the-saved-project) requires. If macOS asked, it must be told "no" at once, and
+  the window must end the program after the user's decision.
 
 ([ADR-0097](../adrs/0097-closing-and-quitting-wait-for-saves-and-exports.md),
-[ADR-0128](../adrs/0128-quitting-waits-by-extending-the-application.md))
+[ADR-0128](../adrs/0128-quitting-waits-by-extending-the-application.md),
+[ADR-0132](../adrs/0132-after-a-failed-save-the-system-is-told-not-to-quit.md))
 
 ## Files opened from the Finder
 
