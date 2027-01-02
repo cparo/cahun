@@ -24,7 +24,8 @@ The strip under the photo shows how it is made, from left to right. First comes 
 then every edit, in the order in which they are applied. The order matters: sharpening before a tone curve does not look the same as after it.
 Each step has a picture of the photo as it is after that step. The pictures are updated when you finish a change.
 
-Click a step to select it. Its controls then appear beside the photo. Without a project, you can look at
+Click a step to select it. Its controls then appear beside the photo, and a line in the photo
+[compares the step with the finished photo](README.md#comparing-a-step-with-the-finished-photo). Without a project, you can look at
 the steps, but not change them.
 
 - **Add edit…**, after the last step – adds an edit at the end:

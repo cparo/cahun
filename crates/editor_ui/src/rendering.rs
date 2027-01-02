@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use editor_core::Abandoned;
 use editor_core::develop::SensorStage;
-use editor_core::edit::EditChain;
+use editor_core::edit::{Edit, EditChain};
 use editor_core::histogram::Histogram;
 use editor_core::image::{Image, LinearSrgb};
 use editor_core::preview::{KeptImages, KeptStage, Quick};
@@ -16,7 +16,7 @@ use editor_core::state::{State, Step};
 use editor_core::workers::Workers;
 
 use crate::picture::Picture;
-use crate::previews::{Size, View};
+use crate::previews::{Sides, Size, View};
 
 /// Everything that changes how a photo looks.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +41,28 @@ impl Look {
     pub fn put_into(self, state: &mut State) {
         state.sensor_stage = self.sensor_stage;
         state.chain = self.chain;
+    }
+
+    /// The look after this step, with the chain cut off there. `None` if that is how the finished image looks as well,
+    /// since no edit after the step has any effect.
+    ///
+    /// It leaves out the edits without effect, so that the same image always has the same look.
+    pub fn after(&self, step: Step) -> Option<Self> {
+        let edits = &self.chain.edits;
+        let length = match step {
+            Step::SensorStage => 0,
+            Step::Edit(at) => (at + 1).min(edits.len()),
+        };
+        let (before, after) = edits.split_at(length);
+        after.iter().any(Edit::has_effect).then(|| {
+            let edits = before.iter().filter(|edit| edit.has_effect());
+            Self {
+                sensor_stage: self.sensor_stage,
+                chain: EditChain {
+                    edits: edits.cloned().collect(),
+                },
+            }
+        })
     }
 }
 
@@ -101,6 +123,8 @@ pub struct QuickWork {
     pub view: View,
     /// Whether to calculate only half the width and height.
     pub is_half: bool,
+    /// Whether to show the image after the selected step as well, on the left of the wipe.
+    pub has_left: bool,
     /// How much memory the reduced images may take, in bytes.
     pub room: usize,
 }
@@ -113,7 +137,7 @@ pub struct QuickDone {
     /// The reduced images to keep.
     pub kept: KeptImages,
     /// What to show.
-    pub picture: Arc<Picture>,
+    pub pictures: Sides<Arc<Picture>>,
 }
 
 impl QuickWork {
@@ -140,9 +164,13 @@ impl QuickWork {
             part: view.part,
             is_half: self.is_half,
         };
-        let image = kept.render(&stage, &quick, self.room, workers)?;
+        let (right, left) = kept.render_sides(&stage, &quick, self.has_left, self.room, workers)?;
+        let picture = |image| Picture::quick(image, workers).map(Arc::new);
         Ok(QuickDone {
-            picture: Arc::new(Picture::quick(&image, workers)?),
+            pictures: Sides {
+                left: left.as_ref().map(picture).transpose()?,
+                right: picture(&right)?,
+            },
             stage,
             kept,
         })
@@ -160,6 +188,8 @@ pub struct ExactWork {
     pub look: Look,
     /// The size of the preview, if there is room for one.
     pub size: Option<Size>,
+    /// The step after which the image is to be on the left of the wipe, if that is to be made too.
+    pub left: Option<Step>,
 }
 
 /// A photo with all its edits at full size.
@@ -173,8 +203,21 @@ pub struct Finished {
     pub image: Arc<Image<LinearSrgb>>,
     /// The exact preview, if there is room for one.
     pub picture: Option<Arc<Picture>>,
+    /// The left side of the wipe, if it was asked for and there is room.
+    pub left: Option<Left>,
     /// The strip's pictures.
     pub steps: StepPictures,
+}
+
+/// The image after the selected step, for the left side of the wipe.
+#[derive(Debug, Clone)]
+pub struct Left {
+    /// What the image was made with.
+    pub look: Look,
+    /// The image at full size. It was brought into sRGB in the same way as the finished one.
+    pub image: Arc<Image<LinearSrgb>>,
+    /// The exact preview of it.
+    pub picture: Arc<Picture>,
 }
 
 impl ExactWork {
@@ -189,14 +232,12 @@ impl ExactWork {
             stage,
             look,
             size,
+            left,
         } = self;
-        let stage = stage.filter(|stage| *stage.settings() == look.sensor_stage);
-        let stage = match stage {
-            Some(stage) => stage,
-            None => Arc::new(KeptStage::develop(&sensor, &look.sensor_stage, workers)?),
-        };
+        let stage = stage_for(&look, &sensor, stage, workers)?;
         let room = (STEP_PICTURE.0 as usize, STEP_PICTURE.1 as usize);
-        let (image, steps) = stage.finish_with_steps(&look.chain, room, workers)?;
+        let made = stage.finish_with_steps(&look.chain, left, room, workers)?;
+        let (image, steps) = (made.image, made.pictures);
         let small = |image| Picture::whole(image, workers).map(Arc::new);
         let steps = StepPictures {
             sensor_stage: small(&steps.sensor_stage)?,
@@ -204,12 +245,118 @@ impl ExactWork {
             histograms: steps.histograms,
         };
         let picture = size.map(|size| Picture::new(&image, size, workers).map(Arc::new));
+        let left_look = left.and_then(|step| look.after(step));
+        let left = match (left_look, made.after_step, size) {
+            (Some(look), Some(image), Some(size)) => Some(Left {
+                look,
+                picture: Arc::new(Picture::new(&image, size, workers)?),
+                image: Arc::new(image),
+            }),
+            _ => None,
+        };
         Ok(Finished {
             look,
             stage,
             steps,
             picture: picture.transpose()?,
+            left,
             image: Arc::new(image),
+        })
+    }
+}
+
+/// What is kept of the sensor stage for this look. It runs again only if its settings have changed.
+fn stage_for(
+    look: &Look,
+    sensor: &SensorValues,
+    kept: Option<Arc<KeptStage>>,
+    workers: &Workers,
+) -> Result<Arc<KeptStage>, Abandoned> {
+    match kept.filter(|stage| *stage.settings() == look.sensor_stage) {
+        Some(stage) => Ok(stage),
+        None => KeptStage::develop(sensor, &look.sensor_stage, workers).map(Arc::new),
+    }
+}
+
+/// The left side of the wipe to make, for a finished image that there is already.
+#[derive(Debug, Clone)]
+pub struct LeftWork {
+    /// What the raw file recorded.
+    pub sensor: Arc<SensorValues>,
+    /// What is kept of the sensor stage.
+    pub stage: Arc<KeptStage>,
+    /// How the image after the selected step looks ([`Look::after`]).
+    pub look: Look,
+    /// The full-size image with that look, if it is kept.
+    pub image: Option<Arc<Image<LinearSrgb>>>,
+    /// The size of the preview.
+    pub size: Size,
+}
+
+/// The left side of the wipe, with what to keep of the sensor stage.
+#[derive(Debug, Clone)]
+pub struct LeftDone {
+    /// What to keep of the sensor stage.
+    pub stage: Arc<KeptStage>,
+    /// The left side.
+    pub left: Left,
+}
+
+impl LeftWork {
+    /// Makes the left side. Only what is not kept is calculated.
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned.
+    pub fn run(self, workers: &Workers) -> Result<LeftDone, Abandoned> {
+        let (look, mut stage) = (self.look, self.stage);
+        let image = match self.image {
+            Some(image) => image,
+            None => {
+                stage = stage_for(&look, &self.sensor, Some(stage), workers)?;
+                Arc::new(stage.finish(&look.chain, workers)?)
+            }
+        };
+        let picture = Arc::new(Picture::new(&image, self.size, workers)?);
+        let left = Left {
+            look,
+            image,
+            picture,
+        };
+        Ok(LeftDone { stage, left })
+    }
+}
+
+/// An exact preview to make from a finished image that there is already.
+#[derive(Debug, Clone)]
+pub struct ReduceWork {
+    /// The finished image.
+    pub image: Arc<Image<LinearSrgb>>,
+    /// The size of the preview.
+    pub size: Size,
+    /// The left side of the wipe, if that is to be made too.
+    pub left: Option<LeftWork>,
+}
+
+/// An exact preview with the left side of the wipe, if that was asked for.
+#[derive(Debug, Clone)]
+pub struct Reduced {
+    /// The exact preview.
+    pub picture: Arc<Picture>,
+    /// The left side.
+    pub left: Option<LeftDone>,
+}
+
+impl ReduceWork {
+    /// Makes the preview.
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned.
+    pub fn run(self, workers: &Workers) -> Result<Reduced, Abandoned> {
+        Ok(Reduced {
+            picture: Arc::new(Picture::new(&self.image, self.size, workers)?),
+            left: self.left.map(|left| left.run(workers)).transpose()?,
         })
     }
 }
@@ -254,6 +401,7 @@ mod tests {
             stage,
             look: look.clone(),
             size: Some((6, 4)),
+            left: None,
         };
         Ok(work.run(&Workers::all())?)
     }
@@ -287,6 +435,7 @@ mod tests {
                         selected: Step::Edit(0),
                         view: whole(),
                         is_half: stops < 0.0,
+                        has_left: room > 0,
                         room,
                     };
                     let done = quick.run(&workers)?;
@@ -312,6 +461,7 @@ mod tests {
                 selected: Step::SensorStage,
                 view: whole(),
                 is_half: false,
+                has_left: false,
                 room: usize::MAX,
             };
             Ok(quick.run(&Workers::all())?)
@@ -322,7 +472,91 @@ mod tests {
         look.sensor_stage.hot_pixel_fix = HotPixelFix::new(1, false)?;
         let done = run(look.clone())?;
         assert_eq!(*done.stage.settings(), look.sensor_stage);
-        assert_eq!(done.picture.size(), (6, 4));
+        assert_eq!(done.pictures.right.size(), (6, 4));
+        Ok(())
+    }
+
+    #[test]
+    fn test_after_is_none_exactly_if_the_finished_image_looks_the_same()
+    -> Result<(), Box<dyn Error>> {
+        let whole = look(0.0)?;
+        let edits = &whole.chain.edits;
+        let after = |look: &Look, step| look.after(step).map(|look| look.chain.edits);
+        // The exposure is at 0, so it changes nothing.
+        assert_eq!(after(&whole, Step::SensorStage), Some(vec![]));
+        assert_eq!(after(&whole, Step::Edit(0)), Some(vec![]));
+        assert_eq!(after(&whole, Step::Edit(1)), Some(vec![edits[1].clone()]));
+        assert_eq!(after(&whole, Step::Edit(2)), None);
+        // With sharpening skipped, the curve is the last that counts.
+        let mut skipped = whole.clone();
+        skipped.chain.edits[2].enabled = false;
+        assert_eq!(after(&skipped, Step::Edit(1)), None);
+        assert_eq!(after(&skipped, Step::SensorStage), Some(vec![]));
+        skipped.chain.edits[1].enabled = false;
+        assert_eq!(after(&skipped, Step::SensorStage), None);
+        // Brighter, the same edit counts.
+        assert_eq!(
+            look(0.5)?
+                .after(Step::SensorStage)
+                .map(|look| look.chain.edits.len()),
+            Some(0)
+        );
+        assert_eq!(
+            after(&look(0.5)?, Step::Edit(0)).map(|edits| edits.len()),
+            Some(1)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_left_side_is_the_same_however_it_is_made() -> Result<(), Box<dyn Error>> {
+        let (look, workers) = (look(0.5)?, Workers::all());
+        for step in [Step::SensorStage, Step::Edit(0), Step::Edit(1)] {
+            let cut = look.after(step).ok_or("nothing follows")?;
+            let expected = exact(&cut, None)?;
+            let work = ExactWork {
+                sensor: sensor()?,
+                stage: None,
+                look: look.clone(),
+                size: Some((6, 4)),
+                left: Some(step),
+            };
+            let whole = work.run(&workers)?;
+            let together = whole.left.ok_or("no left side")?;
+            assert_eq!(together.look, cut);
+            // A sensor stage with other settings than the look needs does not change it.
+            let mut other = cut.clone();
+            other.sensor_stage.hot_pixel_fix = HotPixelFix::new(1, false)?;
+            let other = exact(&other, None)?.stage;
+            for (stage, image) in [
+                (Arc::clone(&whole.stage), None),
+                (Arc::clone(&other), None),
+                (other, Some(Arc::clone(&together.image))),
+            ] {
+                let is_kept = image.is_some();
+                let work = ReduceWork {
+                    image: Arc::clone(&whole.image),
+                    size: (6, 4),
+                    left: Some(LeftWork {
+                        sensor: sensor()?,
+                        stage,
+                        look: cut.clone(),
+                        image,
+                        size: (6, 4),
+                    }),
+                };
+                let reduced = work.run(&workers)?;
+                assert_eq!(Some(reduced.picture), whole.picture);
+                let done = reduced.left.ok_or("no left side")?;
+                assert_eq!(done.left.image, expected.image);
+                assert_eq!(Some(done.left.picture), expected.picture);
+                // The one that is kept needs no sensor stage.
+                let has_settings = *done.stage.settings() == cut.sensor_stage;
+                assert_eq!(has_settings, !is_kept);
+            }
+            assert_eq!(together.image, expected.image);
+            assert_eq!(Some(together.picture), expected.picture);
+        }
         Ok(())
     }
 }

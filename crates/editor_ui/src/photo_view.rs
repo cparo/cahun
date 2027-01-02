@@ -1,6 +1,7 @@
 //! Draws the photo with Cahun's own code for the graphics processor, inside iced's window, and passes on how the pointer
-//! moves it, and which place it picks.
+//! moves it and the line of the wipe, and which place it picks.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use editor_core::part::Part;
@@ -11,7 +12,9 @@ use crate::app::Message;
 use crate::photo_texture::{PhotoTexture, stride};
 use crate::picture::{BYTES_PER_PIXEL, Picture};
 use crate::previews::Size;
+use crate::shapes::{self, Shapes};
 use crate::state::{Event, ShownPhoto};
+use crate::wipe::{Line, Under, under};
 use crate::zoom::{Place, physical_room};
 
 /// How far a notch of a mouse wheel moves the photo, in logical pixels. It is what iced scrolls by.
@@ -28,27 +31,59 @@ pub struct PhotoView(pub ShownPhoto);
 /// How many pictures of a photo there can be: an exact and a quick preview.
 const LAYERS: usize = 2;
 
-/// The pointer while it holds the photo.
+/// What the pointer holds.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Hold {
-    /// Where it was when the photo last followed it.
-    last: Point,
-    /// Whether letting go here picks the place.
-    is_picking: bool,
+pub enum Hold {
+    /// The photo, which last followed it here.
+    Photo(Point),
+    /// A place that letting go picks, unless the pointer moves away from it first.
+    Place(Point),
+    /// The line of the wipe, this many physical pixels to the left of the pointer.
+    Line(f32),
 }
 
 impl PhotoView {
+    /// The pixel of the area under the pointer, which is at this place in the window. It is counted from the area's
+    /// corner, and has a fraction.
+    fn area_pixel(&self, pointer: Point, bounds: Rectangle) -> (f32, f32) {
+        let scale = self.0.scale;
+        let corner = area_corner(bounds * scale, self.room(bounds));
+        let pixel = |at: f32, corner: i64| at * scale - corner as f32;
+        (pixel(pointer.x, corner.0), pixel(pointer.y, corner.1))
+    }
+
+    fn room(&self, bounds: Rectangle) -> Size {
+        physical_room((bounds.width, bounds.height), self.0.scale)
+    }
+
     /// The column and row of the finished image under the pointer, which is at this place in the window. `None` beside
     /// the photo.
     fn photo_pixel(&self, pointer: Point, bounds: Rectangle) -> Option<(usize, usize)> {
+        let ShownPhoto { full, zoom, .. } = self.0;
+        let (x, y) = self.area_pixel(pointer, bounds);
+        let place = zoom.place(full, self.room(bounds));
+        place.photo_pixel((x.floor() as i64, y.floor() as i64), full)
+    }
+
+    /// Where the line of the wipe is in an area with this room. `None` while it is hidden.
+    fn line(&self, room: Size) -> Option<Line> {
         let ShownPhoto {
-            full, zoom, scale, ..
+            full, zoom, wipe, ..
         } = self.0;
-        let room = physical_room((bounds.width, bounds.height), scale);
-        let corner = area_corner(bounds * scale, room);
-        let pixel = |at: f32, corner: i64| (at * scale).floor() as i64 - corner;
-        let pixel = (pixel(pointer.x, corner.0), pixel(pointer.y, corner.1));
-        zoom.place(full, room).photo_pixel(pixel, full)
+        wipe?.line(&zoom.place(full, room), room)
+    }
+
+    /// What a press takes hold of with the pointer at this place in the window.
+    fn under(&self, pointer: Point, bounds: Rectangle) -> Under {
+        let ShownPhoto {
+            is_picking,
+            can_move,
+            scale,
+            ..
+        } = self.0;
+        let line = self.line(self.room(bounds));
+        let at = self.area_pixel(pointer, bounds);
+        under(at, line.as_ref(), scale, is_picking, can_move)
     }
 }
 
@@ -69,10 +104,13 @@ impl shader::Program<Message> for PhotoView {
         };
         match event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
-                let is_picking = self.0.is_picking;
                 let pressed = cursor.position_over(bounds);
-                let pressed = pressed.filter(|_| is_picking || self.0.can_move);
-                *held = pressed.map(|last| Hold { last, is_picking });
+                *held = pressed.and_then(|at| match self.under(at, bounds) {
+                    Under::Line(beside) => Some(Hold::Line(beside)),
+                    Under::Place => Some(Hold::Place(at)),
+                    Under::Photo => Some(Hold::Photo(at)),
+                    Under::Nothing => None,
+                });
                 // The pointer's shape changes.
                 held.map(|_| Action::request_redraw())
             }
@@ -80,20 +118,28 @@ impl shader::Program<Message> for PhotoView {
                 let hold = held.as_mut()?;
                 // It may leave the photo meanwhile.
                 let now = cursor.land().position()?;
-                if hold.is_picking && now.distance(hold.last) < DRAG_START {
-                    return None;
-                }
-                hold.is_picking = false;
-                let moved = now - std::mem::replace(&mut hold.last, now);
+                let last = match *hold {
+                    Hold::Line(beside) => {
+                        // It may be hidden meanwhile.
+                        let line = self.line(self.room(bounds))?;
+                        let (x, _) = self.area_pixel(now, bounds);
+                        return Some(publish(Event::WipeMoved(line.moved_to(x - beside))));
+                    }
+                    Hold::Place(at) if now.distance(at) < DRAG_START => return None,
+                    Hold::Place(last) | Hold::Photo(last) => last,
+                };
+                *hold = Hold::Photo(now);
+                let moved = now - last;
                 Some(publish(Event::PhotoDragged(moved.x, moved.y)))
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) => {
-                let hold = held.take()?;
-                // The picker may have been put away meanwhile.
-                let is_picked = hold.is_picking && self.0.is_picking;
-                let place = is_picked.then(|| self.photo_pixel(hold.last, bounds));
+                let place = match held.take()? {
+                    // The picker may have been put away meanwhile.
+                    Hold::Place(at) if self.0.is_picking => self.photo_pixel(at, bounds),
+                    _ => None,
+                };
                 let pick = |place| publish(Event::PlacePicked(place));
-                Some(place.flatten().map_or_else(Action::request_redraw, pick))
+                Some(place.map_or_else(Action::request_redraw, pick))
             }
             mouse::Event::WheelScrolled { delta } => {
                 cursor.position_over(bounds).filter(|_| self.0.can_move)?;
@@ -117,15 +163,19 @@ impl shader::Program<Message> for PhotoView {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        let is_moving = held.is_some_and(|hold| !hold.is_picking) && self.0.can_move;
-        if self.0.is_picking && !is_moving && cursor.is_over(bounds) {
-            mouse::Interaction::Crosshair
-        } else if is_moving {
-            mouse::Interaction::Grabbing
-        } else if self.0.can_move && cursor.is_over(bounds) {
-            mouse::Interaction::Grab
-        } else {
-            mouse::Interaction::None
+        match held {
+            Some(Hold::Photo(_)) if self.0.can_move => return mouse::Interaction::Grabbing,
+            Some(Hold::Line(_)) => return mouse::Interaction::ResizingHorizontally,
+            _ => {}
+        }
+        let under = cursor
+            .position_over(bounds)
+            .map(|at| self.under(at, bounds));
+        match under {
+            Some(Under::Line(_)) => mouse::Interaction::ResizingHorizontally,
+            Some(Under::Place) => mouse::Interaction::Crosshair,
+            Some(Under::Photo) => mouse::Interaction::Grab,
+            Some(Under::Nothing) | None => mouse::Interaction::None,
         }
     }
 }
@@ -152,38 +202,79 @@ impl shader::Primitive for PhotoView {
         } = &self.0;
         let place = zoom.place(*full, room);
         // An area that does not start on a whole pixel can show a little of the next ones.
-        let visible = |picture: &Picture| place.visible(picture.photo(), room, 1);
-        // What is hidden behind a later picture is not sent.
-        let covers = |picture: &Arc<Picture>| {
-            visible(picture).is_some_and(|visible| picture.part().holds(&visible))
+        let all = -1..i64::from(room.0) + 1;
+        let line = self.line(room);
+        let (left, right) = match &line {
+            Some(line) => (all.start..line.x, line.x..all.end),
+            None => (0..0, all),
         };
-        let first = pictures.iter().rposition(covers).unwrap_or(0);
-        for (at, layer) in pipeline.layers.iter_mut().enumerate() {
-            let picture = pictures.get(at).filter(|_| at >= first);
-            let shown = picture.and_then(|picture| {
-                let whole = picture.part();
-                let part = visible(picture)?.overlap(&whole)?;
-                Some((picture, part.within(&whole)))
-            });
-            layer.is_shown = shown.is_some();
-            if let Some((picture, part)) = shown {
-                let stride = stride(picture.photo(), place.size, &part);
-                layer.show(picture, &part, stride, &pipeline.layout, device, queue);
-                queue.write_buffer(&layer.place, 0, &uniform(&place, corner, picture, stride));
+        // Where an exact preview has no left side, and a newer quick one over it does, both of its sides are the finished
+        // image. That matters only at the edge of a photo that is moved right after a change.
+        let left_pictures = pictures.iter();
+        let left_pictures = left_pictures.map(|sides| sides.left.as_ref().unwrap_or(&sides.right));
+        let right_pictures = pictures.iter().map(|sides| &sides.right);
+        let sides: [(Vec<_>, _); 2] = [
+            (left_pictures.collect(), left),
+            (right_pictures.collect(), right),
+        ];
+        for (layers, (pictures, columns)) in pipeline.sides.iter_mut().zip(sides) {
+            let layout = &pipeline.layout;
+            for (at, layer) in layers.iter_mut().enumerate() {
+                let picture = newest(&pictures, at, &place, room, &columns);
+                layer.is_shown = picture.is_some();
+                if let Some((picture, part, space)) = picture {
+                    let stride = stride(picture.photo(), place.size, &space);
+                    layer.show(picture, (&part, &space), stride, layout, device, queue);
+                    let uniform = uniform(&place, corner, picture, stride, &columns);
+                    queue.write_buffer(&layer.place, 0, &uniform);
+                }
             }
         }
+        let inside = (
+            corner.0 as f32 - bounds.x * scale,
+            corner.1 as f32 - bounds.y * scale,
+        );
+        let shapes = line.map_or_else(Vec::new, |line| line.shapes(inside, scale));
+        Shapes(shapes).prepare(&mut pipeline.line, device, queue, bounds, viewport);
     }
 
     fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
         pass.set_pipeline(&pipeline.render);
-        for layer in pipeline.layers.iter().filter(|layer| layer.is_shown) {
+        let layers = pipeline.sides.iter().flatten();
+        for layer in layers.filter(|layer| layer.is_shown) {
             if let Some(group) = &layer.group {
                 pass.set_bind_group(0, group, &[]);
                 pass.draw(0..3, 0..1);
             }
         }
+        pipeline.line.draw(pass);
         true
     }
+}
+
+/// The picture with this number, if any of it is to be drawn in these columns of an area of the size `room`. It comes with
+/// the part of its pixels that is, and with the part that would be if it were drawn in all columns. What is hidden behind
+/// a later picture is not sent to the graphics processor.
+fn newest<'a>(
+    pictures: &[&'a Arc<Picture>],
+    number: usize,
+    place: &Place,
+    room: Size,
+    columns: &Range<i64>,
+) -> Option<(&'a Arc<Picture>, Part, Part)> {
+    let rows = -1..i64::from(room.1) + 1;
+    let shown =
+        |picture: &Picture| place.part_between(picture.photo(), columns.clone(), rows.clone());
+    let covers =
+        |picture: &&Arc<Picture>| shown(picture).is_some_and(|part| picture.part().holds(&part));
+    let picture = *pictures.get(number)?;
+    if pictures[number + 1..].iter().any(covers) {
+        return None;
+    }
+    let whole = picture.part();
+    let part = shown(picture)?.overlap(&whole)?;
+    let space = place.visible(picture.photo(), room, 1)?.overlap(&whole)?;
+    Some((picture, part.within(&whole), space.within(&whole)))
 }
 
 /// The physical pixel in the window at which an area starts, of which `room` is used.
@@ -199,8 +290,15 @@ fn area_corner(area: Rectangle, room: Size) -> (i64, i64) {
     )
 }
 
-/// What the shader is told about where the picture goes: its `Place`, in bytes.
-fn uniform(place: &Place, corner: (i64, i64), picture: &Picture, stride: usize) -> Vec<u8> {
+/// What the shader is told about where the picture goes: its `Place`, in bytes. It is drawn only in these columns of the
+/// area.
+fn uniform(
+    place: &Place,
+    corner: (i64, i64),
+    picture: &Picture,
+    stride: usize,
+    columns: &Range<i64>,
+) -> Vec<u8> {
     let part = picture.part();
     let (photo, pixels) = (picture.photo(), picture.size());
     let numbers = [
@@ -214,6 +312,8 @@ fn uniform(place: &Place, corner: (i64, i64), picture: &Picture, stride: usize) 
         part.top as i32,
         pixels.0 as i32,
         pixels.1 as i32,
+        (corner.0 + columns.start) as i32,
+        (corner.0 + columns.end) as i32,
         stride as i32,
         // The shader's structure ends on a multiple of 8 bytes.
         0,
@@ -226,7 +326,10 @@ fn uniform(place: &Place, corner: (i64, i64), picture: &Picture, stride: usize) 
 pub struct Pipeline {
     render: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
-    layers: [Layer; LAYERS],
+    /// The left side of the wipe, and the right one, which is all of the photo while the wipe is hidden.
+    sides: [[Layer; LAYERS]; 2],
+    /// The line between them.
+    line: shapes::Pipeline,
 }
 
 /// One of the pictures on the graphics processor.
@@ -239,17 +342,18 @@ struct Layer {
 }
 
 impl Layer {
-    /// Has this part of the picture on the graphics processor, with every `stride`th pixel.
+    /// Has the first of these parts of the picture on the graphics processor, with every `stride`th pixel, and room for the
+    /// second.
     fn show(
         &mut self,
         picture: &Arc<Picture>,
-        part: &Part,
+        parts: (&Part, &Part),
         stride: usize,
         layout: &wgpu::BindGroupLayout,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) {
-        let is_new = PhotoTexture::show(&mut self.texture, picture, part, stride, device, queue);
+        let is_new = PhotoTexture::show(&mut self.texture, picture, parts, stride, device, queue);
         let Some(texture) = self.texture.as_ref().filter(|_| is_new) else {
             return;
         };
@@ -271,7 +375,7 @@ impl Layer {
 }
 
 impl shader::Pipeline for Pipeline {
-    fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let module = shader_with_srgb!(device, "photo_view.wgsl");
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -301,21 +405,23 @@ impl shader::Pipeline for Pipeline {
             ],
         });
         let render = render_pipeline(device, &module, &layout, format, None);
-        let layers = std::array::from_fn(|_| Layer {
+        let layer = || Layer {
             place: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("photo place"),
-                size: 48,
+                size: 56,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
             texture: None,
             group: None,
             is_shown: false,
-        });
+        };
+        let sides = std::array::from_fn(|_| std::array::from_fn(|_| layer()));
         Self {
             render,
             layout,
-            layers,
+            sides,
+            line: shapes::Pipeline::new(device, queue, format),
         }
     }
 }
@@ -415,7 +521,9 @@ mod tests {
     use iced::widget::shader::Program;
 
     use super::*;
+    use crate::previews::Sides;
     use crate::screen::{Screen, WINDOW, skipped};
+    use crate::wipe::Wipe;
     use crate::zoom::{Level, Zoom};
 
     /// An odd size, larger than the area in both directions and than one step of the texture's size.
@@ -443,8 +551,13 @@ mod tests {
     }
 
     fn view(pictures: &[Arc<Picture>], zoom: Zoom) -> PhotoView {
+        let pictures = pictures.iter().map(|picture| Sides {
+            left: None,
+            right: Arc::clone(picture),
+        });
         PhotoView(ShownPhoto {
-            pictures: pictures.to_vec(),
+            pictures: pictures.collect(),
+            wipe: None,
             full: FULL,
             zoom,
             can_move: true,
@@ -631,6 +744,156 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_wipe_shows_the_same_place_on_both_sides_of_its_line() -> Result<(), Box<dyn Error>> {
+        let Some(mut screen) = Screen::new()? else {
+            return skipped();
+        };
+        let size = (FULL.0 as usize, FULL.1 as usize);
+        let part = Part {
+            left: 100,
+            top: 90,
+            width: 350,
+            height: 250,
+        };
+        /// As if each side had a quick preview with fewer colors.
+        fn newer(column: usize, row: usize) -> [f32; 3] {
+            let [red, _, blue] = scattered(column, row);
+            [red, 0.0, blue]
+        }
+        fn newer_left(column: usize, row: usize) -> [f32; 3] {
+            newer(column, row).map(|value| 1.0 - value)
+        }
+        let quick =
+            |color: fn(usize, usize) -> [f32; 3]| Picture::made_up(size, part, color).map(Arc::new);
+        let pictures = [
+            Sides {
+                left: Some(whole(opposite)?),
+                right: whole(scattered)?,
+            },
+            Sides {
+                left: Some(quick(newer_left)?),
+                right: quick(newer)?,
+            },
+        ];
+        for (bounds, scale) in AREAS {
+            let room = physical_room((bounds.width, bounds.height), scale);
+            let physical = bounds * scale;
+            let start = (physical.x.round() as i64, physical.y.round() as i64);
+            for (level, side) in [(Level::Full, 1), (Level::Double, 2)] {
+                let mut zoom = Zoom::default();
+                zoom.zoom_to(level, FULL, room);
+                zoom.move_by((31.0, -22.0), FULL, room);
+                let place = zoom.place(FULL, room);
+                let whole = Wipe::default().line(&place, room).ok_or("no line")?;
+                // Back and forth, so that textures get what comes into view on either side.
+                for share in [0.5, 0.1, 0.9, 1.0, 0.0, 0.43] {
+                    let wipe = whole.moved_to(share * room.0 as f32);
+                    let mut view = view(&[], zoom);
+                    view.0.pictures = pictures.to_vec();
+                    view.0.wipe = Some(wipe);
+                    let line = wipe.line(&place, room).ok_or("no line")?.x;
+                    let drawn = screen.draw(&view, bounds, scale)?;
+                    for (x, y) in (0..i64::from(room.1))
+                        .flat_map(|y| (0..i64::from(room.0)).map(move |x| (x, y)))
+                    {
+                        // The line and its handle cover a little.
+                        if (x - line).abs() <= (14.0 * scale) as i64 {
+                            continue;
+                        }
+                        let column = ((x - place.corner.0) / side) as usize;
+                        let row = ((y - place.corner.1) / side) as usize;
+                        let is_quick = (part.left..part.right()).contains(&column)
+                            && (part.top..part.bottom()).contains(&row);
+                        let color = match (x < line, is_quick) {
+                            (true, false) => opposite,
+                            (true, true) => newer_left,
+                            (false, false) => scattered,
+                            (false, true) => newer,
+                        };
+                        let found = drawn[(start.1 + y) as usize * WINDOW + (start.0 + x) as usize];
+                        let expected = bytes(color(column, row));
+                        assert_eq!(found, expected, "{level:?}, {share}, {bounds:?}: {x}, {y}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_wipe_line_is_sharp_and_only_over_the_photo() -> Result<(), Box<dyn Error>> {
+        let Some(mut screen) = Screen::new()? else {
+            return skipped();
+        };
+        let black = whole(|_, _| [0.0; 3])?;
+        // 701 x 503 fits as 100 x 72, in rows 14 to 85.
+        let bounds = area(10.0, 0.0, 100.0, 100.0);
+        let mut view = view(&[black], Zoom::default());
+        view.0.wipe = Some(Wipe::default());
+        let drawn = screen.draw(&view, bounds, 1.0)?;
+        let pixel = |x: usize, y: usize| drawn[y * WINDOW + x];
+        for y in 0..100 {
+            let is_photo = (14..86).contains(&y);
+            for x in [59, 60] {
+                assert_eq!(pixel(x, y)[0] > 200, is_photo, "{x}, {y}");
+            }
+            if !(35..65).contains(&y) {
+                for x in [57, 58, 61, 62] {
+                    assert_eq!(pixel(x, y)[0], 0, "{x}, {y}");
+                }
+            }
+        }
+        // The handle in the middle.
+        assert!(pixel(68, 46)[0] > 200);
+        Ok(())
+    }
+
+    #[test]
+    fn test_press_on_the_wipe_line_moves_it_and_not_the_photo() {
+        let bounds = area(10.0, 20.0, 100.0, 100.0);
+        let pass_on = |view: &PhotoView, held: &mut Option<Hold>, event, at: (f32, f32)| {
+            let cursor = mouse::Cursor::Available(Point::new(at.0, at.1));
+            let action = view.update(held, &iced::Event::Mouse(event), bounds, cursor);
+            match action?.into_inner() {
+                (Some(Message::State(event)), ..) => Some(event),
+                _ => None,
+            }
+        };
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+        let position = Point::ORIGIN;
+        let moved = mouse::Event::CursorMoved { position };
+        for can_move in [true, false] {
+            let mut view = view(&[], Zoom::default());
+            view.0.full = (200, 100);
+            view.0.can_move = can_move;
+            view.0.wipe = Some(Wipe::default());
+            let mut held = None;
+            // The line is at 60. It keeps its distance from the pointer, and does not go beyond the photo.
+            assert!(pass_on(&view, &mut held, press, (62.0, 50.0)).is_none());
+            for (to, expected) in [(72.0, 0.6), (37.0, 0.25), (500.0, 1.0), (-90.0, 0.0)] {
+                let Some(Event::WipeMoved(wipe)) = pass_on(&view, &mut held, moved, (to, 90.0))
+                else {
+                    panic!("the line did not move");
+                };
+                let place = view.0.zoom.place(view.0.full, (100, 100));
+                let line = wipe.line(&place, (100, 100)).map(|line| line.x);
+                assert_eq!(line, Some((100.0 * expected) as i64));
+            }
+            // Hidden while it is held, it stays where it is.
+            view.0.wipe = None;
+            assert!(pass_on(&view, &mut held, moved, (72.0, 50.0)).is_none());
+            assert!(pass_on(&view, &mut held, release, (72.0, 50.0)).is_none());
+            assert!(held.is_none());
+            // Beside the line, the photo moves if it can.
+            view.0.wipe = Some(Wipe::default());
+            pass_on(&view, &mut held, press, (80.0, 50.0));
+            let dragged = pass_on(&view, &mut held, moved, (81.0, 50.0));
+            assert_eq!(matches!(dragged, Some(Event::PhotoDragged(..))), can_move);
+        }
     }
 
     #[test]

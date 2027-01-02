@@ -3,6 +3,8 @@
 //!
 //! Sizes and places on the screen are in physical pixels, and places are counted from the area's top left corner.
 
+use std::ops::Range;
+
 use editor_core::part::Part;
 use editor_core::reduce::fitted_size;
 
@@ -216,19 +218,31 @@ impl Place {
     /// The part that is visible of a picture of the whole photo that has this size, if it is drawn here in an area of
     /// the size `room`, or up to `beyond` pixels outside it. `None` if nothing is.
     pub fn visible(&self, picture: Size, room: Size, beyond: i64) -> Option<Part> {
-        let line = |corner: i64, side: u32, picture: u32, room: u32| {
+        let line = |room: u32| -beyond..i64::from(room) + beyond;
+        let is_any = room.0 > 0 && room.1 > 0;
+        is_any.then(|| self.part_between(picture, line(room.0), line(room.1)))?
+    }
+
+    /// The part of such a picture that is drawn in these columns and rows of the area. `None` if nothing is.
+    pub fn part_between(
+        &self,
+        picture: Size,
+        columns: Range<i64>,
+        rows: Range<i64>,
+    ) -> Option<Part> {
+        let line = |corner: i64, side: u32, picture: u32, shown: Range<i64>| {
             let (side, picture) = (i64::from(side), i64::from(picture));
-            let start = (-beyond - corner).max(0);
-            let end = (i64::from(room) + beyond - corner).min(side);
+            let start = (shown.start - corner).max(0);
+            let end = (shown.end - corner).min(side);
             // The same rounding as in the shader.
             let pixel = |at: i64| at * picture / side;
-            (room > 0 && start < end).then(|| {
+            (start < end).then(|| {
                 let (first, last) = (pixel(start), pixel(end - 1));
                 (first as usize, (last + 1 - first) as usize)
             })
         };
-        let (left, width) = line(self.corner.0, self.size.0, picture.0, room.0)?;
-        let (top, height) = line(self.corner.1, self.size.1, picture.1, room.1)?;
+        let (left, width) = line(self.corner.0, self.size.0, picture.0, columns)?;
+        let (top, height) = line(self.corner.1, self.size.1, picture.1, rows)?;
         Some(Part {
             left,
             top,

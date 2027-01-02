@@ -55,26 +55,27 @@ impl PhotoTexture {
         }
     }
 
-    /// Sends what is missing of this part of the picture, of which every `stride`th pixel is shown across and down.
-    /// Takes another texture if there is none or it is too small, and then gives true.
+    /// Sends what is missing of the first of these parts of the picture, of which every `stride`th pixel is shown across
+    /// and down. Takes another texture if there is none or it has no room for the second part, which holds the first, and
+    /// then gives true.
     pub fn show(
         slot: &mut Option<Self>,
         picture: &Arc<Picture>,
-        part: &Part,
+        (part, room): (&Part, &Part),
         stride: usize,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> bool {
-        let wanted = every(stride, part);
+        let (wanted, room) = (every(stride, part), every(stride, room));
         let has_room = |held: &Self| {
             let size = held.texture.size();
-            size.width as usize >= wanted.width && size.height as usize >= wanted.height
+            size.width as usize >= room.width && size.height as usize >= room.height
         };
         let is_new = !slot.as_ref().is_some_and(has_room);
         if is_new {
             *slot = None;
         }
-        let this = slot.get_or_insert_with(|| Self::new(device, &wanted));
+        let this = slot.get_or_insert_with(|| Self::new(device, &room));
         // A weak reference keeps the address taken, so that no other picture can be mistaken for this one.
         if !std::ptr::eq(this.picture.as_ptr(), Arc::as_ptr(picture)) || this.stride != stride {
             this.picture = Arc::downgrade(picture);

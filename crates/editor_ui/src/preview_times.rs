@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use editor_core::EditError;
 use editor_core::edit::{Edit, EditKind};
+use editor_core::exposure::Exposure;
 use editor_core::hot_pixels::HotPixelFix;
 use editor_core::preview::{KeptImages, KeptStage};
 use editor_core::sensor::SensorValues;
@@ -24,8 +25,8 @@ use crate::curve_pointer::{Hold, STOP, handle_place, place};
 use crate::error::MeasureError;
 use crate::numbers::{self, Number, Shown};
 use crate::picture::Picture;
-use crate::previews::{Job, Previews, Size, View, Wanted};
-use crate::rendering::{ExactWork, Look, QuickWork};
+use crate::previews::{Job, Previews, Sides, Size, View, Wanted};
+use crate::rendering::{ExactWork, LeftWork, Look, QuickWork};
 use crate::zoom::{Level, Zoom};
 
 /// How long the previews took that follow one setting.
@@ -179,6 +180,10 @@ fn drag_curve(state: &mut State, step: Step, part: Part, share: f32) -> Option<(
 /// height in physical pixels, which shows the middle of the photo at this level. Each is made `runs` times. At 100% and
 /// above there are none with half the width and height.
 ///
+/// With `has_wipe`, the wipe is shown, so that each preview needs a second picture. Since it is hidden for the last step of a
+/// chain, another exposure edit comes after sharpening then. The last entry is the time from selecting another step to its
+/// left side.
+///
 /// # Errors
 ///
 /// When a setting or a preview fails.
@@ -186,15 +191,47 @@ pub fn time_previews(
     sensor: &Arc<SensorValues>,
     area: (u32, u32),
     level: Level,
+    has_wipe: bool,
     runs: usize,
 ) -> Result<Vec<PreviewTimes>, MeasureError> {
     let mut state = State::starting(sensor.calibration().highlight_room);
     let sharpening = EditKind::Sharpening(Sharpening::default());
     state.chain.edits.push(Edit::new(sharpening));
-    SETTINGS
+    if has_wipe {
+        let exposure = Exposure::new(1, 1.0 / 3.0)?;
+        state
+            .chain
+            .edits
+            .push(Edit::new(EditKind::Exposure(exposure)));
+    }
+    let times = SETTINGS
         .iter()
-        .map(|setting| time_setting(setting, sensor, &state, (area, level), runs))
-        .collect()
+        .map(|setting| time_setting(setting, sensor, &state, (area, level), runs));
+    let mut times: Vec<PreviewTimes> = times.collect::<Result<_, _>>()?;
+    if has_wipe {
+        times.push(time_selecting(sensor, &state, (area, level), runs)?);
+    }
+    Ok(times)
+}
+
+/// Selects the steps before the last in turn, each of which needs another left side.
+fn time_selecting(
+    sensor: &Arc<SensorValues>,
+    state: &State,
+    shown: (Size, Level),
+    runs: usize,
+) -> Result<PreviewTimes, MeasureError> {
+    let look = Look::from(state);
+    let mut window = Measured::open(sensor, look.clone(), CURVE, shown)?;
+    let steps = [EXPOSURE, CURVE, SHARPENING].into_iter().cycle();
+    let times = steps.take(runs).map(|step| window.left(step, &look));
+    Ok(PreviewTimes {
+        setting: "Another step selected",
+        first: None,
+        quick: Vec::new(),
+        half: Vec::new(),
+        exact: times.collect::<Result<_, _>>()?,
+    })
 }
 
 fn time_setting(
@@ -264,6 +301,7 @@ impl Measured {
             stage: None,
             look,
             size: None,
+            left: None,
         };
         let finished = work.run(&Workers::all())?;
         let full = (
@@ -287,6 +325,7 @@ impl Measured {
     fn next(&mut self, look: &Look, is_moving: bool) -> Vec<Job> {
         let wanted = Wanted {
             edits: look.clone(),
+            left: look.after(self.selected),
             is_moving,
             is_costly: !self.stage.suits(&look.sensor_stage),
             view: Some(self.view),
@@ -303,6 +342,7 @@ impl Measured {
             Job::Quick(ticket, view, _) => Some((ticket, view)),
             _ => None,
         });
+        let has_left = look.after(self.selected).is_some();
         let (ticket, view) = job.ok_or(MeasureError::NoPreview)?;
         let work = QuickWork {
             sensor: Arc::clone(&self.sensor),
@@ -312,12 +352,13 @@ impl Measured {
             selected: self.selected,
             view,
             is_half,
+            has_left,
             room: 1_000_000_000,
         };
         let done = on_thread(move || work.run(&Workers::all()))??;
         self.kept = done.kept;
-        let picture = Some(done.picture);
-        if !self.previews.quick_ended(ticket, picture, Instant::now()) {
+        let pictures = Some(done.pictures);
+        if !self.previews.quick_ended(ticket, pictures, Instant::now()) {
             return Err(MeasureError::NoPreview);
         }
         let time = start.elapsed();
@@ -333,24 +374,54 @@ impl Measured {
         let start = Instant::now();
         let jobs = self.next(&look, false);
         let job = jobs.into_iter().find_map(|job| match job {
-            Job::Exact(ticket, size, switch) => Some((ticket, size, switch)),
+            Job::Exact(ticket, size, has_left, switch) => Some((ticket, size, has_left, switch)),
             _ => None,
         });
-        let (ticket, size, switch) = job.ok_or(MeasureError::NoPreview)?;
+        let (ticket, size, has_left, switch) = job.ok_or(MeasureError::NoPreview)?;
         let work = ExactWork {
             sensor: Arc::clone(&self.sensor),
             stage: Some(Arc::clone(&self.stage)),
             look,
             size,
+            left: has_left.then_some(self.selected),
         };
         let workers = Workers::all().abandoned_by(&switch);
         let finished = on_thread(move || work.run(&workers))??;
-        if !self.previews.exact_ended(ticket, Ok(finished.picture)) {
+        let left = finished.left.map(|left| left.picture);
+        let pictures = finished.picture.map(|right| Sides { left, right });
+        if !self.previews.exact_ended(ticket, Ok(pictures)) {
             return Err(MeasureError::NoPreview);
         }
         let time = start.elapsed();
         self.stage = finished.stage;
         Ok(time)
+    }
+
+    /// How long it takes from selecting this step to the left side of the wipe.
+    fn left(&mut self, step: Step, look: &Look) -> Result<Duration, MeasureError> {
+        // The photo itself is there before.
+        if let Some(Job::Reduce(ticket, size, ..)) = self.next(look, false).pop() {
+            let image = self.stage.finish(&look.chain, &Workers::all())?;
+            let right = Arc::new(Picture::new(&image, size, &Workers::all())?);
+            let pictures = Ok(Some(Sides { left: None, right }));
+            self.previews.exact_ended(ticket, pictures);
+        }
+        self.selected = step;
+        let start = Instant::now();
+        let Some(Job::Left(ticket, size, switch)) = self.next(look, false).pop() else {
+            return Err(MeasureError::NoPreview);
+        };
+        let work = LeftWork {
+            sensor: Arc::clone(&self.sensor),
+            stage: Arc::clone(&self.stage),
+            look: look.after(step).ok_or(MeasureError::NoPreview)?,
+            image: None,
+            size,
+        };
+        let workers = Workers::all().abandoned_by(&switch);
+        let done = on_thread(move || work.run(&workers))??;
+        self.previews.left_ended(ticket, Some(done.left.picture));
+        Ok(start.elapsed())
     }
 }
 
@@ -372,13 +443,18 @@ mod tests {
 
     #[test]
     fn test_time_previews_covers_every_setting() -> Result<(), Box<dyn Error>> {
-        for (level, halves) in [(Level::Fit, 1), (Level::Full, 0)] {
-            let times = time_previews(&sensor()?, (6, 6), level, 2)?;
-            assert_eq!(times.len(), SETTINGS.len());
+        for (level, halves, has_wipe) in [
+            (Level::Fit, 1, false),
+            (Level::Full, 0, false),
+            (Level::Fit, 1, true),
+            (Level::Full, 0, true),
+        ] {
+            let times = time_previews(&sensor()?, (6, 6), level, has_wipe, 2)?;
+            assert_eq!(times.len(), SETTINGS.len() + usize::from(has_wipe));
             for times in times {
-                let is_switch = times.setting.contains("switch");
-                let (quick, half) = if is_switch { (0, 0) } else { (2, halves) };
-                assert_eq!(times.first.is_none(), is_switch);
+                let moves = !times.setting.contains("switch") && !times.setting.contains("step");
+                let (quick, half) = if moves { (2, halves) } else { (0, 0) };
+                assert_eq!(times.first.is_some(), moves);
                 assert_eq!(times.quick.len(), quick, "{}", times.setting);
                 assert_eq!(times.half.len(), half, "{}", times.setting);
                 assert_eq!(times.exact.len(), 2, "{}", times.setting);

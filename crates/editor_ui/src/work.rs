@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
-use editor_core::image::{Image, LinearSrgb};
 use editor_core::state::State;
 use editor_core::workers::{AbandonSwitch, Workers};
 use iced::Task;
@@ -13,9 +12,8 @@ use iced::futures::channel::oneshot;
 
 use crate::editing::Save;
 use crate::files::{Files, RawPhoto, SaveError, StartError};
-use crate::picture::Picture;
-use crate::previews::{Size, Ticket};
-use crate::rendering::{ExactWork, Finished, QuickWork};
+use crate::previews::Ticket;
+use crate::rendering::{ExactWork, Finished, LeftWork, QuickWork, ReduceWork};
 use crate::state::{Event, PhotoId};
 
 /// Reads and checks the file at `path`.
@@ -88,18 +86,26 @@ pub fn save(id: PhotoId, save: Save) -> Task<Event> {
     })
 }
 
-/// Makes the exact preview of this size from a finished image, unless `switch` abandons that.
+/// Makes the exact preview from a finished image, unless `switch` abandons that.
 pub fn reduce(
     id: PhotoId,
     ticket: Ticket,
-    image: Arc<Image<LinearSrgb>>,
-    size: Size,
+    work: ReduceWork,
     switch: &AbandonSwitch,
 ) -> Task<Event> {
     let workers = Workers::all().abandoned_by(switch);
-    in_background(move || Picture::new(&image, size, &workers)).map(move |picture| {
-        let picture = picture.and_then(Result::ok).map(Arc::new);
-        Event::Reduced(id, ticket, picture)
+    in_background(move || work.run(&workers)).map(move |reduced| {
+        let reduced = reduced.and_then(Result::ok);
+        Event::Reduced(id, ticket, reduced)
+    })
+}
+
+/// Makes the left side of the wipe, unless `switch` abandons that.
+pub fn left(id: PhotoId, ticket: Ticket, work: LeftWork, switch: &AbandonSwitch) -> Task<Event> {
+    let workers = Workers::all().abandoned_by(switch);
+    in_background(move || work.run(&workers)).map(move |left| {
+        let left = left.and_then(Result::ok);
+        Event::LeftMade(id, ticket, left)
     })
 }
 

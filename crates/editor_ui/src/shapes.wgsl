@@ -1,4 +1,4 @@
-// Draws the shapes that make up the grid of a tone curve, one over the other.
+// Draws lines, round knobs and rectangles, one over the other (`shapes`).
 
 // The widget's width and height in logical pixels, and how many physical pixels one of them is wide.
 @group(0) @binding(0) var<uniform> area: vec4<f32>;

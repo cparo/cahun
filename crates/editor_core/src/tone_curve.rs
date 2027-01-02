@@ -260,15 +260,20 @@ impl ToneCurve {
         self.chroma
     }
 
+    /// Whether it is the straight line on which every output is its input.
+    pub(crate) fn changes_nothing(&self) -> bool {
+        let mut positions = self.points.iter().flat_map(CurvePoint::positions);
+        positions.all(|position| position.input == position.output)
+    }
+
     /// The image with this edit applied.
     pub(crate) fn apply(
         &self,
         image: Image<Oklab>,
         workers: &Workers,
     ) -> Result<Image<Oklab>, Abandoned> {
-        let mut positions = self.points.iter().flat_map(CurvePoint::positions);
-        if positions.all(|position| position.input == position.output) {
-            // A straight line that changes nothing, not even by rounding.
+        if self.changes_nothing() {
+            // Not even by rounding.
             return Ok(image);
         }
         let Some(mapping) = Mapping::new(self) else {

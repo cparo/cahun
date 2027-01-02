@@ -8,6 +8,8 @@ struct Place {
     photo: vec2<i32>,
     first: vec2<i32>,
     pixels: vec2<i32>,
+    // The columns of the window in which it is drawn, from the first to before the second.
+    columns: vec2<i32>,
     // Only every so many of the picture's pixels are in the texture.
     stride: i32,
 }
@@ -26,7 +28,11 @@ fn cover(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 // pixel at 100% gets its own, and above that a square. Elsewhere the picture has the size that is shown, or is stretched
 // only until one that does is ready.
 fn color(position: vec4<f32>) -> vec3<f32> {
-    let at = vec2<i32>(floor(position.xy)) - place.corner;
+    let pixel_of_window = vec2<i32>(floor(position.xy));
+    if pixel_of_window.x < place.columns.x || pixel_of_window.x >= place.columns.y {
+        discard;
+    }
+    let at = pixel_of_window - place.corner;
     if any(at < vec2<i32>(0)) || any(at >= place.size) {
         discard;
     }

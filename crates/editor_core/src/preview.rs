@@ -127,15 +127,19 @@ impl KeptStage {
     /// image that reaches each tone curve. Each picture is made by averaging the full-size image, and is as large as
     /// fits in `room`, a width and a height.
     ///
+    /// With a step in `after`, this also gives what [`finish`](Self::finish) would with the chain cut off after that
+    /// step.
+    ///
     /// # Errors
     ///
     /// When the work was abandoned.
     pub fn finish_with_steps(
         &self,
         chain: &EditChain,
+        after: Option<Step>,
         room: (usize, usize),
         workers: &Workers,
-    ) -> Result<(Image<LinearSrgb>, StepPictures), Abandoned> {
+    ) -> Result<FinishedSteps, Abandoned> {
         let size = fitted_size((self.image.width(), self.image.height()), room);
         let picture = |image: &Image<Oklab>| -> Result<Image<LinearSrgb>, Abandoned> {
             let small: Image<LinearSrgb> = average_as(image, srgb_from_oklab, size, workers)?;
@@ -145,7 +149,12 @@ impl KeptStage {
         let mut image = self.image.copied(workers)?;
         let mut edits = Vec::new();
         let mut histograms: Vec<(usize, Histogram)> = Vec::new();
-        for edit in &chain.edits {
+        let finished = |image: &Image<Oklab>| fit_to_srgb(image.copied(workers)?, workers);
+        let mut after_step = match after {
+            Some(Step::SensorStage) => Some(finished(&image)?),
+            _ => None,
+        };
+        for (at, edit) in chain.edits.iter().enumerate() {
             // A curve that is skipped can still be edited, so it has one too. Several in a row can share one.
             let is_counted = histograms.last().is_some_and(|(at, _)| *at == edits.len());
             if matches!(edit.kind, EditKind::ToneCurve(_)) && !is_counted {
@@ -155,13 +164,20 @@ impl KeptStage {
                 image = edit.kind.apply(image, 1.0, workers)?;
                 edits.push(picture(&image)?);
             }
+            if after == Some(Step::Edit(at)) {
+                after_step = Some(finished(&image)?);
+            }
         }
         let pictures = StepPictures {
             sensor_stage,
             edits,
             histograms,
         };
-        Ok((fit_to_srgb(image, workers)?, pictures))
+        Ok(FinishedSteps {
+            image: fit_to_srgb(image, workers)?,
+            after_step,
+            pictures,
+        })
     }
 
     /// The camera colors reduced so that they have this width and height once they are upright, and of them those that
@@ -225,6 +241,17 @@ fn before_turn(turn: Turn, (width, height): (usize, usize), part: &Part) -> ((us
         Turn::Clockwise => ((height, width), turned(part.top, from_right)),
         Turn::Counterclockwise => ((height, width), turned(from_bottom, part.left)),
     }
+}
+
+/// What [`KeptStage::finish_with_steps`] gives.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FinishedSteps {
+    /// The finished image.
+    pub image: Image<LinearSrgb>,
+    /// The image after the step that was asked for, at full size and in the same colors.
+    pub after_step: Option<Image<LinearSrgb>>,
+    /// The pictures and histograms.
+    pub pictures: StepPictures,
 }
 
 /// Small pictures of the image after each step, in the colors of linear sRGB from 0 to 1, and the histograms of tone
@@ -324,6 +351,17 @@ impl Quick<'_> {
             Step::Edit(at) => {
                 let before = self.chain.edits.get(..at).unwrap_or(&self.chain.edits);
                 Place::after(enabled(before).count())
+            }
+        }
+    }
+
+    /// How many edits that are not skipped there are up to the selected step, with that one.
+    fn edits_to_selected(&self) -> usize {
+        match self.selected {
+            Step::SensorStage => 0,
+            Step::Edit(at) => {
+                let edits = self.chain.edits.get(..=at).unwrap_or(&self.chain.edits);
+                enabled(edits).count()
             }
         }
     }
@@ -469,13 +507,49 @@ impl KeptImages {
         room: usize,
         workers: &Workers,
     ) -> Result<QuickImage, Abandoned> {
+        let (image, _) = self.render_sides(stage, quick, false, room, workers)?;
+        Ok(image)
+    }
+
+    /// The same, and with `has_selected` also a quick preview of the image after the selected step: the one that the
+    /// chain would give if it were cut off there. Both are made in one go, and show the same part in the same size.
+    ///
+    /// # Errors
+    ///
+    /// When the work was abandoned.
+    pub fn render_sides(
+        &mut self,
+        stage: &KeptStage,
+        quick: &Quick<'_>,
+        has_selected: bool,
+        room: usize,
+        workers: &Workers,
+    ) -> Result<(QuickImage, Option<QuickImage>), Abandoned> {
+        let to_selected = has_selected.then(|| quick.edits_to_selected());
         self.selected = quick.place();
         self.room = room;
         let plans = [quick.size, half(quick.size)].map(|size| quick.plan(stage, size));
         self.images
             .retain(|image| image.is_useful(quick, &plans, stage));
         let plan = &plans[usize::from(quick.is_half)];
-        let (mut image, done) = match self.longest(plan.size) {
+        let visible = plan.parts[plan.parts.len() - 1];
+        let shown = |image| -> Result<QuickImage, Abandoned> {
+            Ok(QuickImage {
+                image: fit_to_srgb(image, workers)?,
+                photo: plan.size,
+                part: visible,
+            })
+        };
+        // The image after so many edits, if that is the selected step. It is a copy of its own, which no edit gets.
+        let selected = |image: &Image<Oklab>, edits: usize| -> Result<_, Abandoned> {
+            if to_selected != Some(edits) {
+                return Ok(None);
+            }
+            let image = image.part(&visible.within(&plan.parts[edits]), workers)?;
+            shown(image).map(Some)
+        };
+        let most = to_selected.unwrap_or(usize::MAX);
+        let (mut image, done) = match self.longest(plan.size, most) {
             Some((image, part, done)) => {
                 (image.part(&plan.parts[done].within(&part), workers)?, done)
             }
@@ -489,6 +563,7 @@ impl KeptImages {
         // where the photo is made smaller to fit, that is a reduced one, and all that the edits learn of the full-size
         // image is `reduction`. At 100% and above it is a part of the full-size image itself, `reduction` is 1, and no
         // reduced image is used.
+        let mut after_selected = selected(&image, done)?;
         for (number, edit) in quick.edits().enumerate().skip(done) {
             image = edit.apply(image, plan.reduction, workers)?;
             let (before, after) = (&plan.parts[number], &plan.parts[number + 1]);
@@ -496,22 +571,22 @@ impl KeptImages {
                 image = image.part(&after.within(before), workers)?;
             }
             self.keep_edited(stage, quick, plan, number + 1, &image, workers)?;
+            if after_selected.is_none() {
+                after_selected = selected(&image, number + 1)?;
+            }
         }
-        Ok(QuickImage {
-            image: fit_to_srgb(image, workers)?,
-            photo: plan.size,
-            part: plan.parts[plan.parts.len() - 1],
-        })
+        Ok((shown(image)?, after_selected))
     }
 
-    /// The image of this size after the most edits, which part of the photo it is, and how many edits those are. Only
+    /// The image of this size after the most edits, but at most this many, which part of the photo it is, and how many edits those are. Only
     /// images that are useful may be left.
-    fn longest(&self, size: (usize, usize)) -> Option<(&Image<Oklab>, Part, usize)> {
+    fn longest(&self, size: (usize, usize), most: usize) -> Option<(&Image<Oklab>, Part, usize)> {
         let images = self.images.iter().filter(|image| image.size == size);
         let edited = images.filter_map(|kept| match &kept.content {
             Content::Edited(_, edits, image) => Some((&**image, kept.part, edits.len())),
             Content::Camera(_) => None,
         });
+        let edited = edited.filter(|(_, _, edits)| *edits <= most);
         edited.max_by_key(|(_, _, edits)| *edits)
     }
 
@@ -800,7 +875,9 @@ mod tests {
     fn test_finish_with_steps_shows_the_image_after_each_step() -> Result<(), Box<dyn Error>> {
         let (stage, workers) = (kept_stage()?, Workers::all());
         let whole = chain(0.5, 2)?;
-        let (image, pictures) = stage.finish_with_steps(&whole, SIZE, &workers)?;
+        let all = stage.finish_with_steps(&whole, None, SIZE, &workers)?;
+        let (image, pictures) = (all.image, all.pictures);
+        assert!(all.after_step.is_none());
         assert_eq!(image, stage.finish(&whole, &workers)?);
         assert_eq!(pictures.edits.len(), whole.edits.len());
         // Each is the last one of the chain that ends there.
@@ -808,7 +885,8 @@ mod tests {
             let start = EditChain {
                 edits: whole.edits[..length].to_vec(),
             };
-            let (end, start) = stage.finish_with_steps(&start, SIZE, &workers)?;
+            let start = stage.finish_with_steps(&start, None, SIZE, &workers)?;
+            let (end, start) = (start.image, start.pictures);
             assert_eq!(start.sensor_stage, pictures.sensor_stage);
             assert_eq!(start.edits, pictures.edits[..length]);
             let last = start.edits.last().unwrap_or(&start.sensor_stage);
@@ -822,9 +900,80 @@ mod tests {
             );
         }
         // The room is wider than the photo.
-        let (_, wide) = stage.finish_with_steps(&whole, (300, 20), &workers)?;
-        let wide = wide.sensor_stage;
+        let wide = stage.finish_with_steps(&whole, None, (300, 20), &workers)?;
+        let wide = wide.pictures.sensor_stage;
         assert_eq!((wide.width(), wide.height()), (30, 20));
+        Ok(())
+    }
+
+    /// Every step of this chain, each with the chain that ends after it.
+    fn cut_off(chain: &EditChain) -> Vec<(Step, EditChain)> {
+        let lengths = 0..=chain.edits.len();
+        let cut = lengths.map(|length| {
+            let step = length.checked_sub(1).map_or(Step::SensorStage, Step::Edit);
+            let edits = chain.edits[..length].to_vec();
+            (step, EditChain { edits })
+        });
+        cut.collect()
+    }
+
+    #[test]
+    fn test_finish_with_steps_gives_the_image_of_the_chain_cut_off_after_a_step()
+    -> Result<(), Box<dyn Error>> {
+        let (stage, workers) = (kept_stage()?, Workers::all());
+        let mut chain = chain(0.5, 2)?;
+        chain.edits[3].enabled = false;
+        let plain = stage.finish_with_steps(&chain, None, SIZE, &workers)?;
+        for (step, cut) in cut_off(&chain) {
+            let mut found = stage.finish_with_steps(&chain, Some(step), SIZE, &workers)?;
+            let after_step = found.after_step.take();
+            assert!(
+                after_step == Some(stage.finish(&cut, &workers)?),
+                "{step:?}"
+            );
+            // Nothing else is another because of it.
+            assert!(found == plain);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_render_sides_equals_the_chain_cut_off_whatever_was_kept() -> Result<(), Box<dyn Error>>
+    {
+        let (full, workers) = ((201, 150), Workers::all());
+        let stage = KeptStage::develop(&sensor_of(full, Turn::None)?, &settings()?, &workers)?;
+        let light = ChosenLight::new(4000.0, 0.0).map(WhiteBalanceSetting::Light)?;
+        let warmer = SensorStage {
+            white_balance: light,
+            ..settings()?
+        };
+        let mut chain = chain(0.5, 2)?;
+        chain.edits.push(chain.edits[2].clone());
+        chain.edits[3].enabled = false;
+        // From the last step to the first, so that images that reach further than the selected step are kept too.
+        let mut images = KeptImages::default();
+        for settings in [settings()?, warmer] {
+            for (size, is_half) in [(full, false), ((100, 75), false), ((100, 75), true)] {
+                let part = parts(size)[4];
+                for (step, cut) in cut_off(&chain).into_iter().rev() {
+                    let sides = Quick {
+                        size,
+                        part,
+                        is_half,
+                        ..quick(&settings, &chain, step)
+                    };
+                    let room = usize::MAX;
+                    let found = images.render_sides(&stage, &sides, true, room, &workers)?;
+                    let whole = KeptImages::default().render(&stage, &sides, 0, &workers)?;
+                    let cut = Quick {
+                        chain: &cut,
+                        ..sides
+                    };
+                    let cut = KeptImages::default().render(&stage, &cut, 0, &workers)?;
+                    assert!(found == (whole, Some(cut)), "{step:?}, {size:?}, {is_half}");
+                }
+            }
+        }
         Ok(())
     }
 
@@ -836,14 +985,14 @@ mod tests {
             let mut without = with.clone();
             with.edits[skipped].enabled = false;
             without.edits.remove(skipped);
-            let (image, mut pictures) = stage.finish_with_steps(&with, SIZE, &workers)?;
-            let expected = stage.finish_with_steps(&without, SIZE, &workers)?;
+            let mut found = stage.finish_with_steps(&with, None, SIZE, &workers)?;
+            let expected = stage.finish_with_steps(&without, None, SIZE, &workers)?;
             if skipped == 1 {
                 // The curve itself, which still has a histogram.
-                assert_eq!(pictures.histograms.len(), 1);
-                pictures.histograms.clear();
+                assert_eq!(found.pictures.histograms.len(), 1);
+                found.pictures.histograms.clear();
             }
-            assert_eq!((image, pictures), expected);
+            assert_eq!(found, expected);
         }
         Ok(())
     }
@@ -866,7 +1015,8 @@ mod tests {
             skipped(),
         ];
         let chain = EditChain { edits };
-        let (_, pictures) = stage.finish_with_steps(&chain, SIZE, &workers)?;
+        let steps = stage.finish_with_steps(&chain, None, SIZE, &workers)?;
+        let pictures = steps.pictures;
         let places: Vec<usize> = pictures.histograms.iter().map(|(at, _)| *at).collect();
         assert_eq!(places, [0, 2, 4]);
         for ((_, found), before) in pictures.histograms.iter().zip([0, 2, 5]) {

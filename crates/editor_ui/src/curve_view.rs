@@ -7,15 +7,15 @@
 
 use editor_core::histogram::Histogram;
 use editor_core::tone_curve::{Position, ToneCurve};
-use iced::widget::shader::{self, Action, Viewport};
-use iced::{Color, Rectangle, mouse, wgpu};
+use iced::widget::shader::{self, Action};
+use iced::{Color, Rectangle, mouse};
 
 use crate::app::Message;
 use crate::curve_changes::Side;
 use crate::curve_pointer::{
-    GRID, MARGIN, Place, STOP, Under, WIDGET, handle_place, outline, place, under,
+    GRID, MARGIN, STOP, Under, WIDGET, handle_place, outline, place, under,
 };
-use crate::photo_view::{render_pipeline, shader_with_srgb};
+use crate::shapes::{Shape, Shapes};
 use crate::state::Event;
 
 /// Behind everything.
@@ -47,49 +47,6 @@ const KNOBS: (f32, f32) = (4.5, 3.5);
 
 /// The width of the rim around them.
 const RIM_WIDTH: f32 = 1.5;
-
-/// A line with round ends, or with a radius of zero a rectangle between two opposite corners.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Shape {
-    from: Place,
-    to: Place,
-    color: Color,
-    radius: f32,
-}
-
-impl Shape {
-    /// How many numbers the graphics processor gets for it.
-    const NUMBERS: usize = 9;
-
-    fn rectangle(from: Place, to: Place, color: Color) -> Self {
-        Self::line(from, to, 0.0, color)
-    }
-
-    fn line(from: Place, to: Place, radius: f32, color: Color) -> Self {
-        Self {
-            from,
-            to,
-            color,
-            radius,
-        }
-    }
-
-    fn numbers(&self) -> [f32; Self::NUMBERS] {
-        let [red, green, blue, opacity] = self.color.into_linear();
-        let (from, to) = (self.from, self.to);
-        [
-            from.0,
-            from.1,
-            to.0,
-            to.1,
-            red,
-            green,
-            blue,
-            opacity,
-            self.radius,
-        ]
-    }
-}
 
 /// The grid with a tone curve.
 #[derive(Debug, Clone)]
@@ -221,110 +178,6 @@ impl shader::Program<Message> for CurveView {
             Some(Under::Part) => mouse::Interaction::Grab,
             Some(Under::Curve) => mouse::Interaction::Crosshair,
             Some(Under::Nothing) | None => mouse::Interaction::None,
-        }
-    }
-}
-
-/// What the graphics processor is to draw, from back to front.
-#[derive(Debug)]
-pub struct Shapes(Vec<Shape>);
-
-impl shader::Primitive for Shapes {
-    type Pipeline = Pipeline;
-
-    fn prepare(
-        &self,
-        pipeline: &mut Pipeline,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        bounds: &Rectangle,
-        viewport: &Viewport,
-    ) {
-        let area = [bounds.width, bounds.height, viewport.scale_factor(), 0.0];
-        queue.write_buffer(&pipeline.area, 0, &bytes(area));
-        let shapes: Vec<u8> = (self.0.iter())
-            .flat_map(|shape| bytes(shape.numbers()))
-            .collect();
-        if pipeline.shapes.size() < shapes.len() as u64 {
-            pipeline.shapes = shape_buffer(device, shapes.len().next_power_of_two() as u64);
-        }
-        queue.write_buffer(&pipeline.shapes, 0, &shapes);
-    }
-
-    fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
-        pass.set_pipeline(&pipeline.render);
-        pass.set_bind_group(0, &pipeline.group, &[]);
-        pass.set_vertex_buffer(0, pipeline.shapes.slice(..));
-        pass.draw(0..6, 0..self.0.len() as u32);
-        true
-    }
-}
-
-fn bytes(numbers: impl IntoIterator<Item = f32>) -> Vec<u8> {
-    numbers.into_iter().flat_map(f32::to_ne_bytes).collect()
-}
-
-/// Room for shapes, in bytes.
-fn shape_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("tone curve"),
-        size,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-/// What the graphics processor keeps between frames.
-#[derive(Debug)]
-pub struct Pipeline {
-    render: wgpu::RenderPipeline,
-    area: wgpu::Buffer,
-    group: wgpu::BindGroup,
-    shapes: wgpu::Buffer,
-}
-
-impl shader::Pipeline for Pipeline {
-    fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
-        let module = shader_with_srgb!(device, "curve_view.wgsl");
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("tone curve"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32];
-        let shape = wgpu::VertexBufferLayout {
-            array_stride: (Shape::NUMBERS * size_of::<f32>()) as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &attributes,
-        };
-        let render = render_pipeline(device, &module, &layout, format, Some(shape));
-        let area = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("tone curve"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tone curve"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: area.as_entire_binding(),
-            }],
-        });
-        Self {
-            render,
-            area,
-            group,
-            shapes: shape_buffer(device, 1 << 15),
         }
     }
 }

@@ -112,6 +112,10 @@ fn draw_all(state: &mut State) -> Result<(usize, usize), Box<dyn StdError>> {
                     let done = finished(work, 12, 8);
                     state.handle(Event::ExactMade(id, ticket, done));
                 }
+                Action::MakeLeft(id, ticket, work, _) => {
+                    let done = work.run(&Workers::all())?;
+                    state.handle(Event::LeftMade(id, ticket, Some(done)));
+                }
                 Action::Save(id, _) => {
                     state.handle(Event::Saved(id, Ok(None)));
                 }

@@ -116,9 +116,14 @@ fn test_moving_control_calculates_only_what_is_visible() -> Result<(), Box<dyn S
         return Err("no photo".into());
     };
     // It says which part it has, and the exact picture of everything is under it.
-    let parts: Vec<Part> = photo.pictures.iter().map(|one| one.part()).collect();
+    let parts: Vec<Part> = photo.pictures.iter().map(|one| one.right.part()).collect();
     assert_eq!(parts, [Part::whole((12, 8)), part]);
-    assert!(photo.pictures.iter().all(|one| one.photo() == (12, 8)));
+    assert!(
+        photo
+            .pictures
+            .iter()
+            .all(|one| one.right.photo() == (12, 8))
+    );
     let next = due(&mut state);
     let [Action::MakeQuick(_, _, work)] = next.as_slice() else {
         return Err(format!("{next:?}").into());
