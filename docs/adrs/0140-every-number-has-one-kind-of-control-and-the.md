@@ -1,7 +1,7 @@
 # ADR-0140 — Every number has one kind of control and the temperature slider is even in mired
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #118
 - **Architecture:** [Controls of numbers](../architecture/window.md#controls-of-numbers)
