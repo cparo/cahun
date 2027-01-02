@@ -1,7 +1,7 @@
 # ADR-0136 — Undo first finishes a movement or drops typing and never changes the chain from a field
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #117
 - **Architecture:** [Undo](../architecture/window.md#undo)
