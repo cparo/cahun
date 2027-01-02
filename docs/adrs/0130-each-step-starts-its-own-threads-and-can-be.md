@@ -1,7 +1,7 @@
 # ADR-0130 — Each step starts its own threads and can be abandoned
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #110
 - **Architecture:** [Where processing runs](../architecture/preview.md#where-processing-runs)
