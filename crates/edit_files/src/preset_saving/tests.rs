@@ -11,7 +11,7 @@ use editor_core::setting::NumberSetting;
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::tone_curve::{CurvePoint, Position, ToneCurve};
 use editor_core::white_balance::ChosenLight;
-use test_files::folder::TemporaryFolder;
+use test_files::folder::{TemporaryFolder, link};
 use toml::Spanned;
 use toml::de::DeValue;
 
@@ -429,16 +429,13 @@ fn test_find_comments_reads_only_files_and_changes_none() -> Outcome {
     let at = |name: &str| folder.path().join(name);
     std::fs::write(at("mine.toml"), "a = 1 # mine")?;
     std::fs::write(at("plain.toml"), "a = '#'")?;
-    let _ = Command::new("ln")
-        .arg("-s")
-        .args([at("mine.toml"), at("link.toml")])
-        .status();
+    let is_link = link(&at("mine.toml"), &at("link.toml"));
     let _ = Command::new("mkfifo").arg(at("pipe.toml")).status();
     assert_eq!(find_comments(&at("mine.toml")), Comments::Some);
     assert_eq!(find_comments(&at("plain.toml")), Comments::None);
     assert_eq!(find_comments(&at("missing.toml")), Comments::None);
     assert_eq!(find_comments(folder.path()), Comments::Unknown);
-    if at("link.toml").exists() {
+    if is_link {
         // The file that it leads to stays.
         assert_eq!(find_comments(&at("link.toml")), Comments::None);
     }
