@@ -281,6 +281,7 @@ impl Project for OpenProject {
 mod tests {
     use std::error::Error;
 
+    use editor_core::compose::{Guide, Spiral};
     use test_files::folder::TemporaryFolder;
 
     use super::*;
@@ -425,6 +426,31 @@ mod tests {
         std::fs::remove_file(&place)?;
         assert_eq!(project.save(&changed, false), Err(SaveError::Gone));
         assert_eq!(elsewhere.save(&State::default(), false), Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn test_save_keeps_the_last_guide_without_a_compose_edit() -> Result<(), Box<dyn Error>> {
+        let (_folder, path) = with_raw()?;
+        let started = open_raw(&path)?.0.start_project(&State::default(), None);
+        let place = started.map_err(|error| format!("{error:?}"))?.path();
+        let (project, state) = open_project(&place)?;
+        assert_eq!(state.last_guide, None);
+        for guide in [
+            Guide::Diagonals,
+            Guide::None,
+            Guide::GoldenRatio(Some(Spiral::default())),
+        ] {
+            let last_guide = Some(guide);
+            let changed = State {
+                last_guide,
+                ..state.clone()
+            };
+            assert!(!changed.chain.has_compose());
+            assert_eq!(project.save(&changed, false), Ok(()));
+            let (_, again) = open_project(&place)?;
+            assert_eq!((again.last_guide, again.next_guide()), (last_guide, guide));
+        }
         Ok(())
     }
 

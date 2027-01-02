@@ -2,8 +2,6 @@
 
 use editor_core::state::{State, Step};
 
-use crate::rendering::Look;
-
 /// The changes of one photo since it was opened. Export settings are not part of it.
 #[derive(Debug, Default)]
 pub struct History {
@@ -16,8 +14,8 @@ pub struct History {
 /// One change, seen from one of its sides.
 #[derive(Debug)]
 struct Change {
-    /// How the photo looked on the other side.
-    other: Look,
+    /// The photo's state on the other side.
+    other: State,
     /// The step to select once the change is undone.
     before: Step,
     /// The step to select once it is redone.
@@ -25,9 +23,9 @@ struct Change {
 }
 
 impl History {
-    /// Takes in a change from this look, which ends what could be redone. `before` and `after` are the steps to select
+    /// Takes in a change from this state, which ends what could be redone. `before` and `after` are the steps to select
     /// once it is undone and redone.
-    pub fn add(&mut self, from: Look, before: Step, after: Step) {
+    pub fn add(&mut self, from: State, before: Step, after: Step) {
         self.undone.clear();
         self.done.push(Change {
             other: from,
@@ -64,10 +62,10 @@ impl History {
 }
 
 impl Change {
-    /// Brings the state to the other side of the change, and gives the change as seen from there.
-    fn swapped(self, state: &mut State) -> Self {
-        let other = Look::from(&*state);
-        self.other.put_into(state);
-        Self { other, ..self }
+    /// Brings the state to the other side of the change, and gives the change as seen from there. The export settings stay.
+    fn swapped(mut self, state: &mut State) -> Self {
+        self.other.export = state.export;
+        std::mem::swap(&mut self.other, state);
+        self
     }
 }

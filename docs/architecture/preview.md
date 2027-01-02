@@ -115,6 +115,7 @@ its angle, and with every later edit except compose edits (`EditChain::opened`).
 - Inside the frame, the pixels must be exactly those of the finished image, unless a later compose edit changes them.
 - The frame drawn over a picture must be the one for the angle that the picture was made with.
 - When the picture shown has another angle, or another size than the one to show after a [turn](compose.md#straightening), or compose comes into use or is left, a quick preview must be made even though no control moves.
+- Edits that differ only in their [guides](compose.md#guides) must count as the same edits. Choosing one must not calculate anything again.
 - The strip's pictures must be made of the same chain and drawn cut to the frame after their step. Where the picture was made for another angle, they must
   be cut to that of the selected edit until the next exact preview. They must have twice the width and height, unless the chain has more than 100 edits.
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use editor_core::PickError;
 use editor_core::develop::WhiteBalanceSetting;
-use editor_core::edit::{Edit, EditChain};
+use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::export::ExportSettings;
 use editor_core::frame::Framing;
 use editor_core::hot_pixels::HotPixelFix;
@@ -16,7 +16,6 @@ use crate::curve_pointer::Hold;
 use crate::files::{Project, SaveError};
 use crate::history::History;
 use crate::numbers::{Number, Shown};
-use crate::rendering::Look;
 use crate::strip::Drag;
 
 mod compose;
@@ -333,7 +332,7 @@ impl Editing {
         self.frame = None;
         self.straightening.let_go();
         if self.state != self.finished {
-            let from = Look::from(&self.finished);
+            let from = self.finished.clone();
             self.history.add(from, self.selected, self.selected);
             self.finished_changed();
         }
@@ -362,7 +361,7 @@ impl Editing {
         let after = change(&mut self.state);
         self.go_to(after);
         if self.state != self.finished {
-            let from = Look::from(&self.finished);
+            let from = self.finished.clone();
             self.history.add(from, before, after);
             self.finished_changed();
         }
@@ -373,9 +372,12 @@ impl Editing {
         self.state.chain.edits.len() < EditChain::MAX_EDITS
     }
 
-    /// Adds this edit at the end of the chain, if there is room, and selects it.
-    pub fn add_edit(&mut self, edit: Edit) {
+    /// Adds this edit at the end of the chain, if there is room, and selects it. A compose edit gets the guide that the next one is to have.
+    pub fn add_edit(&mut self, mut edit: Edit) {
         if self.has_room() {
+            if let EditKind::Compose(compose) = &mut edit.kind {
+                *compose = compose.with_guide(self.state.next_guide());
+            }
             self.change_chain(self.selected, |chain| {
                 chain.edits.push(edit);
                 Step::Edit(chain.edits.len() - 1)
@@ -384,16 +386,17 @@ impl Editing {
     }
 
     /// Removes the selected edit, and selects the one that takes its place, or else the last step. The sensor stage
-    /// stays.
+    /// stays. If the user never chose a guide on this photo, that of a compose edit is kept as the one last used.
     pub fn remove_edit(&mut self) {
         if let (Step::Edit(at), Some(_)) = (self.selected, self.selected_edit()) {
             self.settle();
             // The next edit can be of the same kind, and has the same place then.
             self.point = None;
             self.straightening = Straightening::default();
-            self.change_chain(self.selected, |chain| {
-                chain.edits.remove(at);
-                let last = chain.edits.len().checked_sub(1);
+            self.change(self.selected, |state| {
+                let removed = state.chain.edits.remove(at);
+                state.last_guide = state.last_guide.or(removed.kind.guide());
+                let last = state.chain.edits.len().checked_sub(1);
                 last.map_or(Step::SensorStage, |last| Step::Edit(at.min(last)))
             });
         }
@@ -552,11 +555,11 @@ impl Editing {
         }
     }
 
-    /// Gives the photo all that a preset holds. How it looks is one step that can be undone. The export settings are not.
+    /// Gives the photo this state, which a preset was made into. All of it is one step that can be undone, but for the export settings.
     pub fn apply_preset(&mut self, preset: &State) {
         self.set_export(preset.export);
         self.change(self.selected, |state| {
-            Look::from(preset).put_into(state);
+            *state = preset.clone();
             Step::first(state)
         });
         // They were about another curve and another white balance, even if the same step is selected.
@@ -666,7 +669,6 @@ pub(crate) mod tests {
     use std::path::Path;
 
     use editor_core::compose::Compose;
-    use editor_core::edit::EditKind;
     use editor_core::export::ExportFormat;
     use editor_core::exposure::Exposure;
     use editor_core::sensor::AspectRatio;

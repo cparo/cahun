@@ -191,7 +191,7 @@ selected step, and right of it the finished image.
 
 Each finished adjustment must be one undo step: a control dragged and released, a value typed, a switch
 turned, a point of a tone curve or a handle dragged (with adding the point, if the same press did), a neutral place picked, "As shot"
-chosen, a [frame](compose.md#composing-in-the-window) dragged or used, its ratio chosen or swapped, the photo turned by 90° or with the [protractor](compose.md#straightening), or an edit added, moved, removed, skipped or enabled again.
+chosen, a [frame](compose.md#composing-in-the-window) dragged or used, its ratio chosen or swapped, its [guide](compose.md#guides) chosen, the photo turned by 90° or with the [protractor](compose.md#straightening), or an edit added, moved, removed, skipped or enabled again.
 
 - Undo and redo must cover the sensor stage as well as the chain, and select the step they change.
 - Selecting a step, zooming, moving the wipe, and taking up or leaving the picker must not be undo steps.

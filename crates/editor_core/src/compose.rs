@@ -170,6 +170,11 @@ impl Compose {
         self.guide
     }
 
+    /// The same edit with this guide.
+    pub fn with_guide(self, guide: Guide) -> Self {
+        Self { guide, ..self }
+    }
+
     /// The same edit for a photo with this framing: a ratio of two numbers gets the photo's orientation, so that 3:2
     /// becomes 2:3 if the photo is higher than wide.
     pub(crate) fn suited_to(self, framing: &Framing) -> Self {

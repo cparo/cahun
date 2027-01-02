@@ -19,7 +19,7 @@ use editor_core::workers::{RightOfWay, Workers};
 use crate::picture::Picture;
 use crate::previews::{Sides, Size, View};
 
-/// Everything that changes how a photo looks.
+/// Everything that changes how a photo looks. A guide does not, so a look has none: with another guide, it is still the same one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
     /// The settings of the sensor stage.
@@ -32,18 +32,12 @@ impl From<&State> for Look {
     fn from(state: &State) -> Self {
         Self {
             sensor_stage: state.sensor_stage,
-            chain: state.chain.clone(),
+            chain: state.chain.without_guides(),
         }
     }
 }
 
 impl Look {
-    /// Gives this state this look, and leaves the rest of it as it is.
-    pub fn put_into(self, state: &mut State) {
-        state.sensor_stage = self.sensor_stage;
-        state.chain = self.chain;
-    }
-
     /// The frame that the finished image then has, in a photo with this framing.
     pub fn frame(&self, framing: &Framing) -> Frame {
         self.chain.frame(framing)

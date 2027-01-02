@@ -51,10 +51,25 @@ pub fn read_compose(
     file: Layout,
 ) -> Result<Compose, EditError> {
     let ratio = read_ratio(table, mistakes);
+    let guide = read_guide(table, mistakes);
+    let compose = Compose::new(version, ratio, guide)?;
+    match file {
+        // The table refuses them there, and says why.
+        Layout::Preset => Ok(compose),
+        Layout::Project => {
+            let angle = table.number(mistakes, "angle", &Compose::ANGLE);
+            let placed = read_placed(table, mistakes);
+            Ok(compose.with_angle(angle)?.with_placed(placed))
+        }
+    }
+}
+
+/// Reads a guide with its spiral, which a compose edit has and the guide last used on a photo.
+pub fn read_guide(table: &mut Table<'_>, mistakes: &mut Mistakes) -> Guide {
     let before = mistakes.count();
     let guide = table.choice(mistakes, "guide", GUIDES, Guide::default());
     let is_known = mistakes.count() == before;
-    let guide = match (guide, read_spiral(table, mistakes)) {
+    match (guide, read_spiral(table, mistakes)) {
         (Guide::GoldenRatio(_), spiral) => Guide::GoldenRatio(spiral),
         (guide, None) => guide,
         (guide, Some(_)) => {
@@ -64,16 +79,6 @@ pub fn read_compose(
                 table.add_mistake(mistakes, problem);
             }
             guide
-        }
-    };
-    let compose = Compose::new(version, ratio, guide)?;
-    match file {
-        // The table refuses them there, and says why.
-        Layout::Preset => Ok(compose),
-        Layout::Project => {
-            let angle = table.number(mistakes, "angle", &Compose::ANGLE);
-            let placed = read_placed(table, mistakes);
-            Ok(compose.with_angle(angle)?.with_placed(placed))
         }
     }
 }
@@ -172,10 +177,9 @@ fn read_spiral(table: &mut Table<'_>, mistakes: &mut Mistakes) -> Option<Spiral>
     Some(spiral)
 }
 
-/// The settings of a compose edit for this kind of file, each on a line of its own. The spiral is left out if there is none, and so
-/// are the center and the size of a frame that is not placed.
-pub fn write_compose(compose: &Compose, file: Layout) -> String {
-    let spiral = match compose.guide() {
+/// A guide, with its spiral on a second line if there is one.
+pub fn write_guide(guide: Guide) -> String {
+    let spiral = match guide {
         Guide::GoldenRatio(Some(spiral)) => format!(
             "spiral = {{ quadrant = {}, direction = {}, stretched = {} }}\n",
             string(name(QUADRANTS, spiral.quadrant)),
@@ -184,10 +188,16 @@ pub fn write_compose(compose: &Compose, file: Layout) -> String {
         ),
         _ => String::new(),
     };
-    let guide = match compose.guide() {
+    let guide = match guide {
         Guide::GoldenRatio(_) => Guide::GoldenRatio(None),
         other => other,
     };
+    format!("guide = {}\n{spiral}", string(name(GUIDES, guide)))
+}
+
+/// The settings of a compose edit for this kind of file, each on a line of its own. The center and the size of a frame that is not
+/// placed are left out.
+pub fn write_compose(compose: &Compose, file: Layout) -> String {
     let placed = match file {
         Layout::Preset => String::new(),
         Layout::Project => {
@@ -201,9 +211,9 @@ pub fn write_compose(compose: &Compose, file: Layout) -> String {
         }
     };
     format!(
-        "{placed}ratio = {}\nguide = {}\n{spiral}",
+        "{placed}ratio = {}\n{}",
         string(&compose.ratio().to_string()),
-        string(name(GUIDES, guide))
+        write_guide(compose.guide())
     )
 }
 

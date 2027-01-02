@@ -1,4 +1,4 @@
-//! Draws lines, circles, round knobs and rectangles with Cahun's own code for the graphics processor. iced's own way to draw lines
+//! Draws lines, circles, quarters of ellipses, round knobs and rectangles with Cahun's own code for the graphics processor. iced's own way to draw lines
 //! needs crates that nothing else here does (ADR-0126).
 
 use iced::widget::shader::{self, Viewport};
@@ -9,24 +9,28 @@ use crate::photo_view::{render_pipeline, shader_with_srgb};
 /// A place in logical pixels to the right of and below the top left corner of what is drawn.
 pub type Place = (f32, f32);
 
-/// A line with round ends, a circle, or with a radius of zero a rectangle between two opposite corners.
+/// A line with round ends, a circle, a quarter of an ellipse, or with a radius of zero a rectangle between two opposite corners.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
-    /// One end, the middle of a circle, or a corner.
+    /// One end, the middle of a circle or an ellipse, or a corner.
     pub from: Place,
-    /// The other end, or the opposite corner.
+    /// The other end, the corner of the box around a quarter of an ellipse, or the opposite corner.
     pub to: Place,
     /// What it is filled with. It can be partly transparent.
     pub color: Color,
     /// Half the width of the line.
     pub radius: f32,
-    /// The radius of the circle that the line makes. It is zero for a straight one.
+    /// The radius of the circle that the line makes. It is zero for a straight one, and [`QUARTER`](Self::QUARTER) for a quarter of an
+    /// ellipse.
     pub ring: f32,
 }
 
 impl Shape {
     /// How many numbers the graphics processor gets for it.
     const NUMBERS: usize = 10;
+
+    /// Stands for a radius in a quarter of an ellipse, which is as large as its box.
+    const QUARTER: f32 = -1.0;
 
     /// A rectangle between two opposite corners.
     pub fn rectangle(from: Place, to: Place, color: Color) -> Self {
@@ -49,6 +53,15 @@ impl Shape {
         Self {
             ring,
             ..Self::line(middle, middle, radius, color)
+        }
+    }
+
+    /// A quarter of an ellipse around `middle`, drawn with a line that is twice `radius` wide. It fills the box from there to `corner`, and
+    /// ends flat on the box's two sides that meet in the middle. So two quarters that go on from each other there meet without a gap.
+    pub fn quarter(middle: Place, corner: Place, radius: f32, color: Color) -> Self {
+        Self {
+            ring: Self::QUARTER,
+            ..Self::line(middle, corner, radius, color)
         }
     }
 

@@ -655,6 +655,7 @@ pub(crate) use shader_with_srgb;
 mod tests {
     use std::error::Error;
 
+    use editor_core::compose::Guide;
     use iced::widget::shader::Program;
 
     use super::*;
@@ -1131,6 +1132,7 @@ mod tests {
                 height: 68,
             }),
             is_proposal: false,
+            guide: Guide::None,
             pivot: None,
             is_turning: false,
         }));
@@ -1198,6 +1200,7 @@ mod tests {
             area: Part::whole((1000, 500)).corners(),
             frame: Some(Part::whole((1000, 500))),
             is_proposal: false,
+            guide: Guide::None,
             pivot: Some([500.0, 250.0]),
             is_turning: false,
         }));

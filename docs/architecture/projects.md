@@ -30,7 +30,7 @@ Only `edit_files` may read or write a project. It must hold these entries, in th
 
 - Every entry must be stored uncompressed ([ADR-0078](../adrs/0078-projects-store-sensor-values-uncompressed.md)).
 - A state must use the tables of the [preset layout](presets.md#preset-layout), with three additions: positions, `enabled`
-  for each edit, and the guide.
+  for each edit, and the guide last used on the photo.
 - Every metadata field must be kept whole, those Cahun does not understand included. The picture in the raw file's embedded
   preview must be left out.
 - A project must not hold a developed image.
@@ -77,6 +77,15 @@ fractions = [[10, 1000]]        # or text = "...", integers = [...], decimals = 
 - In a project, a compose edit must also have its `angle` in degrees, and if the user has [placed its frame](compose.md#placed-frame),
   `center = [x, y]` and `size = [width, height]`. One of these two without the other, a size that is not above 0 and a number that is not
   finite are mistakes. An edit without an `angle` has an angle of 0.
+- The [guide last used](compose.md#guides) on the photo must be in a table of its own, with `guide` and `spiral` as a compose edit has them. It must be
+  left out while there is none, and a preset must not have it:
+
+  ```toml
+  [last_guide]
+  guide = "golden ratio"
+  spiral = { quadrant = "lower right", direction = "clockwise", stretched = true }
+  ```
+
 - A snapshot must start with `name`, a text, and `time`, a date and time with its offset from UTC. Its state must follow, kept word
   for word. Snapshots are numbered from 0001 to 9999 in rising order, and numbers may be left out.
 - Numbers must read back bit for bit. The same project must always give the same bytes.

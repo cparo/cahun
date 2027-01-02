@@ -2,9 +2,7 @@
 //!
 //! Both are still while the photo turns under them. Everything is counted from the pivot, and that is held where it is.
 
-use iced::Color;
-
-use super::{ComposeView, Drawing, Screen};
+use super::{ComposeView, Drawing, RED, Screen};
 use crate::shapes::Shape;
 
 /// The radius of the ring, in logical pixels.
@@ -18,9 +16,6 @@ const TICK: f32 = 8.0;
 
 /// How far apart the lines of the fine grid are, in logical pixels.
 const CELL: f32 = 32.0;
-
-/// Fully saturated red (`docs/architecture/compose.md` "Compose overlays").
-const RED: Color = Color::from_rgb(1.0, 0.0, 0.0);
 
 /// What a press on the protractor is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +57,7 @@ fn crossed(corners: [(f32, f32); 4], at: f32) -> Option<(f32, f32)> {
 
 impl Drawing {
     /// Where a line starts whose middle is to be here, so that it covers whole pixels.
-    fn start(&self, middle: f32) -> f32 {
+    pub(super) fn start(&self, middle: f32) -> f32 {
         (middle - self.pixels(1.0) / 2.0).round()
     }
 
