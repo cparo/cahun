@@ -4,13 +4,13 @@ use iced::widget::{
     button, center, column, container, mouse_area, opaque, pin, row, scrollable, sensor, shader,
     space, stack, text,
 };
-use iced::{Center, Color, Element, Fill, Theme};
+use iced::{Center, Color, Element, Fill, Right, Theme};
 
 use crate::app::Message;
-use crate::controls::{controls, panel};
+use crate::controls::{controls, export_panel, panel};
 use crate::editing::Editing;
 use crate::photo_view::PhotoView;
-use crate::state::{Content, Error, Event, Menu, OpeningPanel, Question, State};
+use crate::state::{Content, Error, Event, Failure, Menu, OpeningPanel, Question, State};
 use crate::strip_view;
 use crate::typing::ShortcutFilter;
 use crate::wipe::{LABEL, LABELS};
@@ -62,10 +62,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
         state.strip().map(strip_view::view),
     ];
     let menu = state.menu().map(|menu| open_menu(state, menu));
+    let export = state.export_panel().map(export_panel);
     let question = state.question().map(question);
     // The topmost gets the keys first. iced leaves out what has no size at all.
     let filter = shader(ShortcutFilter).width(1).height(1);
-    stack![window, menu, question, filter].into()
+    stack![window, menu, export, question, filter].into()
 }
 
 /// A button that sends this.
@@ -180,6 +181,11 @@ fn file_commands(state: &State) -> Element<'_, Message> {
         state
             .editing()
             .map(|_| command("Save", format!("{COMMAND}S"), Some(Event::Save))),
+        state.has_photo().then(|| command(
+            "Export…",
+            format!("{COMMAND}E"),
+            state.can_export().then_some(Event::ExportAsked)
+        )),
         command(close, format!("{COMMAND}W"), Some(Event::Close)),
     ]
     .into()
@@ -289,10 +295,16 @@ fn photo_area(state: &State) -> Element<'_, Message> {
         }
     };
     let working = state.is_working().then(working);
-    let area = container(stack![content, working, state.error().map(error)])
-        .width(Fill)
-        .height(Fill)
-        .style(|_: &Theme| container::background(SURROUND));
+    let exporting = state.export_sign().map(exporting);
+    let area = container(stack![
+        content,
+        working,
+        exporting,
+        state.error().map(error)
+    ])
+    .width(Fill)
+    .height(Fill)
+    .style(|_: &Theme| container::background(SURROUND));
     let has_room = |size: iced::Size| Message::State(Event::Room(size.width, size.height));
     sensor(area).on_show(has_room).on_resize(has_room).into()
 }
@@ -321,12 +333,26 @@ fn working() -> Element<'static, Message> {
         .into()
 }
 
+/// The sign over the photo that an export is running, in a corner, with the button to cancel it. A bar would move the
+/// photo.
+fn exporting((words, can_cancel): (&'static str, bool)) -> Element<'static, Message> {
+    let cancel = can_cancel.then(|| press("Cancel", Event::ExportCancelled));
+    let sign = row![text(words), cancel].spacing(12).align_y(Center);
+    let sign = container(sign).padding(8).style(container::bordered_box);
+    container(opaque(sign))
+        .padding(12)
+        .width(Fill)
+        .height(Fill)
+        .align_x(Right)
+        .into()
+}
+
 /// An error in the middle of the window.
 fn error(error: &Error) -> Element<'_, Message> {
-    let title = if error.is_open {
-        format!("No project can be started for {}", error.file)
-    } else {
-        format!("{} cannot be opened", error.file)
+    let title = match error.failure {
+        Failure::Opening => format!("{} cannot be opened", error.file),
+        Failure::Starting => format!("No project can be started for {}", error.file),
+        Failure::Exporting => format!("The photo was not exported as {}", error.file),
     };
     let title = text(title).size(18);
     let problem = container(scrollable(text(&error.problem))).max_height(MESSAGE_HEIGHT);

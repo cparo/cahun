@@ -5,12 +5,18 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::SystemTime;
 
+use editor_core::export::ExportFormat;
 use editor_core::sensor::SensorValues;
 use editor_core::state::State;
+use editor_core::workers::Workers;
 
 /// The file that the user chooses, once they have. `None` if they choose none.
 pub type Choice = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
+
+/// The place that the user chooses for an export, once they have. `None` if they choose none.
+pub type ExportChoice = Pin<Box<dyn Future<Output = Option<ExportPlace>> + Send>>;
 
 /// How the window reaches files and the system's dialogs.
 pub trait Files: Send + Sync + 'static {
@@ -21,6 +27,11 @@ pub trait Files: Send + Sync + 'static {
     /// Shows the system's dialog for where to save a project, which offers the place `suggested` first. The dialog
     /// asks before the user chooses a file that exists. Called like [`Files::choose_photo`].
     fn choose_place(&self, suggested: &Path) -> Choice;
+
+    /// Shows the system's dialog for where to export the photo that was opened from `photo`, in this format. It offers a
+    /// name made from the photo's, in the same folder. The dialog asks before the user chooses a file that exists.
+    /// Called like [`Files::choose_photo`].
+    fn choose_export(&self, photo: &Path, format: ExportFormat) -> ExportChoice;
 
     /// Reads and checks the photo at `path`, without changing it. Called away from the window's thread.
     ///
@@ -58,9 +69,56 @@ pub enum Source {
     },
 }
 
+/// Where to put an export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportPlace {
+    /// The place that the user chose.
+    pub path: PathBuf,
+    /// The file that was there when the dialog closed, and that the user thus agreed to replace. No other may be
+    /// replaced. `None` if there was none.
+    pub replaces: Option<SeenFile>,
+}
+
+/// What a file looked like, to tell whether it is still the same and has the same content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeenFile {
+    /// Tells the file from every other on this computer, whatever its name.
+    pub id: (u64, u64),
+    /// How many bytes it had.
+    pub length: u64,
+    /// When its content last changed, if the system knows.
+    pub modified: Option<SystemTime>,
+}
+
+/// An export to make. It has all that it needs, so that what the user does meanwhile does not change it.
+#[derive(Debug, Clone)]
+pub struct Export {
+    /// What the camera's sensor recorded.
+    pub sensor: Arc<SensorValues>,
+    /// The edits and the export settings.
+    pub state: State,
+    /// Where it goes.
+    pub place: ExportPlace,
+    /// The threads that it may use, with the switch that abandons it.
+    pub workers: Workers,
+}
+
+/// A photo that is open, and its files.
+pub trait OpenPhoto: Debug + Send + Sync {
+    /// Creates the image file of this export, which was made from this photo. Called away from the window's thread, also
+    /// while the photo is saved.
+    ///
+    /// # Errors
+    ///
+    /// When there is no new image: what is wrong, in plain words for the user. What was there is then as it was, and
+    /// nothing is left behind. That goes for an export that was abandoned too. A file that the photo itself is in is
+    /// never replaced.
+    fn export(&self, export: &Export) -> Result<(), String>;
+}
+
 /// A photo from a raw file. Its functions are called away from the window's thread, and its [`Debug`] text must not
 /// show metadata.
-pub trait RawPhoto: Debug + Send + Sync {
+pub trait RawPhoto: OpenPhoto {
     /// Saves a new project with this state at `place`, which the user has chosen and where it may replace a file.
     /// Without one, it goes beside the raw file, under its name or the next free one, and replaces nothing.
     ///
@@ -76,7 +134,7 @@ pub trait RawPhoto: Debug + Send + Sync {
 
 /// An open project. Its functions are called away from the window's thread, one at a time, and its [`Debug`] text
 /// must not show metadata.
-pub trait Project: Debug + Send + Sync {
+pub trait Project: OpenPhoto {
     /// Where it is, as the user knows it.
     fn path(&self) -> PathBuf;
 

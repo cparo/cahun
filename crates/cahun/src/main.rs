@@ -6,6 +6,7 @@
 //!
 //! - `arguments`: what the command line asks for.
 //! - `develop`: turning a raw file or a project into an image file.
+//! - `export`: exporting from the window, and which files that may replace.
 //! - `metadata_text`: metadata as text for a person to read.
 //! - `platform`: connecting the window to the system it runs on.
 //! - `window`: opening the window, with the files and dialogs that it needs.
@@ -14,6 +15,7 @@
 
 mod arguments;
 mod develop;
+mod export;
 mod metadata_text;
 mod platform;
 mod window;

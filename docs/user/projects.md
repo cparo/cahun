@@ -175,6 +175,7 @@ entered.
 
 - **Save** (Cmd+S) in the **File** menu saves at once. There is seldom a need for it.
 - Opening a project without changing it writes nothing.
+- The settings for [exporting](README.md#exporting-a-photo) are saved in the project too.
 
 Each save replaces the project only once the new version is complete. If a save fails or the power goes out, you still have the project as
 it was before.

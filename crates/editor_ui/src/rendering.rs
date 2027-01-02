@@ -13,7 +13,7 @@ use editor_core::image::{Image, LinearSrgb};
 use editor_core::preview::{KeptImages, KeptStage, Quick};
 use editor_core::sensor::SensorValues;
 use editor_core::state::{State, Step};
-use editor_core::workers::Workers;
+use editor_core::workers::{RightOfWay, Workers};
 
 use crate::picture::Picture;
 use crate::previews::{Sides, Size, View};
@@ -125,6 +125,8 @@ pub struct QuickWork {
     pub is_half: bool,
     /// How much memory the reduced images may take, in bytes.
     pub room: usize,
+    /// Goes before exports.
+    pub right_of_way: RightOfWay,
 }
 
 /// A quick preview, with what to keep for the next.
@@ -148,6 +150,7 @@ impl QuickWork {
         let Self {
             sensor, look, view, ..
         } = self;
+        let _first = self.right_of_way.take();
         let mut kept = self.kept;
         let stage = if self.stage.suits(&look.sensor_stage) {
             self.stage
@@ -432,6 +435,7 @@ mod tests {
                         view: whole(),
                         is_half: stops < 0.0,
                         room,
+                        right_of_way: RightOfWay::default(),
                     };
                     let done = quick.run(&workers)?;
                     (stage, kept) = (done.stage, done.kept);
@@ -457,6 +461,7 @@ mod tests {
                 view: whole(),
                 is_half: false,
                 room: usize::MAX,
+                right_of_way: RightOfWay::default(),
             };
             Ok(quick.run(&Workers::all())?)
         };

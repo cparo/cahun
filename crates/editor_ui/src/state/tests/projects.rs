@@ -120,7 +120,11 @@ fn test_start_asks_for_a_place_if_the_folder_takes_no_project() -> Result<(), Bo
         "{action:?}"
     );
     state.handle(Event::Started(id, Err(StartError::Other("damaged".into()))));
-    assert!(state.error().is_some_and(|error| error.is_open));
+    assert!(
+        state
+            .error()
+            .is_some_and(|error| error.failure == Failure::Starting)
+    );
     assert!(state.opening_panel().is_some() && shown(&state).is_some());
     Ok(())
 }

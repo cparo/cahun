@@ -22,6 +22,8 @@ Every setting that is a number must have a slider and a field, except that a [po
 grid in place of sliders. `editor_ui::numbers` must say for each what it is called, how its slider
 is divided, and where it is in the photo's state. Moving, typing, refusing, undoing and saving must be the same code for all.
 
+- The JPEG quality, in the [export panel](export.md#exporting-from-the-window), must look and work the same, but is no undo step.
+  `editor_ui::exporting` must keep it. While that panel is shown, no shortcut may change an edit.
 - Ranges and defaults must come from `editor_core`.
 - A field must take every number that is allowed, also one between the slider's steps. Any other text must be refused with the allowed
   range under the slider, and leave the setting as it was.
@@ -112,6 +114,8 @@ read or write.
 - Closing the window, by any means, must quit Cahun. So must Cmd+Q.
 - Closing a photo, opening another and quitting must first wait for the last [save](projects.md#saving) and any running export.
   While an export runs, "Finishing the export…" must be shown, with a button to cancel it.
+- After a failed export, none of them may go on by itself: the photo must stay open, and the error must be shown. If macOS asked, it must be
+  told "no" at once.
 - macOS must ask the window before Cmd+Q, Quit in the Dock's menu or logging out ends the program, and wait for its answer. The
   window must agree at once if nothing is pending, and otherwise when the work is done. `macos_platform` must leave winit's
   application delegate in place to do so.
@@ -122,7 +126,8 @@ read or write.
 
 ([ADR-0097](../adrs/0097-closing-and-quitting-wait-for-saves-and-exports.md),
 [ADR-0128](../adrs/0128-quitting-waits-by-extending-the-application.md),
-[ADR-0132](../adrs/0132-after-a-failed-save-the-system-is-told-not-to-quit.md))
+[ADR-0132](../adrs/0132-after-a-failed-save-the-system-is-told-not-to-quit.md),
+[ADR-0146](../adrs/0146-a-failed-export-stops-closing-and-quitting.md))
 
 ## Files opened from the Finder
 

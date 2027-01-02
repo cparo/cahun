@@ -8,6 +8,7 @@ use editor_core::develop::Warning;
 use editor_core::sensor::SensorValues;
 use editor_core::state::State;
 use editor_core::workers::Workers;
+use image_export::Existing;
 
 use crate::arguments::ExportOptions;
 
@@ -35,7 +36,8 @@ pub fn develop(
             bail!("a preset cannot be applied to a project, which has its own edits");
         }
         let project = edit_files::read_project(photo).with_context(cannot_develop)?;
-        return create(&project.sensor, &project.state, output, options);
+        let state = project.state.clone();
+        return create_new(&project.sensor, state, output, options);
     }
     // Read first, so that a mistake in it is reported without waiting for the photo.
     let preset = preset
@@ -53,22 +55,40 @@ pub fn develop(
         },
         None => State::starting(sensor.calibration().highlight_room),
     };
-    create(&sensor, &state, output, options)
+    create_new(&sensor, state, output, options)
 }
 
-/// Creates the image file of a photo in this state. Gives what to warn the user about.
-fn create(
+/// Creates the image file of a photo in this state, with what the options say first. Never replaces a file.
+fn create_new(
     sensor: &SensorValues,
-    state: &State,
+    mut state: State,
     output: &Path,
     options: &ExportOptions,
 ) -> Result<Vec<Warning>> {
-    let workers = Workers::all();
-    let developed = editor_core::develop::develop(sensor, &state.sensor_stage, &workers)?;
-    let edited = state.chain.apply(developed.image, &workers)?;
-    let image = encode_srgb(fit_to_srgb(edited, &workers)?, &workers)?;
-    image_export::write_new_file(output, &image, &options.apply_to(state.export))
-        .with_context(|| format!("cannot create {}", output.display()))?;
+    state.export = options.apply_to(state.export);
+    create(sensor, &state, output, Existing::Keep, &Workers::all())
+        .with_context(|| format!("cannot create {}", output.display()))
+}
+
+/// Creates the image file of a photo in this state, with the export settings in it. Gives what to warn the user about.
+///
+/// The window and the command line both create images with this function only, so that they are the same. It starts
+/// from the sensor values, and takes no image that was made for a preview.
+///
+/// # Errors
+///
+/// When the work was abandoned, or the file cannot be written. What was at `output` is then as it was.
+pub fn create(
+    sensor: &SensorValues,
+    state: &State,
+    output: &Path,
+    existing: Existing<'_>,
+    workers: &Workers,
+) -> Result<Vec<Warning>> {
+    let developed = editor_core::develop::develop(sensor, &state.sensor_stage, workers)?;
+    let edited = state.chain.apply(developed.image, workers)?;
+    let image = encode_srgb(fit_to_srgb(edited, workers)?, workers)?;
+    image_export::write_file(output, &image, &state.export, existing, workers)?;
     Ok(developed.warnings)
 }
 

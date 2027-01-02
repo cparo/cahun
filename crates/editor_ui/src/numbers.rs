@@ -5,9 +5,10 @@ use std::ops::RangeInclusive;
 
 use editor_core::develop::{SensorStage, WhiteBalanceSetting};
 use editor_core::edit::EditKind;
+use editor_core::export::JpegQuality;
 use editor_core::exposure::Exposure;
 use editor_core::noise_reduction::NoiseReduction;
-use editor_core::setting::NumberSetting;
+use editor_core::setting::{NumberSetting, WholeNumberSetting};
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::state::{State, Step};
 use editor_core::tone_curve::ToneCurve;
@@ -56,10 +57,12 @@ pub enum Number {
     PointInput,
     /// Its output.
     PointOutput,
+    /// The quality of JPEG files. It belongs to no step: the export panel has it.
+    JpegQuality,
 }
 
 impl Number {
-    /// Every one.
+    /// Every one that a step has.
     pub const ALL: [Self; 11] = [
         Self::Exposure,
         Self::Temperature,
@@ -88,6 +91,7 @@ impl Number {
             Self::Chroma => "Chroma",
             Self::PointInput => "Input",
             Self::PointOutput => "Output",
+            Self::JpegQuality => "Quality",
         }
     }
 
@@ -114,6 +118,7 @@ impl Number {
             Self::Chroma => "chroma",
             Self::PointInput => "point input",
             Self::PointOutput => "point output",
+            Self::JpegQuality => "jpeg quality",
         }
     }
 
@@ -130,6 +135,11 @@ impl Number {
             Self::DetailLimit => Sharpening::DETAIL_LIMIT,
             Self::Chroma => ToneCurve::CHROMA,
             Self::PointInput | Self::PointOutput => ToneCurve::GRID,
+            Self::JpegQuality => {
+                let WholeNumberSetting { min, max, default } = JpegQuality::SETTING;
+                let [min, max, default] = [min, max, default].map(f32::from);
+                NumberSetting { min, max, default }
+            }
         }
     }
 
@@ -158,7 +168,7 @@ impl Number {
         match self {
             Self::Exposure => Some(3.0),
             Self::Temperature => None,
-            Self::Tint => Some(1.0),
+            Self::Tint | Self::JpegQuality => Some(1.0),
             Self::NoiseReduction | Self::Chroma | Self::PointInput | Self::PointOutput => {
                 Some(100.0)
             }
@@ -191,7 +201,7 @@ impl Number {
     }
 
     /// The value at this place of its slider.
-    fn value_at(self, place: f32) -> f32 {
+    pub fn value_at(self, place: f32) -> f32 {
         match self.places_per_unit() {
             // Dividing gives the number closest to the decimal one, which multiplying by 0.05 would not.
             Some(places) => place / places,
@@ -557,5 +567,6 @@ mod tests {
     fn test_field_is_different_for_every_number() {
         let fields: std::collections::HashSet<_> = Number::ALL.map(Number::field).into();
         assert_eq!(fields.len(), Number::ALL.len());
+        assert!(!fields.contains(Number::JpegQuality.field()));
     }
 }

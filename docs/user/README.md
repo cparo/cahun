@@ -5,7 +5,7 @@ Cahun is a [digital darkroom](glossary.md#digital-darkroom): an editor for photo
 controls and commands. It assumes you know the basics of photography; the [glossary](glossary.md) has a
 short description of each photographic term used here, with a link to read more.
 
-**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), and change every setting of theirs.** Each feature is described here once it works.
+**So far, Cahun's window can add, move, skip and remove [edits](projects.md#the-strip), change every setting of theirs, and export the photo.** Each feature is described here once it works.
 
 ## Installing
 
@@ -44,7 +44,7 @@ cahun DSCF0001.RAF
 ## The window
 
 The window shows one photo, at first as large as it fits, with the same colors that an [exported image](#image-files) would have. To edit a photo,
-[start a project](projects.md#starting-a-project) for it. Until then, you can only look at it. The raw file is never changed.
+[start a project](projects.md#starting-a-project) for it. Until then, you can only look at it and [export it](#exporting-a-photo). The raw file is never changed.
 
 ### Opening a photo
 
@@ -85,6 +85,35 @@ A line with a round handle divides the photo. To its left, you see the photo as 
 
 Moving the line changes nothing in the photo.
 
+### Exporting a photo
+
+Writes the finished photo to an [image file](#image-files), at full size and with all its edits. It works with or without a project, and gives the
+same file as [`cahun develop`](#developing-a-photo).
+
+1. Choose **Export…** (Cmd+E) in the **File** menu. A panel opens.
+2. Choose the **format**:
+   - **JPEG, to share or print** (the default), with two settings:
+     - **Quality** (1 – 100, default 95) – how close the file stays to the photo. Lower numbers make smaller files with visible flaws. Use the
+       slider, or type a whole number.
+     - **Chroma subsampling** (4:4:4, 4:2:2, 4:2:0 or 4:1:1, default 4:4:4) – how much
+       [detail colors keep](glossary.md#chroma-subsampling). Each one after 4:4:4 makes a smaller file.
+   - **TIFF, 16-bit, to edit in another program**, which has no settings.
+3. Press **Export…**, and choose a name and a folder. Cahun suggests the photo's name with `-export` added, such as
+   `DSCF0001-export.jpg`.
+
+The panel also says which of the photo's metadata the file will hold: none. Nobody can read the date, place, camera or your name from it.
+
+While Cahun exports, a sign at the top right of the photo says so, and you can go on editing. What you change then is not in the file.
+**Cancel** in the sign stops the export. If you close the photo, open another or quit, Cahun first finishes the export.
+
+- **The settings** belong to this photo. Cahun saves them in its project as soon as you change them, even if you then press **Close** instead
+  of exporting. **Undo** does not take them back. Without a project, they last until you close the photo.
+- **Replacing a file** – if there is a file with that name, the system's dialog asks whether to replace it. The old file stays until
+  the new one is complete, and also if the export fails or you cancel it. Cahun never replaces the raw file or project that is open.
+- **The name's ending** – if the name does not end as files of the chosen format do, Cahun adds the ending. If there is a file with
+  the longer name, Cahun leaves it alone, and you have to choose another.
+- **If the export fails**, a message says why, and the photo stays open, even if you were about to close it or quit. This also stops a logout.
+
 ### Edit menu
 
 - **Undo** (Cmd+Z) and **Redo** (Shift+Cmd+Z) – [take back changes](projects.md#undo), and make them again.
@@ -95,9 +124,10 @@ Moving the line changes nothing in the photo.
 
 - **Open…** (Cmd+O) – choose a raw file or project to open.
 - **Save** (Cmd+S) – [save the project](projects.md#saving) now. It is there only while a project is open.
+- **Export…** (Cmd+E) – [write the photo to an image file](#exporting-a-photo). It is there only while a photo is open.
 - **Close Photo** (Cmd+W) – close the photo and keep the window. With no photo open, it is called **Close Window**, and quits Cahun.
 
-Closing the window also quits Cahun, and so does Cmd+Q. Both wait for the project to be saved.
+Closing the window also quits Cahun, and so does Cmd+Q. Both wait for the project to be saved and for an export to finish.
 
 ### Zoom menu
 

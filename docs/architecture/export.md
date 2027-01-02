@@ -62,14 +62,21 @@ Saving a project must not warn about the metadata it holds.
 ## Existing files
 
 - The command line must never replace a file, and has no option to do so.
-- The window may replace a file once the user has confirmed it in the system's save dialog.
-- An export must never replace the raw file or project that is open, even when reached through a link or another name.
+- The window may replace a file once the user has confirmed it in the system's save dialog. Only the file that is there when the dialog
+  closes counts as confirmed, and only while its identity, length and time of last change stay the same. That must be checked
+  again right before it is replaced. If there was none, or something that is not a file, the name must be free.
+- If the chosen name does not end as the format's files do, it must get the format's first ending, and must then be free.
+- A link that the user confirmed must be replaced itself, and not its target.
+- An export must never replace the raw file or project that is open, even when reached through a link or another name. Nor may it
+  replace the raw file that the open project was started from in the same window. Files must be recognized by what the
+  system knows them by (`macos_platform::file_id`), and not by their paths alone.
 - The new file must be complete before it takes the old one's place. A failed export must leave the old file as it was, and
   no incomplete file.
 - `image_export` must write each file under a temporary name in the same folder, and give it its own name only once it is
   complete.
 
-([ADR-0074](../adrs/0074-only-the-window-may-replace-a-file-and-only-after.md))
+([ADR-0074](../adrs/0074-only-the-window-may-replace-a-file-and-only-after.md),
+[ADR-0144](../adrs/0144-an-export-replaces-only-the-file-that-was-there.md))
 
 ## Exporting from the window
 
@@ -80,5 +87,15 @@ Saving a project must not warn about the metadata it holds.
 - The export settings must belong to the open photo. They start from its preset or project, or else the defaults, and last
   until it is closed. The next photo must not take them over.
 - Changing them must not be an undo step.
+- The window and the command line must create images with the same function, `develop::create` in `cahun`, which starts from the sensor
+  values and the state. It must be given no image that was made for the window.
+- An export must have a copy of the state as it is when the user has chosen the place. Later changes must not reach it.
+- It must run in the background with `Workers::in_background`, half as many threads as the processor has cores for, and must wait
+  while a quick preview is made ([Where processing runs](preview.md#where-processing-runs)). Only one may run at a time. What it needs while it runs does not count toward the [limit for an open photo](preview.md#memory).
+- A sign over the photo must say that an export runs, with a button to cancel it. Canceling must take effect in every step, also while
+  the file is written. An export that is canceled too late must be named in a warning.
+- After a failed export the window must say why. If it was to close the photo, open another or quit after the export, it must not
+  ([Closing and quitting](window.md#closing-and-quitting)).
 
-([ADR-0073](../adrs/0073-export-settings-are-kept-for-each-format-and-saved.md), [ADR-0074](../adrs/0074-only-the-window-may-replace-a-file-and-only-after.md))
+([ADR-0073](../adrs/0073-export-settings-are-kept-for-each-format-and-saved.md), [ADR-0074](../adrs/0074-only-the-window-may-replace-a-file-and-only-after.md),
+[ADR-0145](../adrs/0145-an-export-starts-from-the-sensor-values-on-half-of.md))

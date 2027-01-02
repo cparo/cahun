@@ -12,7 +12,8 @@ use crate::unseen::Unseen;
 /// Whether the user is typing in a field now.
 pub fn is_typing() -> Task<bool> {
     // A field that is not in the window gives no answer.
-    let fields = Number::ALL.map(|number| operation::is_focused(number.field()));
+    let numbers = Number::ALL.into_iter().chain([Number::JpegQuality]);
+    let fields = numbers.map(|number| operation::is_focused(number.field()));
     let answers = Task::batch(fields).collect();
     answers.map(|answers| answers.contains(&true))
 }

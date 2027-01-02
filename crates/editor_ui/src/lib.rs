@@ -5,6 +5,7 @@
 //! - `state`: what the window shows, and how it changes.
 //! - `editing`: the open project's edits, what can be undone, and when to save them.
 //! - `history`: what the user can undo and redo.
+//! - `exporting`: the settings in the export panel, and the export that is running.
 //! - `kinds`: what each kind of edit is called, and which can be added.
 //! - `numbers`: the settings that are numbers, and how their sliders and fields show them.
 //! - `strip`: where the steps are in the strip under the photo, and what the pointer does to them.
@@ -40,6 +41,7 @@ mod curve_pointer;
 mod curve_view;
 mod editing;
 mod error;
+mod exporting;
 mod files;
 mod history;
 mod kinds;
@@ -67,7 +69,10 @@ mod zoom;
 
 pub use app::run;
 pub use error::{MeasureError, WindowError};
-pub use files::{Choice, Files, Opened, Project, RawPhoto, SaveError, Source, StartError};
+pub use files::{
+    Choice, Export, ExportChoice, ExportPlace, Files, OpenPhoto, Opened, Project, RawPhoto,
+    SaveError, SeenFile, Source, StartError,
+};
 pub use preview_times::{PreviewTimes, time_previews};
 pub use system::{Request, Requests, System};
 pub use zoom::Level;
