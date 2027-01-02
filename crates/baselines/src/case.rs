@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use editor_core::compose::{Compose, Guide, Ratio};
 use editor_core::develop::{Demosaicing, SensorStage, WhiteBalanceSetting, develop};
 use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::exposure::Exposure;
@@ -76,6 +77,21 @@ pub const CASES: &[Case] = &[
         render: || edit(scenes::fine_texture()?, sharpening(3.0, 1.0, 2.0, 5.0)?),
     },
     Case {
+        name: "compose-1-smooth-gray",
+        render: || {
+            // As set in a camera on its side. The gray changes from left to right, where this leaves out columns.
+            let portrait = AspectRatio {
+                width: 3,
+                height: 4,
+            };
+            cropped_edit(
+                scenes::smooth_gray()?,
+                portrait,
+                EditKind::Compose(as_shot()?),
+            )
+        },
+    },
+    Case {
         name: "hot-pixel-fix-1-hot-pixels",
         render: || sensor_stage(&sensor_scenes::hot_pixels()?, &only_hot_pixel_fix()?),
     },
@@ -134,13 +150,22 @@ fn edit(image: Image<Oklab>, kind: EditKind) -> Result<Output, BaselineError> {
         width: 1,
         height: 1,
     };
+    cropped_edit(image, square, kind)
+}
+
+/// The direct output of one edit, of a photo with this ratio set in the camera.
+fn cropped_edit(
+    image: Image<Oklab>,
+    ratio: AspectRatio,
+    kind: EditKind,
+) -> Result<Output, BaselineError> {
     let chain = EditChain {
         edits: vec![Edit::new(kind)],
     };
     let workers = Workers::all();
     Ok(Output::from_oklab(
         &chain
-            .apply(Framed::new(image, square), &workers)?
+            .apply(Framed::new(image, ratio), &workers)?
             .cut(&workers)?,
     ))
 }
@@ -148,6 +173,11 @@ fn edit(image: Image<Oklab>, kind: EditKind) -> Result<Output, BaselineError> {
 /// Version 1 of exposure.
 fn exposure(stops: f32) -> Result<EditKind, BaselineError> {
     Ok(EditKind::Exposure(Exposure::new(1, stops)?))
+}
+
+/// Version 1 of compose, with the frame that was set in the camera.
+fn as_shot() -> Result<Compose, BaselineError> {
+    Ok(Compose::new(1, Ratio::AsShot, Guide::None)?)
 }
 
 /// Version 1 of sharpening.
@@ -417,6 +447,7 @@ mod tests {
             ("exposure", Exposure::VERSIONS),
             ("tone-curve", ToneCurve::VERSIONS),
             ("sharpening", Sharpening::VERSIONS),
+            ("compose", Compose::VERSIONS),
             ("hot-pixel-fix", HotPixelFix::VERSIONS),
             ("noise-reduction", NoiseReduction::VERSIONS),
         ];
@@ -431,7 +462,7 @@ mod tests {
             }
         }
         // Every version of an edit needs a smooth, near-neutral image, to catch tints.
-        for (name, versions) in &edits[..3] {
+        for (name, versions) in &edits[..4] {
             for version in *versions {
                 Case::named(&format!("{name}-{version}-smooth-gray"))?;
             }
