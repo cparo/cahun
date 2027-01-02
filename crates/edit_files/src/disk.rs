@@ -1,4 +1,4 @@
-//! What saving a project does to files, one operation at a time, so that tests can make each of them fail.
+//! What saving does to files, one operation at a time, so that tests can make each of them fail.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -70,6 +70,15 @@ impl Temporary {
             }),
             Err(error) => Err(error),
         }
+    }
+
+    /// A new file in `folder` with this content, which the disk holds.
+    pub fn with_content(disk: &dyn Disk, folder: &Path, content: &[u8]) -> std::io::Result<Self> {
+        let new = Self::new(folder)?;
+        let mut file = disk.create(new.path())?;
+        disk.write(&mut file, content)?;
+        disk.flush(&file)?;
+        Ok(new)
     }
 
     /// Where the file is, or is to be.

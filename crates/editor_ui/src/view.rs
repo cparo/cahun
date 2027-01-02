@@ -11,7 +11,8 @@ use crate::controls::{controls, export_panel, panel};
 use crate::editing::Editing;
 use crate::photo_view::PhotoView;
 use crate::state::{
-    Content, Error, Event, Failure, Menu, OpeningPanel, PresetQuestion, Question, State,
+    CommentsQuestion, Content, Error, Event, Failure, Menu, OpeningPanel, PresetQuestion, Question,
+    State,
 };
 use crate::strip_view;
 use crate::typing::ShortcutFilter;
@@ -72,10 +73,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let menu = state.menu().map(|menu| open_menu(state, menu));
     let export = state.export_panel().map(export_panel);
     let preset = state.preset_question().map(preset_question);
+    let comments = state.comments_question().map(comments_question);
     let question = state.question().map(question);
     // The topmost gets the keys first. iced leaves out what has no size at all.
     let filter = shader(ShortcutFilter).width(1).height(1);
-    stack![window, menu, export, preset, question, filter].into()
+    stack![window, menu, export, preset, comments, question, filter].into()
 }
 
 /// A button that sends this.
@@ -143,6 +145,27 @@ fn preset_question(question: PresetQuestion<'_>) -> Element<'_, Message> {
     let panel = container(content.spacing(16)).padding(20).max_width(560);
     let panel = panel.max_height(most).style(container::bordered_box);
     opaque(center(panel).padding(12))
+}
+
+/// The question whether to replace a preset and lose its comments. Nothing else can be pressed until it is answered.
+fn comments_question(question: CommentsQuestion) -> Element<'static, Message> {
+    let CommentsQuestion { file, is_certain } = question;
+    let (title, problem) = if is_certain {
+        let problem = "If you replace the file, they will be lost.";
+        (format!("{file} has comments"), problem)
+    } else {
+        let problem = "Cahun cannot read this file as a preset. If you replace it, any notes in it will be lost.";
+        (format!("{file} may have comments"), problem)
+    };
+    let replace = press("Replace Preset", Event::CommentsAnswered(true)).style(button::danger);
+    let cancel = press("Cancel", Event::CommentsAnswered(false)).style(button::secondary);
+    let content = column![
+        text(title).size(18),
+        text(problem),
+        row![space().width(Fill), cancel, replace].spacing(8),
+    ];
+    let panel = container(content.spacing(16)).padding(20).max_width(520);
+    opaque(center(panel.style(container::bordered_box)).padding(12))
 }
 
 /// The bar that says that the project is not saved, or that the photo closes once it is.
@@ -233,6 +256,11 @@ fn file_commands(state: &State) -> Element<'_, Message> {
             "Apply Preset…",
             String::new(),
             state.can_apply_preset().then_some(Event::PresetAsked)
+        )),
+        state.editing().map(|_| command(
+            "Save Preset…",
+            String::new(),
+            state.can_save_preset().then_some(Event::PresetSaveAsked)
         )),
         state.has_photo().then(|| command(
             "Export…",
@@ -412,6 +440,7 @@ fn error(error: &Error) -> Element<'_, Message> {
         Failure::Starting => format!("No project can be started for {}", error.file),
         Failure::Exporting => format!("The photo was not exported as {}", error.file),
         Failure::UsingPreset => format!("The preset {} cannot be used", error.file),
+        Failure::SavingPreset => format!("The preset {} was not saved", error.file),
         Failure::ShowingPresets => "The presets folder cannot be shown".to_owned(),
     };
     let title = text(title).size(18);

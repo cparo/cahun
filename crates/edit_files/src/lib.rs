@@ -1,14 +1,16 @@
 //! Reads and writes the files that hold edits: presets, to apply to other photographs, and projects,
 //! which hold one photograph with its edits. Also Cahun's settings file, which says which preset was used last.
 //!
-//! So far it reads presets, with [`read_preset`] and [`check_preset`], and projects, with [`read_project`].
+//! It reads presets with [`read_preset`] and [`check_preset`], and saves them with [`write_preset`]. It reads projects with
+//! [`read_project`].
 //! [`SavedProject`] is a project whose file can be saved again and again. Modules:
 //!
 //! - `preset`: what a preset may hold, and reading it.
+//! - `preset_saving`: saving a preset, and whether the file that it replaces has comments.
 //! - `presets_folder`: which presets the presets folder holds, and where a preset is.
 //! - `settings`: the settings file.
 //! - `curve`: reading the settings of a tone curve.
-//! - `state`: writing the settings and edits that a project keeps.
+//! - `state`: writing the settings and edits that a project or a preset keeps.
 //! - `project`: a whole project, entry by entry.
 //! - `saved_project`: a project on a disk, and saving it without ever risking it.
 //! - `disk`: what saving does to files, one operation at a time.
@@ -28,6 +30,7 @@ mod disk;
 mod error;
 mod metadata;
 mod preset;
+mod preset_saving;
 mod presets_folder;
 mod project;
 mod saved_project;
@@ -36,8 +39,9 @@ mod state;
 mod table;
 mod text;
 
-pub use error::{Mistake, PresetError, ProjectError, SaveError, SettingsError};
+pub use error::{Mistake, PresetError, PresetSaveError, ProjectError, SaveError, SettingsError};
 pub use preset::{CheckedPreset, Preset, check_preset, read_preset};
+pub use preset_saving::{Comments, Existing, find_comments, write_preset};
 pub use presets_folder::{PresetList, PresetPlace, list_presets};
 pub use project::{Project, Snapshot, read_project, write_project};
 pub use saved_project::SavedProject;

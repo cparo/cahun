@@ -11,15 +11,16 @@ use editor_core::metadata::Metadata;
 use editor_core::sensor::SensorValues;
 use editor_core::state::State;
 use editor_ui::{
-    CheckedPreset, Choice, Export, ExportChoice, Files, OpenPhoto, Opened, PresetList,
-    PresetProblem, Project, RawPhoto, SaveError, Source, StartError,
+    CheckedPreset, Choice, Export, Files, NewPreset, OpenPhoto, Opened, PlaceChoice, PresetList,
+    PresetProblem, PresetSaveError, Project, RawPhoto, SaveError, Source, StartError,
 };
 use rfd::AsyncFileDialog;
 
 use crate::develop::is_project;
-use crate::export::{self, OpenFiles};
+use crate::export;
 use crate::platform::{self, Platform};
-use crate::presets::PresetFiles;
+use crate::presets::{self, PresetFiles};
+use crate::replacing::{self, OpenFiles};
 
 /// Shows the window until the user closes it, with the photo in the file `photo` if there is one.
 pub fn open(photo: Option<PathBuf>) -> Result<()> {
@@ -51,7 +52,7 @@ impl Files for SystemFiles {
         Box::pin(async move { chosen.await.map(|file| file.path().to_owned()) })
     }
 
-    fn choose_export(&self, photo: &Path, format: ExportFormat) -> ExportChoice {
+    fn choose_export(&self, photo: &Path, format: ExportFormat) -> PlaceChoice {
         let suggested = photo.with_file_name(export::suggested_name(photo, format));
         let chosen = save_dialog(&suggested)
             .add_filter("Images", &image_export::endings(format))
@@ -59,7 +60,7 @@ impl Files for SystemFiles {
         Box::pin(async move {
             chosen
                 .await
-                .map(|file| export::chosen(file.path().to_owned()))
+                .map(|file| replacing::chosen(file.path().to_owned()))
         })
     }
 
@@ -102,6 +103,17 @@ impl Files for SystemFiles {
         }
         let chosen = dialog.pick_file();
         Box::pin(async move { chosen.await.map(|file| file.path().to_owned()) })
+    }
+
+    fn choose_preset_place(&self, project: &Path) -> PlaceChoice {
+        let chosen = save_dialog(&self.presets.suggested_place(project))
+            .add_filter("Presets", &[presets::EXTENSION])
+            .save_file();
+        Box::pin(async move {
+            chosen
+                .await
+                .map(|file| replacing::chosen(file.path().to_owned()))
+        })
     }
 
     fn list_presets(&self) -> Result<PresetList, String> {
@@ -258,6 +270,10 @@ impl Project for OpenProject {
         let project = project.save_elsewhere(&place, state, may_replace);
         let project = project.map_err(words)?;
         Ok(Arc::new(OpenProject::new(project, &self.origin)))
+    }
+
+    fn save_preset(&self, preset: &NewPreset) -> Result<(), PresetSaveError> {
+        presets::save(&self.origin.and_project(&self.path), preset)
     }
 }
 

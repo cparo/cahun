@@ -89,6 +89,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Fallbacks](presets.md#fallbacks)
   - [Presets folder](presets.md#presets-folder)
   - [Applying a preset to an open project](presets.md#applying-a-preset-to-an-open-project)
+  - [Saving a preset](presets.md#saving-a-preset)
   - [Presets on the command line](presets.md#presets-on-the-command-line)
 - [Preview](preview.md)
   - [Where processing runs](preview.md#where-processing-runs)

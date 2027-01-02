@@ -140,7 +140,7 @@ fn remembered(state: &mut State) -> Option<Option<String>> {
 }
 
 /// A window with the project `a.cahun` open and developed.
-fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
+pub(super) fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
     let mut state = State::new();
     state.handle(Event::Room(300.0, 300.0));
     let id = open(&mut state, "a.cahun")?;
@@ -401,7 +401,7 @@ fn test_exporting_a_raw_file_remembers_the_choice_it_was_made_with() -> Result<(
     let export = |state: &mut State, id| -> Result<Export, String> {
         state.handle(Event::ExportAsked);
         state.handle(Event::ExportPlaceAsked);
-        let place = ExportPlace {
+        let place = ChosenPlace {
             path: "out.tif".into(),
             replaces: None,
         };
@@ -580,7 +580,7 @@ fn test_apply_during_an_export_and_a_save_reaches_only_the_project() -> Result<(
     // The panel has settings of its own, so it has to be closed first.
     assert!(!state.can_apply_preset() && state.handle(Event::PresetAsked).is_none());
     state.handle(Event::ExportPlaceAsked);
-    let place = ExportPlace {
+    let place = ChosenPlace {
         path: "out.jpg".into(),
         replaces: None,
     };

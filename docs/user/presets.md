@@ -1,7 +1,7 @@
 # Presets
 
-A preset is a text file that holds edits to apply to any photo. Write one in a text editor and save it with a
-name ending in `.toml`. Cahun never changes it. Use it [in the window](#using-presets-in-the-window) or with
+A preset is a text file that holds edits to apply to any photo. [Save one from a project](#saving-a-preset), or write it in a text editor and
+give it a name ending in `.toml`. Cahun changes it only if you save another in its place. Use it [in the window](#using-presets-in-the-window) or with
 [`cahun develop`](README.md#developing-a-photo). A preset replaces the tone curve that a photo
 gets without one, so add a [tone curve](#tone-curve) to it unless you want a flat image. This one makes a photo a third of a stop brighter
 and reduces its noise:
@@ -74,6 +74,18 @@ Choose **Apply Preset…** in the **File** menu, and then a preset. It replaces 
 its export settings. Cahun also remembers it for the next raw file.
 
 **Undo** brings back the edits and the sensor stage in one step. The export settings stay as the preset set them.
+
+### Saving a preset
+
+To use a look on other photos, choose **Save Preset…** in the **File** menu while its project is open. Cahun suggests
+[the presets folder](#the-presets-folder), and adds `.toml` to the name if it is missing. Saved there, the preset appears in the list. You can save it anywhere else too.
+
+- The preset holds every edit, the settings of the sensor stage and the export settings. [Skipped edits](projects.md#the-strip) are left out.
+- The white balance stays as shot, so that each photo keeps its own, unless you set numbers or picked a gray place. Then those numbers are saved.
+- The project does not change, and the next raw file still opens with the preset you used last.
+
+If there is a file with that name already, the system asks whether to replace it. If that file has comments, or may have some, Cahun asks as well,
+since they will be lost: choose **Replace Preset**, or **Cancel** to keep the file.
 
 ### Presets with mistakes
 

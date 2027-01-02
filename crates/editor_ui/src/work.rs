@@ -11,7 +11,10 @@ use iced::Task;
 use iced::futures::channel::oneshot;
 
 use crate::editing::Save;
-use crate::files::{Export, Files, OpenPhoto, PresetProblem, RawPhoto, SaveError, StartError};
+use crate::files::{
+    Export, Files, NewPreset, OpenPhoto, PresetProblem, PresetSaveError, Project, RawPhoto,
+    SaveError, StartError,
+};
 use crate::presets::StartingPreset;
 use crate::previews::Ticket;
 use crate::rendering::{ExactWork, Finished, LeftWork, QuickWork, ReduceWork};
@@ -144,6 +147,14 @@ pub fn save(id: PhotoId, save: Save) -> Task<Event> {
 pub fn export(id: PhotoId, photo: Arc<dyn OpenPhoto>, export: Export) -> Task<Event> {
     in_background(move || photo.export(&export))
         .map(move |result| Event::Exported(id, result.unwrap_or_else(failed)))
+}
+
+/// Saves a preset made from this project.
+pub fn save_preset(project: Arc<dyn Project>, preset: NewPreset) -> Task<Event> {
+    in_background(move || project.save_preset(&preset)).map(|result| {
+        let failed = || Err(PresetSaveError::Failed(FAILED.to_owned()));
+        Event::PresetSaved(result.unwrap_or_else(failed))
+    })
 }
 
 /// Makes the exact preview from a finished image, unless `switch` abandons that.

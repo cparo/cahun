@@ -148,6 +148,11 @@ pub fn read_preset(path: &Path) -> Result<Preset, PresetError> {
 /// When no part of it can be used: the file cannot be read, is over 1 MiB or 1,000 edits, is not valid TOML, or has a
 /// newer `format_version`.
 pub fn check_preset(path: &Path) -> Result<CheckedPreset, PresetError> {
+    check(&read_contents(path)?)
+}
+
+/// What the file at `path` holds. Of one that is too large for a preset, it is the start, which is too large as well.
+pub fn read_contents(path: &Path) -> Result<Vec<u8>, PresetError> {
     // Checked before opening, which would wait forever on a named pipe.
     if !std::fs::metadata(path)
         .map_err(PresetError::Read)?
@@ -161,7 +166,7 @@ pub fn check_preset(path: &Path) -> Result<CheckedPreset, PresetError> {
         .take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut contents)
         .map_err(PresetError::Read)?;
-    check(&contents)
+    Ok(contents)
 }
 
 /// Reads a preset with these contents, and leaves out what is faulty.

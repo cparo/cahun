@@ -15,8 +15,8 @@ use editor_core::workers::Workers;
 /// The file that the user chooses, once they have. `None` if they choose none.
 pub type Choice = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
 
-/// The place that the user chooses for an export, once they have. `None` if they choose none.
-pub type ExportChoice = Pin<Box<dyn Future<Output = Option<ExportPlace>> + Send>>;
+/// The place that the user chooses for an export or a preset, once they have. `None` if they choose none.
+pub type PlaceChoice = Pin<Box<dyn Future<Output = Option<ChosenPlace>> + Send>>;
 
 /// How the window reaches files and the system's dialogs.
 pub trait Files: Send + Sync + 'static {
@@ -31,7 +31,7 @@ pub trait Files: Send + Sync + 'static {
     /// Shows the system's dialog for where to export the photo that was opened from `photo`, in this format. It offers a
     /// name made from the photo's, in the same folder. The dialog asks before the user chooses a file that exists.
     /// Called like [`Files::choose_photo`].
-    fn choose_export(&self, photo: &Path, format: ExportFormat) -> ExportChoice;
+    fn choose_export(&self, photo: &Path, format: ExportFormat) -> PlaceChoice;
 
     /// Reads and checks the photo at `path`, without changing it. Called away from the window's thread.
     ///
@@ -43,6 +43,11 @@ pub trait Files: Send + Sync + 'static {
     /// Shows the system's dialog for choosing a preset, which can be any file. `is_in_folder` says to start in the presets
     /// folder. Called like [`Files::choose_photo`].
     fn choose_preset(&self, is_in_folder: bool) -> Choice;
+
+    /// Shows the system's dialog for where to save a preset made from the project at `project`. It offers the presets
+    /// folder, which is created if there is none. On a system without one, it offers the project's folder. The dialog
+    /// asks before the user chooses a file that exists. Called like [`Files::choose_photo`].
+    fn choose_preset_place(&self, project: &Path) -> PlaceChoice;
 
     /// The presets in the presets folder. Called away from the window's thread, like all that follow.
     ///
@@ -146,9 +151,9 @@ pub enum Source {
     },
 }
 
-/// Where to put an export.
+/// Where to put an export or a preset.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExportPlace {
+pub struct ChosenPlace {
     /// The place that the user chose.
     pub path: PathBuf,
     /// The file that was there when the dialog closed, and that the user thus agreed to replace. No other may be
@@ -175,9 +180,33 @@ pub struct Export {
     /// The edits and the export settings.
     pub state: State,
     /// Where it goes.
-    pub place: ExportPlace,
+    pub place: ChosenPlace,
     /// The threads that it may use, with the switch that abandons it.
     pub workers: Workers,
+}
+
+/// A preset to save. It has all that it needs, so that what the user does meanwhile does not change it.
+#[derive(Debug, Clone)]
+pub struct NewPreset {
+    /// What the camera's sensor recorded for the photo that it is made from.
+    pub sensor: Arc<SensorValues>,
+    /// The settings and edits. Those that are skipped are not for the preset.
+    pub state: State,
+    /// Where it goes.
+    pub place: ChosenPlace,
+    /// Whether the user agreed to lose the comments in the file that it replaces.
+    pub may_lose_comments: bool,
+}
+
+/// Why a preset was not saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresetSaveError {
+    /// The file that it replaces has comments, and the user has not agreed to lose them.
+    LosesComments,
+    /// The same, but nobody can tell whether that file has any.
+    MayLoseComments,
+    /// What is wrong, in plain words for the user.
+    Failed(String),
 }
 
 /// A photo that is open, and its files.
@@ -229,6 +258,15 @@ pub trait Project: OpenPhoto {
     ///
     /// When it was not saved: what is wrong, in plain words for the user.
     fn save_elsewhere(&self, place: &Path, state: &State) -> Result<Arc<dyn Project>, String>;
+
+    /// Saves this preset, which was made from this project. Unlike the others, this is called also while the project is
+    /// saved.
+    ///
+    /// # Errors
+    ///
+    /// When it was not saved. What was there is then as it was, and nothing is left behind. A file that the photo itself
+    /// is in is never replaced.
+    fn save_preset(&self, preset: &NewPreset) -> Result<(), PresetSaveError>;
 }
 
 /// Why no project was started, in plain words for the user.
