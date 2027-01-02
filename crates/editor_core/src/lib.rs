@@ -30,6 +30,7 @@
 //! - `homogeneity`: choosing between the algorithm's versions of an image by how smooth they are.
 //! - [`workers`]: sharing work out over the processor's cores, and giving it up.
 //! - [`image`]: color images, whose type states their color space.
+//! - [`part`]: a rectangle of an image's pixels.
 //! - [`color`]: color spaces and the conversions between them.
 //! - `error`: why sensor values or edit settings can be unusable, and that work was abandoned.
 
@@ -51,6 +52,7 @@ pub mod metadata;
 mod near_black;
 mod noise;
 pub mod noise_reduction;
+pub mod part;
 pub mod preview;
 pub mod reduce;
 pub mod sensor;

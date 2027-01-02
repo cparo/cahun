@@ -1,7 +1,8 @@
-//! The photo as the graphics processor gets it: reduced, in linear sRGB and 16-bit floating-point values.
+//! The photo as the graphics processor gets it: reduced to what is shown, in linear sRGB and 16-bit floating-point values.
 
 use editor_core::Abandoned;
 use editor_core::image::{Image, LinearSrgb};
+use editor_core::part::Part;
 use editor_core::preview::QuickImage;
 use editor_core::reduce::reduce;
 use editor_core::workers::Workers;
@@ -9,11 +10,11 @@ use editor_core::workers::Workers;
 /// How many bytes one pixel takes: four values of two bytes.
 pub const BYTES_PER_PIXEL: u32 = 8;
 
-/// An image ready to be drawn.
+/// An image of the photo, or of a part of it, ready to be drawn.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Picture {
-    width: u32,
-    height: u32,
+    photo: (u32, u32),
+    part: Part,
     pixels: Vec<[u8; BYTES_PER_PIXEL as usize]>,
 }
 
@@ -28,7 +29,11 @@ impl Picture {
         (width, height): (u32, u32),
         workers: &Workers,
     ) -> Result<Self, Abandoned> {
-        let reduced = reduce(image, width as usize, height as usize, workers)?;
+        let (width, height) = (width as usize, height as usize);
+        if (width, height) == (image.width(), image.height()) {
+            return Self::whole(image, workers);
+        }
+        let reduced = reduce(image, width, height, workers)?;
         Self::whole(&reduced, workers)
     }
 
@@ -38,7 +43,8 @@ impl Picture {
     ///
     /// When the work was abandoned.
     pub fn whole(image: &Image<LinearSrgb>, workers: &Workers) -> Result<Self, Abandoned> {
-        Self::from_pixels((image.width(), image.height()), image.pixels(), workers)
+        let size = (image.width(), image.height());
+        Self::from_pixels(size, Part::whole(size), image.pixels(), workers)
     }
 
     /// A quick preview.
@@ -47,11 +53,13 @@ impl Picture {
     ///
     /// When the work was abandoned.
     pub fn quick(image: &QuickImage, workers: &Workers) -> Result<Self, Abandoned> {
-        Self::from_pixels((image.width(), image.height()), image.pixels(), workers)
+        Self::from_pixels(image.photo(), image.part(), image.pixels(), workers)
     }
 
+    /// This part of a photo with the size `photo`, from its pixels row by row.
     fn from_pixels(
-        (width, height): (usize, usize),
+        photo: (usize, usize),
+        part: Part,
         colors: &[[f32; 3]],
         workers: &Workers,
     ) -> Result<Self, Abandoned> {
@@ -67,15 +75,39 @@ impl Picture {
             }
         })?;
         Ok(Self {
-            width: width as u32,
-            height: height as u32,
+            photo: (photo.0 as u32, photo.1 as u32),
+            part,
             pixels,
         })
     }
 
+    /// A made-up picture, whose pixels have the color that `color` gives for each column and row of the photo.
+    #[cfg(test)]
+    pub fn made_up(
+        photo: (usize, usize),
+        part: Part,
+        color: impl Fn(usize, usize) -> [f32; 3],
+    ) -> Result<Self, Abandoned> {
+        let rows = part.top..part.bottom();
+        let color = &color;
+        let pixels = rows.flat_map(|row| (part.left..part.right()).map(move |at| color(at, row)));
+        let pixels: Vec<[f32; 3]> = pixels.collect();
+        Self::from_pixels(photo, part, &pixels, &Workers::all())
+    }
+
     /// The width and height in pixels.
     pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
+        (self.part.width as u32, self.part.height as u32)
+    }
+
+    /// The width and height that the whole photo has in pixels of this size.
+    pub fn photo(&self) -> (u32, u32) {
+        self.photo
+    }
+
+    /// Which part of the photo it shows.
+    pub fn part(&self) -> Part {
+        self.part
     }
 
     /// Red, green, blue and an opaque alpha of every pixel, row by row from the top left.

@@ -5,13 +5,14 @@
 //! ```
 //!
 //! The photo is only read. The width and height are those of the photo area in physical pixels, 2560 x 1600 unless
-//! given. This is the benchmark for "Stay responsive" in `docs/architecture/constraints.md`.
+//! given. They are measured with the whole photo in view, and at 100%. This is the benchmark for "Stay responsive" in `docs/architecture/constraints.md`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use editor_ui::{Level, PreviewTimes};
 
 /// How often each preview is made.
 const RUNS: usize = 9;
@@ -27,8 +28,17 @@ fn main() -> Result<()> {
         _ => bail!("name a raw file, and if you like a width and a height"),
     };
     let sensor = raw_import::read_sensor_values(&PathBuf::from(photo))?;
-    let times = editor_ui::time_previews(&Arc::new(sensor), area, RUNS)?;
-    println!("Milliseconds, minimum / median / maximum of {RUNS}, for {area:?}:\n");
+    let sensor = Arc::new(sensor);
+    println!("Milliseconds, minimum / median / maximum of {RUNS}, for {area:?}.");
+    for (name, level) in [("fit", Level::Fit), ("100%", Level::Full)] {
+        println!("\nZoom: {name}\n");
+        print_times(editor_ui::time_previews(&sensor, area, level, RUNS)?);
+    }
+    Ok(())
+}
+
+/// Prints these times as a table.
+fn print_times(times: Vec<PreviewTimes>) {
     println!("| Setting | First movement | Quick | Half size | Exact |");
     println!("|---|---|---|---|---|");
     for time in times {
@@ -41,7 +51,6 @@ fn main() -> Result<()> {
             summary(time.exact)
         );
     }
-    Ok(())
 }
 
 /// The fastest, middle and slowest of these times.

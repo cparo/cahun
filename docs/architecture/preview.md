@@ -21,7 +21,7 @@ While a control moves, the window must show a quick preview. When an adjustment 
 [finished](window.md#undo), it must at once start calculating the exact preview, which replaces the quick one.
 
 - The quick preview must run the chain from a kept image that is already reduced to the size shown. If updates take longer
-  than 100 ms, it must drop to half the width and height until the control is released.
+  than 100 ms, it must drop to half the width and height until the control is released, except at [100% and above](#zoom).
 - When a control moves again during a quick preview, that one must be finished and shown. The newest position comes next,
   and any in between are skipped.
 - The exact preview must run the whole chain at full size, and only then reduce the result to the size shown. Kept
@@ -55,7 +55,7 @@ While a control moves, the window must show a quick preview. When an adjustment 
 ## Benchmark
 
 `cargo run --release -p cahun --example preview_times -- PHOTO.RAF` must time the previews of every setting, with the starting chain
-plus sharpening, from a new setting to the picture that the graphics processor gets. It is the test of
+plus sharpening, from a new setting to the picture that the graphics processor gets, both at fit and at 100%. It is the test of
 [Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on the reference machine after a
 change that could slow the previews. A new setting must be added to it. Photos used for it must stay out of the repository.
 
@@ -66,11 +66,24 @@ change that could slow the previews. A new setting must be added to it. Photos u
 The window must offer fit, 50%, 100%, 200% and 400%. At 100%, one image pixel must fill one physical pixel of the screen.
 
 - When zoomed in, the quick preview must calculate only the visible part, with the margin its edits need. At 100% and above
-  it must use full-size pixels.
+  it must use full-size pixels, and must never drop to half size.
+- Each kind of edit must state its margin in `EditKind::margin`, taken from how far its code looks. A part must have exactly the pixels
+  that the whole has there, at the photo's borders too. A new kind of edit must be added to the test of that.
+- An edit must get either a reduced image or a part of the full-size one, never both. At 50%, that is a reduced one.
 - Above 100%, pixels must be drawn as plain squares, without smoothing.
-- The finished full-size image must be kept, so that moving around the photo does not wait for processing.
+- The finished full-size image must be kept, so that moving around the photo does not wait for processing. At 100% and above, so must
+  the whole photo as the graphics processor needs it. At 50%, the exact preview must have the whole photo in that size.
+- The graphics processor must get only the visible part, and when the photo moves, only what comes into view.
+- Each picture must say which part of the photo it has, and must be drawn only there. Where a quick preview does not reach, the last exact
+  one must show.
+- Zooming must keep the middle of the view in place. The view must not go past the photo's edges, and a side that fits must be centered.
+- The level must be chosen in a menu whose name shows it, and with Cmd+0 for fit, Cmd+1 for 100%, and Cmd+plus and Cmd+minus for the next level
+  up and down. The photo must move by dragging and scrolling.
+- `editor_ui::zoom` must decide where the photo is, without drawing.
 
-([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md))
+([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
+[ADR-0137](../adrs/0137-a-zoomed-quick-preview-calculates-only-the-visible.md),
+[ADR-0138](../adrs/0138-the-whole-photo-is-kept-as-shown-and-only-its.md))
 
 ## Step pictures, histogram and wipe
 

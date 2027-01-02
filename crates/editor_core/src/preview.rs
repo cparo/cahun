@@ -3,6 +3,9 @@
 //! An exact preview is the finished image, as [`KeptStage::finish`] gives it, and then reduced. A quick one starts
 //! from an image that is already reduced, so it is only close to that. It has a type of its own, [`QuickImage`], and
 //! so can never be exported.
+//!
+//! A quick preview can be of a part of the photo. Then only that part is calculated, with what the edits need around
+//! it, and its pixels are exactly those that the whole would have there.
 
 use std::sync::Arc;
 
@@ -11,7 +14,8 @@ use crate::develop::{SensorStage, Warning, camera_colors, finish, retint};
 use crate::edit::{EditChain, EditKind};
 use crate::error::Abandoned;
 use crate::image::{Image, LinearCamera, LinearSrgb, Oklab};
-use crate::reduce::{average_as, fitted_size, reduce, reduce_as};
+use crate::part::Part;
+use crate::reduce::{average_as, fitted_size, reduce_as};
 use crate::sensor::{Calibration, SensorValues, Turn};
 use crate::state::Step;
 use crate::workers::Workers;
@@ -120,26 +124,34 @@ impl KeptStage {
         Ok((fit_to_srgb(image, workers)?, pictures))
     }
 
-    /// The camera colors reduced so that they have this width and height once they are upright.
+    /// The camera colors reduced so that they have this width and height once they are upright, and of them those that
+    /// then make up this part.
     fn reduced_camera(
         &self,
-        (width, height): (usize, usize),
+        size: (usize, usize),
+        part: &Part,
         workers: &Workers,
     ) -> Result<Image<LinearCamera>, Abandoned> {
-        let (width, height) = match self.calibration.turn {
-            Turn::None | Turn::Half => (width, height),
-            Turn::Clockwise | Turn::Counterclockwise => (height, width),
-        };
-        reduce(&self.camera, width, height, workers)
+        let (size, part) = before_turn(self.calibration.turn, size, part);
+        if size == (self.camera.width(), self.camera.height()) {
+            return self.camera.part(&part, workers);
+        }
+        reduce_as(&self.camera, |pixel| pixel, size, &part, workers)
     }
 
-    /// The image that edits work on, reduced to this width and height.
+    /// This part of the image that edits work on, reduced to this width and height.
     fn reduced_image(
         &self,
         size: (usize, usize),
+        part: &Part,
         workers: &Workers,
     ) -> Result<Image<Oklab>, Abandoned> {
-        let linear: Image<LinearSrgb> = reduce_as(&self.image, srgb_from_oklab, size, workers)?;
+        if size == (self.image.width(), self.image.height()) {
+            // The very pixels that the exact preview starts from.
+            return self.image.part(part, workers);
+        }
+        let linear: Image<LinearSrgb> =
+            reduce_as(&self.image, srgb_from_oklab, size, part, workers)?;
         to_oklab(linear, workers)
     }
 
@@ -147,6 +159,31 @@ impl KeptStage {
     fn reduction(&self, (width, height): (usize, usize)) -> f32 {
         let pixels = self.image.pixels().len() as f64 / (width * height) as f64;
         pixels.sqrt() as f32
+    }
+}
+
+/// The size that an image had before it was turned to this one, and where this part of it was then.
+fn before_turn(turn: Turn, (width, height): (usize, usize), part: &Part) -> ((usize, usize), Part) {
+    let from_right = width - part.right();
+    let from_bottom = height - part.bottom();
+    let turned = |left, top| Part {
+        left,
+        top,
+        width: part.height,
+        height: part.width,
+    };
+    match turn {
+        Turn::None => ((width, height), *part),
+        Turn::Half => {
+            let part = Part {
+                left: from_right,
+                top: from_bottom,
+                ..*part
+            };
+            ((width, height), part)
+        }
+        Turn::Clockwise => ((height, width), turned(part.top, from_right)),
+        Turn::Counterclockwise => ((height, width), turned(from_bottom, part.left)),
     }
 }
 
@@ -172,22 +209,26 @@ pub struct StepPictures {
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq)]
-pub struct QuickImage(Image<LinearSrgb>);
+pub struct QuickImage {
+    image: Image<LinearSrgb>,
+    photo: (usize, usize),
+    part: Part,
+}
 
 impl QuickImage {
-    /// The number of pixels in a row.
-    pub fn width(&self) -> usize {
-        self.0.width()
+    /// The width and height that the whole photo has in pixels of this size.
+    pub fn photo(&self) -> (usize, usize) {
+        self.photo
     }
 
-    /// The number of rows.
-    pub fn height(&self) -> usize {
-        self.0.height()
+    /// Which part of the photo it shows.
+    pub fn part(&self) -> Part {
+        self.part
     }
 
-    /// The pixels, row by row from the top left.
+    /// The pixels of that part, row by row from the top left.
     pub fn pixels(&self) -> &[[f32; 3]] {
-        self.0.pixels()
+        self.image.pixels()
     }
 }
 
@@ -203,17 +244,27 @@ pub struct Quick<'a> {
     pub selected: Step,
     /// The width and height that the photo is shown with, both from 1 to those of the finished image.
     pub size: (usize, usize),
+    /// The part of it that is visible, which lies within that size.
+    pub part: Part,
     /// Whether to calculate only half the width and height.
     pub is_half: bool,
 }
 
 impl Quick<'_> {
-    /// The width and height to calculate.
-    fn calculated_size(&self) -> (usize, usize) {
-        if self.is_half {
-            half(self.size)
-        } else {
-            self.size
+    /// What to calculate for a photo of this size.
+    fn plan(&self, stage: &KeptStage, size: (usize, usize)) -> Plan {
+        let reduction = stage.reduction(size);
+        let edits: Vec<&EditKind> = self.edits().collect();
+        let mut parts = vec![self.part.resized(self.size, size)];
+        for edit in edits.iter().rev() {
+            let after = parts[parts.len() - 1];
+            parts.push(after.widened(edit.margin(reduction), size));
+        }
+        parts.reverse();
+        Plan {
+            size,
+            reduction,
+            parts,
         }
     }
 
@@ -232,6 +283,18 @@ impl Quick<'_> {
             }
         }
     }
+}
+
+/// What a quick preview calculates.
+#[derive(Debug)]
+struct Plan {
+    /// The width and height of the whole photo.
+    size: (usize, usize),
+    /// How many of the full-size image's pixels one pixel is wide and high.
+    reduction: f32,
+    /// The part of the image that is needed before the first edit, and after each. It becomes smaller with each that
+    /// looks beyond a pixel's own place.
+    parts: Vec<Part>,
 }
 
 /// Those of the edits that are not skipped.
@@ -275,6 +338,8 @@ pub struct KeptImages {
     images: Vec<KeptImage>,
     /// Where the step starts that the user is adjusting.
     selected: Place,
+    /// How much memory the images may take, in bytes.
+    room: usize,
 }
 
 /// A reduced image, with all that it depends on.
@@ -283,6 +348,8 @@ struct KeptImage {
     /// The settings of the [`KeptStage`] that it was made from.
     from: SensorStage,
     size: (usize, usize),
+    /// Which part of the photo with that size it is.
+    part: Part,
     content: Content,
 }
 
@@ -309,19 +376,23 @@ impl KeptImage {
         }
     }
 
-    /// Whether this quick preview could start from it, at its full size or at half.
-    fn is_useful(&self, quick: &Quick<'_>, stage: &KeptStage) -> bool {
-        let is_current = self.from == stage.settings;
-        is_current
-            && [quick.size, half(quick.size)].contains(&self.size)
-            && match &self.content {
-                Content::Camera(_) => true,
-                Content::Edited(settings, edits, _) => {
-                    let mut next = quick.edits();
-                    settings == quick.sensor_stage
-                        && edits.iter().all(|edit| next.next() == Some(edit))
-                }
+    /// Whether this quick preview could start from it, with one of these plans.
+    fn is_useful(&self, quick: &Quick<'_>, plans: &[Plan], stage: &KeptStage) -> bool {
+        let plan = plans.iter().find(|plan| plan.size == self.size);
+        let Some(plan) = plan.filter(|_| self.from == stage.settings) else {
+            return false;
+        };
+        let (is_same, edits) = match &self.content {
+            Content::Camera(_) => (true, 0),
+            Content::Edited(settings, edits, _) => {
+                let mut next = quick.edits();
+                let is_same = settings == quick.sensor_stage
+                    && edits.iter().all(|edit| next.next() == Some(edit));
+                (is_same, edits.len())
             }
+        };
+        let needed = plan.parts.get(edits);
+        is_same && needed.is_some_and(|needed| self.part.holds(needed))
     }
 }
 
@@ -355,61 +426,83 @@ impl KeptImages {
         workers: &Workers,
     ) -> Result<QuickImage, Abandoned> {
         self.selected = quick.place();
-        self.images.retain(|image| image.is_useful(quick, stage));
-        let size = quick.calculated_size();
-        let (mut image, done) = match self.longest(size) {
-            Some((image, done)) => (image.copied(workers)?, done),
+        self.room = room;
+        let plans = [quick.size, half(quick.size)].map(|size| quick.plan(stage, size));
+        self.images
+            .retain(|image| image.is_useful(quick, &plans, stage));
+        let plan = &plans[usize::from(quick.is_half)];
+        let (mut image, done) = match self.longest(plan.size) {
+            Some((image, part, done)) => {
+                (image.part(&plan.parts[done].within(&part), workers)?, done)
+            }
             None => {
-                let image = self.sensor_stage(stage, quick, room, workers)?;
-                self.keep_edited(stage, quick, 0, &image, room, workers)?;
+                let image = self.sensor_stage(stage, quick, plan, workers)?;
+                self.keep_edited(stage, quick, plan, 0, &image, workers)?;
                 (image, 0)
             }
         };
-        let reduction = stage.reduction(size);
+        // Patent condition (ADR-0090): each edit gets one image, which is either reduced or not. At 50%, and
+        // where the photo is made smaller to fit, that is a reduced one, and all that the edits learn of the full-size
+        // image is `reduction`. At 100% and above it is a part of the full-size image itself, `reduction` is 1, and no
+        // reduced image is used.
         for (number, edit) in quick.edits().enumerate().skip(done) {
-            image = edit.apply(image, reduction, workers)?;
-            self.keep_edited(stage, quick, number + 1, &image, room, workers)?;
+            image = edit.apply(image, plan.reduction, workers)?;
+            let (before, after) = (&plan.parts[number], &plan.parts[number + 1]);
+            if before != after {
+                image = image.part(&after.within(before), workers)?;
+            }
+            self.keep_edited(stage, quick, plan, number + 1, &image, workers)?;
         }
-        fit_to_srgb(image, workers).map(QuickImage)
+        Ok(QuickImage {
+            image: fit_to_srgb(image, workers)?,
+            photo: plan.size,
+            part: plan.parts[plan.parts.len() - 1],
+        })
     }
 
-    /// The image of this size after the most edits, and how many those are. Only images that are useful may be left.
-    fn longest(&self, size: (usize, usize)) -> Option<(&Image<Oklab>, usize)> {
+    /// The image of this size after the most edits, which part of the photo it is, and how many edits those are. Only
+    /// images that are useful may be left.
+    fn longest(&self, size: (usize, usize)) -> Option<(&Image<Oklab>, Part, usize)> {
         let images = self.images.iter().filter(|image| image.size == size);
-        let edited = images.filter_map(|image| match &image.content {
-            Content::Edited(_, edits, image) => Some((&**image, edits.len())),
+        let edited = images.filter_map(|kept| match &kept.content {
+            Content::Edited(_, edits, image) => Some((&**image, kept.part, edits.len())),
             Content::Camera(_) => None,
         });
-        edited.max_by_key(|(_, edits)| *edits)
+        edited.max_by_key(|(_, _, edits)| *edits)
     }
 
-    /// The reduced image after the sensor stage.
+    /// The part of the reduced image after the sensor stage that the edits need.
     fn sensor_stage(
         &mut self,
         stage: &KeptStage,
         quick: &Quick<'_>,
-        room: usize,
+        plan: &Plan,
         workers: &Workers,
     ) -> Result<Image<Oklab>, Abandoned> {
-        let size = quick.calculated_size();
+        let (size, needed) = (plan.size, plan.parts[0]);
         if stage.settings == *quick.sensor_stage {
-            return stage.reduced_image(size, workers);
+            return stage.reduced_image(size, &needed, workers);
         }
         let camera = self.images.iter().find_map(|image| match &image.content {
-            Content::Camera(camera) if image.size == size => Some(Arc::clone(camera)),
+            Content::Camera(camera) if image.size == size => Some((Arc::clone(camera), image.part)),
             _ => None,
         });
-        let camera = match camera {
+        let (camera, part) = match camera {
             Some(camera) => camera,
             None => {
-                let camera = Arc::new(stage.reduced_camera(size, workers)?);
-                self.keep(stage, size, Content::Camera(Arc::clone(&camera)), room);
-                camera
+                let camera = Arc::new(stage.reduced_camera(size, &needed, workers)?);
+                let content = Content::Camera(Arc::clone(&camera));
+                self.keep(stage, size, needed, content);
+                (camera, needed)
             }
         };
         let to = quick.sensor_stage.white_balance;
         let from = stage.settings.white_balance;
-        let camera = camera.copied(workers)?;
+        // It is kept as the camera recorded it, not upright.
+        let turn = stage.calibration.turn;
+        let size = (part.width, part.height);
+        let (_, needed) = before_turn(turn, size, &needed.within(&part));
+        let camera = camera.part(&needed, workers)?;
         let camera = retint(camera, &stage.calibration, from, to, workers)?;
         finish(camera, &stage.calibration, to, workers)
     }
@@ -419,9 +512,9 @@ impl KeptImages {
         &mut self,
         stage: &KeptStage,
         quick: &Quick<'_>,
+        plan: &Plan,
         edits: usize,
         image: &Image<Oklab>,
-        room: usize,
         workers: &Workers,
     ) -> Result<(), Abandoned> {
         if Place::after(edits).0 > self.selected.0 {
@@ -430,18 +523,19 @@ impl KeptImages {
         let done = quick.edits().take(edits).cloned().collect();
         let image = Arc::new(image.copied(workers)?);
         let content = Content::Edited(*quick.sensor_stage, done, image);
-        self.keep(stage, quick.calculated_size(), content, room);
+        self.keep(stage, plan.size, plan.parts[edits], content);
         Ok(())
     }
 
     /// Keeps an image, unless it is the first to drop.
-    fn keep(&mut self, stage: &KeptStage, size: (usize, usize), content: Content, room: usize) {
+    fn keep(&mut self, stage: &KeptStage, size: (usize, usize), part: Part, content: Content) {
         self.images.push(KeptImage {
             from: stage.settings,
             size,
+            part,
             content,
         });
-        self.limit_to(room);
+        self.limit_to(self.room);
     }
 
     /// Which image to drop first: the one furthest from the selected step, and of several the oldest.
@@ -463,9 +557,11 @@ mod tests {
     use crate::edit::Edit;
     use crate::exposure::Exposure;
     use crate::hot_pixels::HotPixelFix;
+    use crate::reduce::reduce;
     use crate::sensor::Crop;
     use crate::sensor::tests::{calibration, x_trans};
-    use crate::sharpening::Sharpening;
+    use crate::sharpening::{Sharpening, SharpeningSettings};
+    use crate::tone_curve::ToneCurve;
     use crate::white_balance::ChosenLight;
     use crate::workers::AbandonSwitch;
 
@@ -476,9 +572,14 @@ mod tests {
 
     /// A photo of 90 x 60 pixels with smooth colors and a few edges.
     fn sensor(turn: Turn) -> Result<SensorValues, crate::SensorError> {
+        sensor_of((90, 60), turn)
+    }
+
+    /// The same for another width and height, which the photo has once it is upright.
+    fn sensor_of(size: (usize, usize), turn: Turn) -> Result<SensorValues, crate::SensorError> {
         let (width, height) = match turn {
-            Turn::None | Turn::Half => (90, 60),
-            Turn::Clockwise | Turn::Counterclockwise => (60, 90),
+            Turn::None | Turn::Half => size,
+            Turn::Clockwise | Turn::Counterclockwise => (size.1, size.0),
         };
         let crop = Crop {
             top: 0,
@@ -498,7 +599,7 @@ mod tests {
             } else {
                 0
             };
-            (1300 + 20 * row + 10 * column + bright) as u16
+            (1300 + (20 * row + 10 * column) % 2200 + bright) as u16
         });
         SensorValues::new(values.collect(), width, crop, calibration)
     }
@@ -537,6 +638,7 @@ mod tests {
             chain,
             selected,
             size: SIZE,
+            part: Part::whole(SIZE),
             is_half: false,
         }
     }
@@ -629,7 +731,7 @@ mod tests {
                 assert!(stage.suits(&settings));
                 let quick = quick(&settings, &chain, Step::SensorStage);
                 let found = KeptImages::default().render(&stage, &quick, ONE, &workers)?;
-                assert_eq!((found.width(), found.height()), SIZE);
+                assert_eq!((found.photo(), found.part()), (SIZE, Part::whole(SIZE)));
                 let exact = KeptStage::develop(&sensor, &settings, &workers)?;
                 let exact = exact.finish(&chain, &workers)?;
                 let exact = reduce(&exact, SIZE.0, SIZE.1, &workers)?;
@@ -722,6 +824,193 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Parts of an image of this size in every corner, at every border and in the middle.
+    fn parts((width, height): (usize, usize)) -> Vec<Part> {
+        let (across, down) = (width / 9 + 1, height / 7 + 1);
+        let tops = [0, (height - down) / 2, height - down];
+        let parts = tops.into_iter().flat_map(|top| {
+            [0, (width - across) / 2, width - across].map(|left| Part {
+                left,
+                top,
+                width: across,
+                height: down,
+            })
+        });
+        parts.chain([Part::whole((width, height))]).collect()
+    }
+
+    /// An edit of every kind, and chains of several.
+    fn chains() -> Result<Vec<EditChain>, Box<dyn Error>> {
+        let strong = SharpeningSettings {
+            amount: 8.0,
+            detail_size: 3.0,
+            noise_threshold: 0.0,
+            detail_limit: 20.0,
+        };
+        let strong = EditKind::Sharpening(Sharpening::new(1, strong)?);
+        let sharpening = EditKind::Sharpening(Sharpening::default());
+        let exposure = EditKind::Exposure(Exposure::new(1, 0.7)?);
+        let curve = EditKind::ToneCurve(ToneCurve::starting(0.72));
+        for kind in [&exposure, &curve, &strong] {
+            // A new kind of edit must be added to the chains below.
+            match kind {
+                EditKind::Exposure(_) | EditKind::ToneCurve(_) | EditKind::Sharpening(_) => {}
+            }
+        }
+        let chains = [
+            vec![],
+            vec![&exposure],
+            vec![&curve],
+            vec![&strong],
+            vec![&strong, &strong, &strong],
+            vec![&sharpening, &exposure, &strong, &curve],
+        ];
+        let chain = |kinds: Vec<&EditKind>| EditChain {
+            edits: kinds.into_iter().cloned().map(Edit::new).collect(),
+        };
+        Ok(chains.map(chain).into())
+    }
+
+    #[test]
+    fn test_part_at_full_size_equals_that_part_of_the_finished_image() -> Result<(), Box<dyn Error>>
+    {
+        let (size, workers) = ((401, 299), Workers::all());
+        for turn in [Turn::None, Turn::Clockwise] {
+            let stage = KeptStage::develop(&sensor_of(size, turn)?, &settings()?, &workers)?;
+            for chain in chains()? {
+                let finished = stage.finish(&chain, &workers)?;
+                for part in parts(size) {
+                    let settings = settings()?;
+                    let quick = Quick {
+                        size,
+                        part,
+                        ..quick(&settings, &chain, Step::Edit(0))
+                    };
+                    let found = KeptImages::default().render(&stage, &quick, 0, &workers)?;
+                    assert_eq!((found.photo(), found.part()), (size, part));
+                    let expected = finished.part(&part, &workers)?;
+                    assert!(found.image == expected, "{turn:?}, {part:?}, {chain:?}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_part_equals_that_part_of_the_whole_quick_preview() -> Result<(), Box<dyn Error>> {
+        let (full, workers) = ((401, 299), Workers::all());
+        let light = ChosenLight::new(4000.0, 0.0).map(WhiteBalanceSetting::Light)?;
+        let warmer = SensorStage {
+            white_balance: light,
+            ..settings()?
+        };
+        for turn in [
+            Turn::None,
+            Turn::Half,
+            Turn::Clockwise,
+            Turn::Counterclockwise,
+        ] {
+            let stage = KeptStage::develop(&sensor_of(full, turn)?, &settings()?, &workers)?;
+            // At 100%, 50% and some size between that and half of it.
+            for (size, is_half) in [(full, false), ((201, 150), false), ((171, 127), true)] {
+                for (settings, chain) in [(warmer, &chains()?[5]), (settings()?, &chains()?[4])] {
+                    let whole = Quick {
+                        size,
+                        part: Part::whole(size),
+                        is_half,
+                        ..quick(&settings, chain, Step::SensorStage)
+                    };
+                    let all = KeptImages::default().render(&stage, &whole, 0, &workers)?;
+                    for part in parts(size) {
+                        let quick = Quick { part, ..whole };
+                        let found = KeptImages::default().render(&stage, &quick, 0, &workers)?;
+                        assert_eq!(found.photo(), all.photo());
+                        // Half the size still shows all of the part.
+                        let back = found.part().resized(found.photo(), size);
+                        assert!(back.holds(&part));
+                        let expected = all.image.part(&found.part(), &workers)?;
+                        assert!(found.image == expected, "{turn:?}, {size:?}, {part:?}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_render_gives_the_same_as_the_visible_part_moves() -> Result<(), Box<dyn Error>> {
+        let (size, workers) = ((401, 299), Workers::all());
+        let stage = KeptStage::develop(&sensor_of(size, Turn::Clockwise)?, &settings()?, &workers)?;
+        let light = ChosenLight::new(4000.0, 0.0).map(WhiteBalanceSetting::Light)?;
+        let warmer = SensorStage {
+            white_balance: light,
+            ..settings()?
+        };
+        let chain = chain(0.3, 2)?;
+        for (settings, selected) in [
+            (settings()?, Step::Edit(4)),
+            (settings()?, Step::Edit(0)),
+            (warmer, Step::SensorStage),
+        ] {
+            let mut images = KeptImages::default();
+            // A small part inside the last needs nothing new. One outside it does.
+            for (left, top, width, height) in [
+                (150, 100, 90, 70),
+                (160, 110, 40, 30),
+                (155, 100, 80, 70),
+                (170, 100, 90, 70),
+                (0, 0, 401, 299),
+                (311, 229, 90, 70),
+            ] {
+                let part = Part {
+                    left,
+                    top,
+                    width,
+                    height,
+                };
+                let quick = Quick {
+                    size,
+                    part,
+                    ..quick(&settings, &chain, selected)
+                };
+                let found = images.render(&stage, &quick, usize::MAX, &workers)?;
+                let alone = KeptImages::default().render(&stage, &quick, 0, &workers)?;
+                assert!(found == alone, "{selected:?}, {part:?}");
+                assert!(!images.images.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_plan_widens_for_every_edit_that_looks_around() -> Result<(), Box<dyn Error>> {
+        let (size, settings, workers) = ((401, 299), settings()?, Workers::all());
+        let stage = KeptStage::develop(&sensor_of(size, Turn::None)?, &settings, &workers)?;
+        let sharpening = Edit::new(EditKind::Sharpening(Sharpening::default()));
+        let skipped = Edit {
+            enabled: false,
+            ..sharpening.clone()
+        };
+        let chain = EditChain {
+            edits: vec![sharpening.clone(), exposure(0.0)?, skipped, sharpening],
+        };
+        let [last, before, first] = [(100, 150, 10, 10), (38, 88, 134, 134), (0, 26, 234, 258)]
+            .map(|(left, top, width, height)| Part {
+                left,
+                top,
+                width,
+                height,
+            });
+        let quick = Quick {
+            size,
+            part: last,
+            ..quick(&settings, &chain, Step::Edit(0))
+        };
+        let parts = quick.plan(&stage, size).parts;
+        assert_eq!(parts, [first, before, before, last]);
         Ok(())
     }
 

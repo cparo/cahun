@@ -37,6 +37,16 @@ impl EditKind {
             Self::Sharpening(sharpening) => sharpening.apply(image, reduction, workers),
         }
     }
+
+    /// How far the edit looks: a pixel of the result depends on no pixel of the image further away than this, across
+    /// or down. So a part of the image gives exactly the same pixels as the whole, except for those closer than this to
+    /// an edge where the image goes on. It must not depend on the settings that a control moves.
+    pub(crate) fn margin(&self, reduction: f32) -> usize {
+        match self {
+            Self::Exposure(_) | Self::ToneCurve(_) => 0,
+            Self::Sharpening(_) => Sharpening::margin(reduction),
+        }
+    }
 }
 
 /// One entry in an edit chain.

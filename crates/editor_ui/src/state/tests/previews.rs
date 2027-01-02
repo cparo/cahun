@@ -54,7 +54,7 @@ fn test_moving_control_shows_quick_previews() -> Result<(), Box<dyn StdError>> {
     state.handle(Event::ExposureMoved(1.0));
     let first = quick_in(due(&mut state)).ok_or("no quick preview")?;
     assert_eq!(first.2.selected, Step::Edit(0));
-    assert_eq!(first.2.size, (6, 4));
+    assert_eq!(first.2.view.size, (6, 4));
     for steps in [2.0, 3.0] {
         state.handle(Event::ExposureMoved(steps));
         assert!(due(&mut state).is_empty());

@@ -15,7 +15,7 @@ use editor_core::state::{State, Step};
 use editor_core::workers::Workers;
 
 use crate::picture::Picture;
-use crate::previews::Size;
+use crate::previews::{Size, View};
 
 /// Everything that changes how a photo looks.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,8 +82,8 @@ pub struct QuickWork {
     pub look: Look,
     /// The step that the user is adjusting.
     pub selected: Step,
-    /// The size the photo is shown with.
-    pub size: Size,
+    /// What is visible of the photo.
+    pub view: View,
     /// Whether to calculate only half the width and height.
     pub is_half: bool,
     /// How much memory the reduced images may take, in bytes.
@@ -109,7 +109,7 @@ impl QuickWork {
     /// When the work was abandoned.
     pub fn run(self, workers: &Workers) -> Result<QuickDone, Abandoned> {
         let Self {
-            sensor, look, size, ..
+            sensor, look, view, ..
         } = self;
         let mut kept = self.kept;
         let stage = if self.stage.suits(&look.sensor_stage) {
@@ -121,7 +121,8 @@ impl QuickWork {
             sensor_stage: &look.sensor_stage,
             chain: &look.chain,
             selected: self.selected,
-            size: (size.0 as usize, size.1 as usize),
+            size: view.photo(),
+            part: view.part,
             is_half: self.is_half,
         };
         let image = kept.render(&stage, &quick, self.room, workers)?;
@@ -206,6 +207,7 @@ mod tests {
     use editor_core::edit::{Edit, EditKind};
     use editor_core::exposure::Exposure;
     use editor_core::hot_pixels::HotPixelFix;
+    use editor_core::part::Part;
     use editor_core::sharpening::Sharpening;
     use editor_core::white_balance::ChosenLight;
 
@@ -220,6 +222,14 @@ mod tests {
         let sharpening = EditKind::Sharpening(Sharpening::default());
         look.chain.edits.push(Edit::new(sharpening));
         Ok(look)
+    }
+
+    /// The whole photo in the size that the tests show it with.
+    fn whole() -> View {
+        View {
+            size: (6, 4),
+            part: Part::whole((6, 4)),
+        }
     }
 
     fn exact(look: &Look, stage: Option<Arc<KeptStage>>) -> Result<Finished, Box<dyn Error>> {
@@ -259,7 +269,7 @@ mod tests {
                         kept,
                         look,
                         selected: Step::Edit(0),
-                        size: (6, 4),
+                        view: whole(),
                         is_half: stops < 0.0,
                         room,
                     };
@@ -284,7 +294,7 @@ mod tests {
                 kept: KeptImages::default(),
                 look,
                 selected: Step::SensorStage,
-                size: (6, 4),
+                view: whole(),
                 is_half: false,
                 room: usize::MAX,
             };
