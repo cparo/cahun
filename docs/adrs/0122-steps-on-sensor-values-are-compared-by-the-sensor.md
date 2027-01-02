@@ -1,7 +1,7 @@
 # ADR-0122 — Steps on sensor values are compared by the sensor stage's image
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #8
 - **Architecture:** [Test images for baselines](../architecture/baselines.md#test-images-for-baselines)
