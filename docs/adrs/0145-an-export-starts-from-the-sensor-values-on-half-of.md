@@ -14,7 +14,7 @@ An export must have the same pixels as `cahun develop`, and must not make the qu
 default ([ADR-0130](0130-each-step-starts-its-own-threads-and-can-be.md)).
 
 Measured with a photo of 24 megapixels at 100%, while exports ran on half of an Apple M4 Pro's cores: a change of the
-temperature took 145 ms in the median and up to 167 ms, against 75 ms and 87 ms without an export. At 100%, a preview cannot drop to half the
+temperature took 92 to 145 ms in the medians of two rounds and up to 167 ms, against 75 ms and 87 ms without an export. At 100%, a preview cannot drop to half the
 size. On a third of the cores, it still took 104 ms.
 
 ## Decision
