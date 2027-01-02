@@ -1,18 +1,17 @@
 //! Bounds-checked access to a file held in memory. Every part that is read is claimed, so that what
 //! is left at the end can be reported instead of missed.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
-use editor_core::metadata::{Field, Metadata, Name, Place, Value};
+use editor_core::metadata::{Field, Metadata, Place, Value};
 
 use crate::error::RawError;
 
-/// The most bytes of fields to keep. Real files hold well under 1 MB. A damaged or hostile file can
+/// The most bytes of fields to keep, not counting those that no header accounts for. Real files hold well
+/// under 1 MB. A damaged or hostile file can
 /// point many fields at the same bytes, which would otherwise use unlimited memory.
 const MAX_FIELD_BYTES: usize = 8 << 20;
-
-/// The most bytes to keep of one run that no header accounts for.
-const MAX_UNACCOUNTED_BYTES: usize = 64 << 10;
 
 /// The order of the bytes in a number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,9 +123,21 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// Adds a field. The caller has already called [`Reader::reserve_field`].
-    pub fn add(&mut self, place: Place, name: Name, value: Value) {
-        self.fields.push(Field { place, name, value });
+    /// Adds a field with this identifier, and its name if it is understood. The caller has already called
+    /// [`Reader::reserve_field`].
+    pub fn add(
+        &mut self,
+        place: Place,
+        identifier: impl Into<String>,
+        name: Option<&'static str>,
+        value: Value,
+    ) {
+        self.fields.push(Field {
+            place,
+            identifier: identifier.into(),
+            name: name.map(Cow::Borrowed),
+            value,
+        });
     }
 
     /// The fields read so far.
@@ -144,7 +155,7 @@ impl<'a> Reader<'a> {
         let mut position = 0;
         for range in claimed {
             if range.start > position {
-                self.add_unaccounted(position..range.start)?;
+                self.add_unaccounted(position..range.start);
             }
             position = position.max(range.end);
         }
@@ -154,24 +165,19 @@ impl<'a> Reader<'a> {
     }
 
     /// Adds the bytes of `gap` as an unknown field, without the zeros at either end.
-    fn add_unaccounted(&mut self, gap: Range<usize>) -> Result<(), RawError> {
+    fn add_unaccounted(&mut self, gap: Range<usize>) {
         let bytes = self.peek(gap.clone());
         let Some(first) = bytes.iter().position(|byte| *byte != 0) else {
-            return Ok(());
+            return;
         };
         let last = bytes.iter().rposition(|byte| *byte != 0).unwrap_or(first);
-        let bytes = &bytes[first..=last];
-        let kept = &bytes[..bytes.len().min(MAX_UNACCOUNTED_BYTES)];
-        self.reserve_field(kept.len(), gap.start)?;
+        // Not limited: every byte of the file is in one gap at most.
         self.add(
             Place::Unaccounted,
-            Name::Unknown(format!("bytes from {}", gap.start + first)),
-            Value::Data {
-                bytes: kept.to_vec(),
-                length: bytes.len(),
-            },
+            format!("bytes from {}", gap.start + first),
+            None,
+            data(&bytes[first..=last]),
         );
-        Ok(())
     }
 }
 
@@ -189,10 +195,7 @@ pub fn text_or_data(bytes: &[u8]) -> Value {
 
 /// `bytes` as data.
 pub fn data(bytes: &[u8]) -> Value {
-    Value::Data {
-        bytes: bytes.to_vec(),
-        length: bytes.len(),
-    }
+    Value::Data(bytes.to_vec())
 }
 
 #[cfg(test)]
@@ -227,8 +230,18 @@ mod tests {
         reader.claim(0..2)?;
         let fields = reader.finish()?.fields;
         assert_eq!(fields.len(), 1);
-        assert_eq!(fields[0].name, Name::Unknown("bytes from 3".to_owned()));
+        assert_eq!(fields[0].identifier, "bytes from 3");
+        assert_eq!(fields[0].name, None);
         assert_eq!(fields[0].value, data(&[7, 0, 8]));
+        Ok(())
+    }
+
+    #[test]
+    fn test_finish_keeps_long_runs_whole() -> Result<(), Box<dyn Error>> {
+        let bytes = vec![7; MAX_FIELD_BYTES + 1];
+        let fields = Reader::new(&bytes).finish()?.fields;
+        assert_eq!(fields.len(), 1);
+        assert!(fields[0].value == data(&bytes));
         Ok(())
     }
 

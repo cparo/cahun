@@ -1,5 +1,6 @@
 //! What a file says about a photo, in types that do not depend on the file's format.
 
+use std::borrow::Cow;
 use std::fmt;
 
 /// Everything recorded about one photo, in the order it was found.
@@ -15,8 +16,12 @@ pub struct Metadata {
 pub struct Field {
     /// Where in the file it was found.
     pub place: Place,
-    /// What it means, if Cahun knows.
-    pub name: Name,
+    /// How the file identifies it, such as "Exif tag 0xa431". It stays the same when Cahun learns what a field
+    /// means or names it differently, so it is what to recognize a field by. Fields in different places can
+    /// have the same one.
+    pub identifier: String,
+    /// What it means, as a name to show, if Cahun knows.
+    pub name: Option<Cow<'static, str>>,
     /// What was recorded.
     pub value: Value,
 }
@@ -51,16 +56,7 @@ impl fmt::Display for Place {
     }
 }
 
-/// What a field means.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Name {
-    /// A field Cahun understands, by its display name.
-    Known(&'static str),
-    /// A field Cahun does not understand, with how the file identifies it.
-    Unknown(String),
-}
-
-/// A recorded value.
+/// A recorded value, whole.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     /// Text, without the zero bytes that ended it. It comes from the file unchecked, so it may hold
@@ -72,11 +68,6 @@ pub enum Value {
     Fractions(Vec<(i64, i64)>),
     /// Floating-point numbers.
     Decimals(Vec<f64>),
-    /// Anything else, as recorded.
-    Data {
-        /// The bytes, or only the first of them when there are very many.
-        bytes: Vec<u8>,
-        /// How many bytes the file holds.
-        length: usize,
-    },
+    /// The bytes of anything else, as recorded.
+    Data(Vec<u8>),
 }

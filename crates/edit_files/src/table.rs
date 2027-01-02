@@ -15,7 +15,7 @@ use crate::error::Mistake;
 /// Said of every name and version that this Cahun does not know.
 const NEWER: &str = "perhaps from a newer Cahun";
 
-/// The most characters of a preset's own text that a message repeats.
+/// The most characters of a file's own text that a message repeats.
 const MAX_QUOTED: usize = 40;
 
 /// The mistakes found so far in one file.
@@ -259,7 +259,7 @@ impl<'a> Table<'a> {
 }
 
 /// The value as a number, whether it is written as `1` or `1.0`. `None` if it is something else.
-fn to_number(value: &DeValue<'_>) -> Option<f64> {
+pub fn to_number(value: &DeValue<'_>) -> Option<f64> {
     match value {
         DeValue::Integer(number) => Some(integer_to_number(number)),
         DeValue::Float(number) => number.as_str().parse().ok(),
@@ -302,8 +302,8 @@ pub fn describe(value: &DeValue<'_>) -> String {
     }
 }
 
-/// The start of a preset's text in quotes, with characters that could disturb a terminal escaped.
-fn quote(text: &str) -> String {
+/// The start of a file's text in quotes, with characters that could disturb a terminal escaped.
+pub fn quote(text: &str) -> String {
     format!("{:?}", shorten(text))
 }
 

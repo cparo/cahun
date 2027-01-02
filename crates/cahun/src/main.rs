@@ -1,11 +1,11 @@
 //! Cahun, an old-school photo editor. One program serves both uses: editing in a window, and
 //! applying a preset to a file from the command line.
 //!
-//! So far it can show a raw file in a window, turn one into an image, with or without a preset, and show its
-//! metadata. Modules:
+//! So far it can show a raw file in a window, turn one into an image, with or without a preset, show its metadata,
+//! and turn a project into an image. Modules:
 //!
 //! - `arguments`: what the command line asks for.
-//! - `develop`: turning a raw file into an image file.
+//! - `develop`: turning a raw file or a project into an image file.
 //! - `metadata_text`: metadata as text for a person to read.
 //! - `platform`: connecting the window to the system it runs on.
 //! - `window`: opening the window, with the files and dialogs that it needs.
@@ -27,12 +27,12 @@ use arguments::Command;
 fn main() -> Result<()> {
     match arguments::parse(lexopt::Parser::from_env())? {
         Command::Develop {
-            raw,
+            photo,
             preset,
             output,
             export,
         } => {
-            for warning in develop::develop(&raw, preset.as_deref(), &output, &export)? {
+            for warning in develop::develop(&photo, preset.as_deref(), &output, &export)? {
                 eprintln!("Warning: {warning}");
             }
         }

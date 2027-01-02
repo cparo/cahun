@@ -435,7 +435,7 @@ pub(crate) mod tests {
     use editor_core::SensorError;
     use editor_core::color::CameraColors;
     use editor_core::sensor::{
-        Calibration, Crop, FilterColor, FilterLayout, TILE, Turn, WhiteBalance,
+        AspectRatio, Calibration, Crop, FilterColor, FilterLayout, TILE, Turn, WhiteBalance,
     };
 
     use super::*;
@@ -473,6 +473,10 @@ pub(crate) mod tests {
             dynamic_range_push: 0.0,
             highlight_room: 0.72,
             turn: Turn::None,
+            aspect_ratio: AspectRatio {
+                width: 3,
+                height: 2,
+            },
         };
         SensorValues::new(vec![200; 12 * 8], 12, crop, calibration).map(Arc::new)
     }

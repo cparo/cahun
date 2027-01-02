@@ -1,0 +1,277 @@
+//! The settings and edits that a project keeps, and writing them in the tables that a preset has too.
+
+use editor_core::develop::{Demosaicing, SensorStage, WhiteBalanceSetting};
+use editor_core::edit::{Edit, EditChain, EditKind};
+use editor_core::export::{ExportFormat, ExportSettings};
+use editor_core::sensor::FilterLayout;
+use editor_core::tone_curve::{CurvePoint, Position};
+
+use crate::text::{list, number, string};
+
+/// Everything about a photo that the user can change.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct State {
+    /// The settings of the sensor stage.
+    pub sensor_stage: SensorStage,
+    /// The edits after it, skipped ones included.
+    pub chain: EditChain,
+    /// How to export the photo.
+    pub export: ExportSettings,
+}
+
+/// The state as TOML, with every setting. Where no demosaicing method was chosen, the default for this layout
+/// is written, so that the photo looks the same in a later version with another default.
+pub fn write_state(state: &State, layout: &FilterLayout) -> String {
+    let SensorStage {
+        hot_pixel_fix,
+        noise_reduction,
+        white_balance,
+        demosaicing,
+    } = &state.sensor_stage;
+    let white_balance = match white_balance {
+        WhiteBalanceSetting::AsShot => string("as shot"),
+        WhiteBalanceSetting::Light(chosen) => {
+            let light = chosen.light();
+            let (temperature, tint) = (number(light.temperature), number(light.tint));
+            format!("{{ temperature = {temperature}, tint = {tint} }}")
+        }
+    };
+    let mut out = format!(
+        "[sensor_stage]\n\
+         white_balance = {white_balance}\n\
+         fix_hot_pixels = {{ version = {}, enabled = {} }}\n\
+         noise_reduction = {{ version = {}, amount = {} }}\n",
+        hot_pixel_fix.version(),
+        hot_pixel_fix.enabled(),
+        noise_reduction.version(),
+        number(noise_reduction.amount()),
+    );
+    // The default for other layouts has no name, and is the only method there is for them.
+    if let Some(method) = demosaicing.or_else(|| Demosaicing::default_for(layout)) {
+        let (method, version) = match method {
+            Demosaicing::Markesteijn1 => ("markesteijn", 1),
+        };
+        out.push_str(&format!(
+            "demosaicing = {{ method = {}, version = {version} }}\n",
+            string(method)
+        ));
+    }
+    let format = match state.export.format {
+        ExportFormat::Jpeg => "jpeg",
+        ExportFormat::Tiff => "tiff",
+    };
+    out.push_str(&format!(
+        "\n[export]\nformat = {}\n\n[jpeg_export]\nquality = {}\nchroma_subsampling = {}\n\n\
+         [tiff_export]\n",
+        string(format),
+        state.export.jpeg.quality.get(),
+        string(state.export.jpeg.chroma_subsampling.name()),
+    ));
+    for edit in &state.chain.edits {
+        out.push_str(&write_edit(edit));
+    }
+    out
+}
+
+/// One edit as an `[[edit]]` block.
+fn write_edit(edit: &Edit) -> String {
+    let (name, version, settings) = match &edit.kind {
+        EditKind::Exposure(exposure) => {
+            let stops = format!("stops = {}\n", number(exposure.stops()));
+            ("exposure", exposure.version(), stops)
+        }
+        EditKind::ToneCurve(curve) => {
+            let points: String = curve.points().iter().map(write_point).collect();
+            let settings = format!(
+                "chroma = {}\nallow_falling = {}\npoints = [\n{points}]\n",
+                number(curve.chroma()),
+                curve.allow_falling()
+            );
+            ("tone curve", curve.version(), settings)
+        }
+        EditKind::Sharpening(sharpening) => {
+            let settings = sharpening.settings();
+            let settings = format!(
+                "amount = {}\ndetail_size = {}\nnoise_threshold = {}\ndetail_limit = {}\n",
+                number(settings.amount),
+                number(settings.detail_size),
+                number(settings.noise_threshold),
+                number(settings.detail_limit),
+            );
+            ("sharpening", sharpening.version(), settings)
+        }
+    };
+    format!(
+        "\n[[edit]]\ntype = {}\nversion = {version}\nenabled = {}\n{settings}",
+        string(name),
+        edit.enabled
+    )
+}
+
+/// One point of a tone curve, on a line of its own.
+fn write_point(point: &CurvePoint) -> String {
+    let position = |at: Position| list([number(at.input), number(at.output)]);
+    let mut out = format!("  {{ at = {}", position(point.at));
+    for (name, handle) in [("left", point.left), ("right", point.right)] {
+        if let Some(handle) = handle {
+            out.push_str(&format!(", {name} = {}", position(handle)));
+        }
+    }
+    if point.split {
+        out.push_str(", split = true");
+    }
+    out.push_str(" },\n");
+    out
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::error::Error;
+
+    use editor_core::export::{ChromaSubsampling, JpegQuality, JpegSettings};
+    use editor_core::exposure::Exposure;
+    use editor_core::hot_pixels::HotPixelFix;
+    use editor_core::noise_reduction::NoiseReduction;
+    use editor_core::sensor::{FilterColor, TILE};
+    use editor_core::sharpening::{Sharpening, SharpeningSettings};
+    use editor_core::tone_curve::ToneCurve;
+    use editor_core::white_balance::ChosenLight;
+
+    use super::*;
+    use crate::error::PresetError;
+    use crate::preset::{Layout, parse_state};
+
+    /// A state in which nothing has its default.
+    pub fn changed() -> Result<State, Box<dyn Error>> {
+        let sharpening = SharpeningSettings {
+            amount: 1.1,
+            detail_size: 1.7,
+            noise_threshold: 0.3,
+            detail_limit: 12.3,
+        };
+        let points = vec![
+            CurvePoint {
+                at: Position::new(-12.0, -11.9),
+                left: None,
+                right: Some(Position::new(-7.9, -11.0)),
+                split: false,
+            },
+            CurvePoint {
+                at: Position::new(0.1, -0.2),
+                left: Some(Position::new(-1.3, -0.7)),
+                right: Some(Position::new(1.0, 1.0)),
+                split: true,
+            },
+            CurvePoint {
+                at: Position::new(4.0, 0.9),
+                left: Some(Position::new(3.0, 1.1)),
+                right: None,
+                split: false,
+            },
+        ];
+        let kinds = [
+            EditKind::ToneCurve(ToneCurve::new(1, points, true, 0.7)?),
+            EditKind::Exposure(Exposure::new(1, -0.1)?),
+            EditKind::Sharpening(Sharpening::new(1, sharpening)?),
+            EditKind::Exposure(Exposure::new(1, 1.0 / 3.0)?),
+        ];
+        let edits = (0..).zip(kinds).map(|(place, kind)| Edit {
+            kind,
+            enabled: place % 2 == 0,
+        });
+        Ok(State {
+            sensor_stage: SensorStage {
+                hot_pixel_fix: HotPixelFix::new(1, false)?,
+                noise_reduction: NoiseReduction::new(1, 0.45)?,
+                white_balance: WhiteBalanceSetting::Light(ChosenLight::new(5601.3, -7.7)?),
+                demosaicing: Some(Demosaicing::Markesteijn1),
+            },
+            chain: EditChain {
+                edits: edits.collect(),
+            },
+            export: ExportSettings {
+                format: ExportFormat::Tiff,
+                jpeg: JpegSettings {
+                    quality: JpegQuality::new(81).ok_or("no quality")?,
+                    chroma_subsampling: ChromaSubsampling::Ratio422,
+                },
+            },
+        })
+    }
+
+    /// A layout of this tile.
+    fn layout(tile: [&str; TILE]) -> Result<FilterLayout, Box<dyn Error>> {
+        let color = |row: usize, column: usize| match tile[row].as_bytes()[column] {
+            b'R' => FilterColor::Red,
+            b'B' => FilterColor::Blue,
+            _ => FilterColor::Green,
+        };
+        let tile = std::array::from_fn(|row| std::array::from_fn(|column| color(row, column)));
+        Ok(FilterLayout::new(tile)?)
+    }
+
+    fn x_trans() -> Result<FilterLayout, Box<dyn Error>> {
+        layout(["RBGBRG", "GGRGGB", "GGBGGR", "BRGRBG", "GGBGGR", "GGRGGB"])
+    }
+
+    fn read(text: &str) -> Result<State, PresetError> {
+        parse_state(text.as_bytes(), Layout::Project)
+    }
+
+    #[test]
+    fn test_write_state_reads_back_the_same() -> Result<(), Box<dyn Error>> {
+        let changed = changed()?;
+        assert_eq!(read(&write_state(&changed, &x_trans()?))?, changed);
+        for highlight_room in [0.72, 1.72] {
+            let starting = State {
+                sensor_stage: SensorStage {
+                    demosaicing: Some(Demosaicing::Markesteijn1),
+                    ..SensorStage::default()
+                },
+                chain: EditChain::starting(highlight_room),
+                ..State::default()
+            };
+            assert_eq!(read(&write_state(&starting, &x_trans()?))?, starting);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_write_state_names_the_default_demosaicing_method() -> Result<(), Box<dyn Error>> {
+        let text = write_state(&State::default(), &x_trans()?);
+        let method = read(&text)?.sensor_stage.demosaicing;
+        assert_eq!(method, Some(Demosaicing::Markesteijn1));
+        let bayer = layout(["RGRGRG", "GBGBGB", "RGRGRG", "GBGBGB", "RGRGRG", "GBGBGB"])?;
+        let text = write_state(&State::default(), &bayer);
+        assert_eq!(read(&text)?, State::default());
+        Ok(())
+    }
+
+    #[test]
+    fn test_write_state_leaves_out_no_setting() -> Result<(), Box<dyn Error>> {
+        let text = write_state(&changed()?, &x_trans()?);
+        for (index, line) in text.lines().enumerate() {
+            let Some((name, _)) = line.split_once(" = ") else {
+                continue;
+            };
+            // Renaming any setting is a mistake, so each one is a setting that is read.
+            let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            lines[index] = line.replacen(name, "x", 1);
+            assert!(read(&lines.join("\n")).is_err(), "{line}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_state_differs_from_a_preset_in_two_names() -> Result<(), Box<dyn Error>> {
+        let edit = "[[edit]]\ntype = \"exposure\"\n";
+        assert!(read(edit)?.chain.edits[0].enabled);
+        let skipped = format!("{edit}enabled = false\n");
+        assert!(!read(&skipped)?.chain.edits[0].enabled);
+        let versioned = format!("format_version = 1\n{skipped}");
+        assert!(read(&versioned).is_err());
+        let preset = parse_state(versioned.as_bytes(), Layout::Preset);
+        assert!(matches!(preset, Err(PresetError::Mistakes(found)) if found.len() == 1));
+        Ok(())
+    }
+}

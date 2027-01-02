@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use editor_core::metadata::{Metadata, Name, Value};
+use editor_core::metadata::{Metadata, Value};
 
 /// The most numbers shown of one field.
 const MAX_NUMBERS: usize = 64;
@@ -11,6 +11,8 @@ const MAX_NUMBERS: usize = 64;
 const MAX_BYTES: usize = 32;
 /// The fewest characters in a row that count as text found in data.
 const MIN_TEXT: usize = 4;
+/// The most texts shown of those found in one field's data.
+const MAX_TEXTS: usize = 1000;
 
 /// All the fields, under a heading for each place, then a summary.
 pub fn format(metadata: &Metadata) -> String {
@@ -26,10 +28,10 @@ pub fn format(metadata: &Metadata) -> String {
         push(&mut out, format_args!("{place}\n"));
         for field in metadata.fields.iter().filter(|f| f.place == place) {
             match &field.name {
-                Name::Known(name) => push(&mut out, format_args!("  {name}: ")),
-                Name::Unknown(label) => {
+                Some(name) => push(&mut out, format_args!("  {name}: ")),
+                None => {
                     unknown += 1;
-                    push(&mut out, format_args!("  Unknown, {label}: "));
+                    push(&mut out, format_args!("  Unknown, {}: ", field.identifier));
                 }
             }
             out.push_str(&format_value(&field.value));
@@ -66,7 +68,7 @@ fn format_value(value: &Value) -> String {
             1 => top.to_string(),
             _ => format!("{} ({top}/{bottom})", *top as f64 / *bottom as f64),
         }),
-        Value::Data { bytes, length } => format_data(bytes, *length),
+        Value::Data(bytes) => format_data(bytes),
     }
 }
 
@@ -87,21 +89,19 @@ fn list<T>(values: &[T], format: impl Fn(&T) -> String) -> String {
     out.join(", ")
 }
 
-/// Data as text if it is all text; otherwise its first bytes and any text found in it. `length` is
-/// how much there is in the file, of which `bytes` may be only the start.
-fn format_data(bytes: &[u8], length: usize) -> String {
+/// Data as text if it is all text; otherwise its first bytes and any text found in it.
+fn format_data(bytes: &[u8]) -> String {
+    let length = bytes.len();
     if length == 0 {
         return "(empty)".to_owned();
     }
-    if bytes.len() == length {
-        if bytes.iter().all(|byte| *byte == 0) {
-            return format!("{length} bytes, all zero");
-        }
-        if let Ok(text) = std::str::from_utf8(bytes)
-            && !text.chars().any(char::is_control)
-        {
-            return format_value(&Value::Text(text.to_owned()));
-        }
+    if bytes.iter().all(|byte| *byte == 0) {
+        return format!("{length} bytes, all zero");
+    }
+    if let Ok(text) = std::str::from_utf8(bytes)
+        && !text.chars().any(char::is_control)
+    {
+        return format_value(&Value::Text(text.to_owned()));
     }
     let shown = &bytes[..bytes.len().min(MAX_BYTES)];
     let hex: Vec<String> = shown.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -114,17 +114,16 @@ fn format_data(bytes: &[u8], length: usize) -> String {
     if length > shown.len() {
         push(&mut out, format_args!(" and {} more", length - shown.len()));
     }
-    let texts: Vec<String> = find_text(bytes).iter().map(|text| quote(text)).collect();
+    let found = find_text(bytes);
+    let texts: Vec<String> = found.iter().take(MAX_TEXTS).map(|t| quote(t)).collect();
     if !texts.is_empty() {
         push(&mut out, format_args!("; text in it: {}", texts.join(", ")));
     }
-    if bytes.len() < length {
+    if found.len() > MAX_TEXTS {
+        let more = found.len() - MAX_TEXTS;
         push(
             &mut out,
-            format_args!(
-                " (only the first {} bytes were searched for text)",
-                bytes.len()
-            ),
+            format_args!(", and {more} more that are not shown"),
         );
     }
     out
@@ -182,25 +181,23 @@ mod tests {
     use super::*;
 
     fn data(bytes: &[u8]) -> Value {
-        Value::Data {
-            bytes: bytes.to_vec(),
-            length: bytes.len(),
-        }
+        Value::Data(bytes.to_vec())
     }
 
     #[test]
     fn test_format_groups_by_place_and_counts_unknown_fields() {
-        let field = |place, name| Field {
+        let field = |place, name: Option<&'static str>| Field {
             place,
-            name,
+            identifier: "tag 0xc000".to_owned(),
+            name: name.map(Into::into),
             value: Value::Integers(vec![1, 2]),
         };
         let metadata = Metadata {
             fields: vec![
-                field(Place::RawFile, Name::Known("Size")),
-                field(Place::RawFile, Name::Unknown("tag 0xc000".to_owned())),
-                field(Place::MakerFields, Name::Known("Rating")),
-                field(Place::RawFile, Name::Known("Crop")),
+                field(Place::RawFile, Some("Size")),
+                field(Place::RawFile, None),
+                field(Place::MakerFields, Some("Rating")),
+                field(Place::RawFile, Some("Crop")),
             ],
         };
         assert_eq!(
@@ -225,13 +222,12 @@ mod tests {
     fn test_format_value_says_what_it_leaves_out() {
         let numbers = Value::Integers(vec![0; MAX_NUMBERS + 5]);
         assert!(format_value(&numbers).ends_with(", and 5 more"));
-        let long = Value::Data {
-            bytes: vec![1; 40],
-            length: 100,
-        };
-        let shown = format_value(&long);
+        let shown = format_value(&data(&[1; 100]));
         assert!(shown.contains("and 68 more"), "{shown}");
-        assert!(shown.contains("only the first 40 bytes"), "{shown}");
+        let texts = b"text\x01\x02".repeat(MAX_TEXTS + 5);
+        let shown = format_value(&data(&texts));
+        assert_eq!(shown.matches("\"text\"").count(), MAX_TEXTS);
+        assert!(shown.ends_with(", and 5 more that are not shown"));
     }
 
     #[test]

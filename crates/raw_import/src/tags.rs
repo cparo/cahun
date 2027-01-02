@@ -3,8 +3,6 @@
 //! <https://exiftool.org/TagNames/FujiFilm.html>; a field missing there is left without a name, so
 //! that it is listed as unknown.
 
-use editor_core::metadata::Name;
-
 /// The Exif field that holds the camera maker's own fields.
 pub const MAKER_FIELDS: u16 = 0x927c;
 
@@ -35,6 +33,18 @@ pub enum DataPart {
 }
 
 impl Table {
+    /// How the field `tag` is identified. The kind of directory is part of it where one place has several,
+    /// since the same tag means different things in them.
+    pub fn identifier(self, tag: u16) -> String {
+        let tag = identifier(tag);
+        match self {
+            Self::Exif => format!("Exif {tag}"),
+            Self::Gps => format!("GPS {tag}"),
+            Self::Interoperability => format!("interoperability {tag}"),
+            Self::Image | Self::Maker | Self::Sensor => tag,
+        }
+    }
+
     /// The name of the field `tag`, if it is understood.
     pub fn name(self, tag: u16) -> Option<&'static str> {
         match self {
@@ -70,9 +80,9 @@ impl Table {
     }
 }
 
-/// The name to list a field under, given its display name if it is understood.
-pub fn name_or_unknown(name: Option<&'static str>, tag: u16) -> Name {
-    name.map_or_else(|| Name::Unknown(format!("tag {tag:#06x}")), Name::Known)
+/// How a field of a directory is identified where its place leaves no doubt about the directory.
+pub fn identifier(tag: u16) -> String {
+    format!("tag {tag:#06x}")
 }
 
 /// The name of one of an image's main fields.

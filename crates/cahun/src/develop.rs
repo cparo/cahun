@@ -1,24 +1,42 @@
-//! Turning a raw file into an image file.
+//! Turning a raw file or a project into an image file.
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+use edit_files::State;
 use editor_core::color::{encode_srgb, fit_to_srgb};
-use editor_core::develop::{SensorStage, Warning};
+use editor_core::develop::Warning;
 use editor_core::edit::EditChain;
-use editor_core::export::ExportSettings;
+use editor_core::sensor::SensorValues;
 
 use crate::arguments::ExportOptions;
 
-/// Develops the raw file at `raw` into an image file at `output`, which must not exist yet. Uses the
-/// preset in the file at `preset`, or else the starting chain and default export settings. What `options`
-/// says goes before the preset. Gives what to warn the user about, with the image created all the same.
+/// Whether the file's name is that of a Cahun project.
+pub fn is_project(path: &Path) -> bool {
+    let extension = path.extension();
+    extension.is_some_and(|extension| extension.eq_ignore_ascii_case("cahun"))
+}
+
+/// Develops the photo at `photo` into an image file at `output`, which must not exist yet. Gives what to warn the
+/// user about, with the image created all the same.
+///
+/// A project is developed with its own edits and export settings, and takes no preset. A raw file uses the preset
+/// in the file at `preset`, or else the starting chain and default export settings. What `options` says goes before
+/// either.
 pub fn develop(
-    raw: &Path,
+    photo: &Path,
     preset: Option<&Path>,
     output: &Path,
     options: &ExportOptions,
 ) -> Result<Vec<Warning>> {
+    let cannot_develop = || format!("cannot develop {}", photo.display());
+    if is_project(photo) {
+        if preset.is_some() {
+            bail!("a preset cannot be applied to a project, which has its own edits");
+        }
+        let project = edit_files::read_project(photo).with_context(cannot_develop)?;
+        return create(&project.sensor, &project.state, output, options);
+    }
     // Read first, so that a mistake in it is reported without waiting for the photo.
     let preset = preset
         .map(|path| {
@@ -26,20 +44,32 @@ pub fn develop(
                 .with_context(|| format!("cannot use the preset {}", path.display()))
         })
         .transpose()?;
-    let sensor = raw_import::read_sensor_values(raw)
-        .with_context(|| format!("cannot develop {}", raw.display()))?;
-    let (sensor_stage, chain, export) = match preset {
-        Some(preset) => (preset.sensor_stage, preset.chain, preset.export),
-        None => (
-            SensorStage::default(),
-            EditChain::starting(sensor.calibration().highlight_room),
-            ExportSettings::default(),
-        ),
+    let sensor = raw_import::read_sensor_values(photo).with_context(cannot_develop)?;
+    let state = match preset {
+        Some(preset) => State {
+            sensor_stage: preset.sensor_stage,
+            chain: preset.chain,
+            export: preset.export,
+        },
+        None => State {
+            chain: EditChain::starting(sensor.calibration().highlight_room),
+            ..State::default()
+        },
     };
-    let developed = editor_core::develop::develop(&sensor, &sensor_stage);
-    let edited = chain.apply(developed.image);
+    create(&sensor, &state, output, options)
+}
+
+/// Creates the image file of a photo in this state. Gives what to warn the user about.
+fn create(
+    sensor: &SensorValues,
+    state: &State,
+    output: &Path,
+    options: &ExportOptions,
+) -> Result<Vec<Warning>> {
+    let developed = editor_core::develop::develop(sensor, &state.sensor_stage);
+    let edited = state.chain.apply(developed.image);
     let image = encode_srgb(fit_to_srgb(edited));
-    image_export::write_new_file(output, &image, &options.apply_to(export))
+    image_export::write_new_file(output, &image, &options.apply_to(state.export))
         .with_context(|| format!("cannot create {}", output.display()))?;
     Ok(developed.warnings)
 }
@@ -48,6 +78,7 @@ pub fn develop(
 mod tests {
     use std::error::Error;
 
+    use edit_files::Project;
     use editor_core::develop::LeftOut;
     use editor_core::export::{ChromaSubsampling, ExportFormat, JpegQuality};
     use test_files::folder::TemporaryFolder;
@@ -239,6 +270,128 @@ mod tests {
             ..none
         };
         assert!(image(small, &tiff)? == image(plain, &tiff)?);
+        Ok(())
+    }
+
+    /// The project of a made-up photo with this preset, as the window will make it.
+    fn project_file(raw: &Path, preset: Option<&Path>) -> Result<Vec<u8>, Box<dyn Error>> {
+        let sensor = raw_import::read_sensor_values(raw)?;
+        let state = match preset.map(edit_files::read_preset).transpose()? {
+            Some(preset) => State {
+                sensor_stage: preset.sensor_stage,
+                chain: preset.chain,
+                export: preset.export,
+            },
+            None => State {
+                chain: EditChain::starting(sensor.calibration().highlight_room),
+                ..State::default()
+            },
+        };
+        let project = Project {
+            sensor,
+            metadata: raw_import::read_metadata(raw)?,
+            snapshots: Vec::new(),
+            state,
+        };
+        let mut file = Vec::new();
+        edit_files::write_project(&project, &mut file)?;
+        Ok(file)
+    }
+
+    #[test]
+    fn test_develop_gives_the_same_image_for_a_raw_file_and_its_project()
+    -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let file = |name: &str| folder.path().join(name);
+        let (raw, look) = (file("photo.raf"), file("look.toml"));
+        std::fs::write(&raw, test_files::raw::raf())?;
+        let preset = "format_version = 1\n[sensor_stage]\n\
+            white_balance = { temperature = 4321, tint = 9.1 }\n[jpeg_export]\nquality = 31\n\
+            [[edit]]\ntype = \"exposure\"\nstops = -0.37\n\
+            [[edit]]\ntype = \"sharpening\"\namount = 2.1\n";
+        std::fs::write(&look, preset)?;
+        for (number, preset) in (0..).zip([None, Some(look.as_path())]) {
+            let project = file(&format!("photo {number}.Cahun"));
+            let content = project_file(&raw, preset)?;
+            std::fs::write(&project, &content)?;
+            for format in [ExportFormat::Tiff, ExportFormat::Jpeg] {
+                let options = ExportOptions {
+                    format,
+                    ..ExportOptions::default()
+                };
+                let [from_raw, from_project] =
+                    ["raw", "project"].map(|source| file(&format!("{number} {format:?} {source}")));
+                let warnings = develop(&raw, preset, &from_raw, &options)?;
+                assert_eq!(develop(&project, None, &from_project, &options)?, warnings);
+                assert!(std::fs::read(&from_raw)? == std::fs::read(&from_project)?);
+            }
+            assert!(std::fs::read(&project)? == content);
+        }
+        assert!(std::fs::read(file("0 Tiff raw"))? != std::fs::read(file("1 Tiff raw"))?);
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_keeps_all_metadata_in_a_project() -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let (raw, path) = (folder.path().join("a.raf"), folder.path().join("a.cahun"));
+        let mut file = test_files::raw::raf();
+        // More than was once kept of bytes that no header accounts for.
+        file.extend(vec![7; 100_000]);
+        std::fs::write(&raw, file)?;
+        std::fs::write(&path, project_file(&raw, None)?)?;
+        let metadata = raw_import::read_metadata(&raw)?;
+        let found = edit_files::read_project(&path)?.metadata;
+        assert_eq!(found, metadata);
+        let has = |identifier: &str| found.fields.iter().any(|f| f.identifier == identifier);
+        assert!(has("tag 0xc000") && has("GPS tag 0x0002") && has("JPEG segment 0xe2"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_needs_no_preview_picture_in_a_project() -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let raw = folder.path().join("a.raf");
+        let mut preview = test_files::raw::jpeg(&[], &[]);
+        let end = preview.split_off(preview.len() - 2);
+        preview.extend([b'P'; 5000]);
+        preview.extend(end);
+        std::fs::write(&raw, test_files::raw::raf_with_preview(&preview))?;
+        // Neither as it is nor in hexadecimal digits.
+        let holds = |file: &[u8]| {
+            [&b"PPPPPPPP"[..], b"5050505050505050"]
+                .iter()
+                .any(|picture| file.windows(picture.len()).any(|bytes| bytes == *picture))
+        };
+        assert!(holds(&std::fs::read(&raw)?));
+        assert!(!holds(&project_file(&raw, None)?));
+        Ok(())
+    }
+
+    #[test]
+    fn test_develop_creates_nothing_from_a_project_with_mistakes() -> Result<(), Box<dyn Error>> {
+        let folder = TemporaryFolder::new()?;
+        let file = |name: &str| folder.path().join(name);
+        let (raw, path, output) = (file("a.raf"), file("a.cahun"), file("a.jpg"));
+        std::fs::write(&raw, test_files::raw::raf())?;
+        let whole = project_file(&raw, None)?;
+        let options = ExportOptions::default();
+        let refusal = |content: &[u8], preset| -> Result<String, Box<dyn Error>> {
+            std::fs::write(&path, content)?;
+            let error = develop(&path, preset, &output, &options).err();
+            assert!(std::fs::read(&path)? == content && !output.exists());
+            Ok(format!("{:?}", error.ok_or("accepted")?))
+        };
+        let message = refusal(&whole, Some(Path::new("any.toml")))?;
+        assert!(message.contains("a preset cannot be applied"), "{message}");
+        let message = refusal(&whole[..whole.len() - 1], None)?;
+        assert!(message.contains("not a Cahun project"), "{message}");
+        let mut changed = whole.clone();
+        let edit = b"stops = 0.0";
+        let at = changed.windows(edit.len()).position(|bytes| bytes == edit);
+        changed[at.ok_or("no edit")?] = b'x';
+        let message = refusal(&changed, None)?;
+        assert!(message.contains("\"edits.toml\""), "{message}");
         Ok(())
     }
 

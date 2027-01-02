@@ -110,6 +110,7 @@ The principles every crate and module follows are in [Design Principles](princip
 - [Projects](projects.md)
   - [Project file](projects.md#project-file)
   - [Project layout](projects.md#project-layout)
+  - [Project entries](projects.md#project-entries)
   - [Starting a project](projects.md#starting-a-project)
   - [Saving](projects.md#saving)
   - [Protecting the saved project](projects.md#protecting-the-saved-project)

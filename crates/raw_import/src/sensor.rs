@@ -4,9 +4,10 @@
 use std::ops::Range;
 
 use editor_core::color::CameraColors;
-use editor_core::metadata::{Name, Place, Value};
+use editor_core::metadata::{Place, Value};
 use editor_core::sensor::{
-    Calibration, Crop, FilterColor, FilterLayout, SensorValues, TILE, Turn, WhiteBalance,
+    AspectRatio, Calibration, Crop, FilterColor, FilterLayout, SensorValues, TILE, Turn,
+    WhiteBalance,
 };
 
 use crate::error::RawError;
@@ -92,6 +93,7 @@ pub fn read(
         // A full green pixel is white before the push, which then lifts it this far above.
         highlight_room: dynamic_range_push,
         turn,
+        aspect_ratio: fields.aspect_ratio(&crop)?,
     };
     Ok(SensorValues::new(values, width, crop, calibration)?)
 }
@@ -136,10 +138,7 @@ impl Fields<'_, '_> {
         self.reader
             .fields()
             .iter()
-            .find(|field| {
-                field.place == place
-                    && matches!(field.name, Name::Known(known) if Some(known) == name)
-            })
+            .find(|field| field.place == place && name.is_some() && field.name.as_deref() == name)
             .map(|field| &field.value)
             .ok_or_else(|| self.wrong(name))
     }
@@ -174,7 +173,7 @@ impl Fields<'_, '_> {
     /// The color filter layout. The file lists the pixels of the tile from last to first.
     fn layout(&self) -> Result<FilterLayout, RawError> {
         let name = tags::raf(0x0131);
-        let Value::Data { bytes, .. } = self.value(Place::RawFile, name)? else {
+        let Value::Data(bytes) = self.value(Place::RawFile, name)? else {
             return Err(self.wrong(name));
         };
         let colors: [FilterColor; TILE * TILE] = bytes
@@ -190,6 +189,22 @@ impl Fields<'_, '_> {
             .and_then(|colors| colors.try_into().ok())
             .ok_or_else(|| self.wrong(name))?;
         Ok(FilterLayout::new(tile(colors))?)
+    }
+
+    /// The aspect ratio set in the camera, or that of the whole image, `crop`, if none is recorded.
+    fn aspect_ratio(&self, crop: &Crop) -> Result<AspectRatio, RawError> {
+        const TAG: u16 = 0x0115;
+        let recorded = self.value(Place::RawFile, tags::raf(TAG)).is_ok();
+        let [height, width] = if recorded {
+            self.raw_file(TAG)?
+        } else {
+            let whole = [crop.height, crop.width].map(u32::try_from);
+            let [Ok(height), Ok(width)] = whole else {
+                return Err(self.damaged("its image is impossibly large"));
+            };
+            [height, width]
+        };
+        Ok(AspectRatio { width, height })
     }
 
     /// The dynamic range push, in stops. The file records it as a negative number.
@@ -240,6 +255,25 @@ mod tests {
         assert_eq!(calibration.dynamic_range_push, 1.72);
         assert_eq!(calibration.highlight_room, 1.72);
         assert_eq!(calibration.turn, Turn::None);
+        let (width, height) = (16, 9);
+        assert_eq!(calibration.aspect_ratio, AspectRatio { width, height });
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_sensor_values_checks_the_aspect_ratio() -> Result<(), Box<dyn Error>> {
+        let mut file = test_file::raf();
+        let field = [0x01, 0x15, 0, 4, 0, 9, 0, 16];
+        let at = file.windows(8).position(|bytes| bytes == field);
+        let at = at.ok_or("no aspect ratio")?;
+        file[at + 5] = 0;
+        let result = read_sensor_values(&file);
+        assert!(matches!(result, Err(RawError::Unusable(_))), "{result:?}");
+        // Now another field, so that there is none.
+        file[at + 1] = 0x16;
+        let calibration = *read_sensor_values(&file)?.calibration();
+        let (width, height) = (4, 3);
+        assert_eq!(calibration.aspect_ratio, AspectRatio { width, height });
         Ok(())
     }
 

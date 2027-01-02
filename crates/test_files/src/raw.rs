@@ -189,10 +189,11 @@ pub fn raf() -> Vec<u8> {
 
 /// A complete raw file with this preview.
 pub fn raf_with_preview(preview: &[u8]) -> Vec<u8> {
-    let mut fields = 6_u32.to_be_bytes().to_vec();
+    let mut fields = 7_u32.to_be_bytes().to_vec();
     fields.extend([0x01, 0x00, 0, 4, 0, 4, 0, 6]);
     fields.extend([0x01, 0x10, 0, 4, 0, 1, 0, 2]);
     fields.extend([0x01, 0x11, 0, 4, 0, 3, 0, 4]);
+    fields.extend([0x01, 0x15, 0, 4, 0, 9, 0, 16]);
     fields.extend([0x01, 0x31, 0, 36]);
     fields.extend(LAYOUT);
     fields.extend([0x96, 0x50, 0, 4, 0xff, 0x54, 0, 100]);

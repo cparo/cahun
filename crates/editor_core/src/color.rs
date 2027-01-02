@@ -46,6 +46,10 @@ const CONES_TO_SRGB: [[f32; 3]; 3] = [
 /// a strong blue out of range and cost it much of its chroma.
 const ROUNDING: f32 = 1e-5;
 
+/// The largest plausible number in the matrix from white-balanced camera colors to sRGB. Those of real cameras
+/// are about 2.
+const MAX_CAMERA_TO_SRGB: f64 = 1000.0;
+
 /// How one camera model's colors relate to standard ones.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraColors {
@@ -64,7 +68,7 @@ impl CameraColors {
     ///
     /// # Errors
     ///
-    /// When the matrix cannot be inverted.
+    /// When the matrix cannot be inverted, or is so close to it that no camera can have it.
     pub fn from_xyz_to_camera(xyz_to_camera: [[f64; 3]; 3]) -> Result<Self, SensorError> {
         let mut to_camera = multiply(&xyz_to_camera, &SRGB_TO_XYZ);
         for row in &mut to_camera {
@@ -73,12 +77,22 @@ impl CameraColors {
             *row = row.map(|number| number / sum);
         }
         let to_srgb = invert(&to_camera).ok_or(SensorError::BadColors)?;
+        // Written so that it also rejects NaN.
+        let plausible = -MAX_CAMERA_TO_SRGB..=MAX_CAMERA_TO_SRGB;
+        if !to_srgb.iter().flatten().all(|n| plausible.contains(n)) {
+            return Err(SensorError::BadColors);
+        }
         let camera_to_xyz = invert(&xyz_to_camera).ok_or(SensorError::BadColors)?;
         Ok(Self {
             to_srgb: to_srgb.map(|row| row.map(|number| number as f32)),
             xyz_to_camera,
             camera_to_xyz,
         })
+    }
+
+    /// The matrix these colors were made from.
+    pub fn xyz_to_camera(&self) -> [[f64; 3]; 3] {
+        self.xyz_to_camera
     }
 
     /// What the camera records of a light with this CIE XYZ, without white balance.
@@ -305,8 +319,16 @@ mod tests {
     }
 
     #[test]
-    fn test_from_xyz_to_camera_rejects_a_matrix_without_inverse() {
-        for matrix in [[[1.0; 3]; 3], [[0.0; 3]; 3], [[f64::NAN; 3]; 3]] {
+    fn test_from_xyz_to_camera_rejects_implausible_matrices() {
+        // It can be inverted, but the camera would hardly tell red from green.
+        let similar = [[1.0, 0.0, 0.0], [1.0, 1e-4, 1e-4], [0.0, 1.0, 0.0]];
+        for matrix in [
+            [[1.0; 3]; 3],
+            [[0.0; 3]; 3],
+            [[f64::NAN; 3]; 3],
+            [[f64::MAX; 3]; 3],
+            similar,
+        ] {
             let result = CameraColors::from_xyz_to_camera(matrix);
             assert_eq!(result, Err(SensorError::BadColors));
         }

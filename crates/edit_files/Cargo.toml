@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 editor_core = { path = "../editor_core" }
+# Young and little known, so an update is a decision (ADR-0080).
+rawzip = "=0.5.3"
 thiserror = "2"
 toml = { version = "1.2.3", default-features = false, features = ["parse", "std"] }
 
