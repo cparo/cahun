@@ -219,12 +219,32 @@ pub fn parse_state(contents: &[u8], layout: Layout) -> Result<State, PresetError
     }
 }
 
+/// Reads the state in a snapshot with these contents, which must have no mistakes. Its name and time are not checked, and
+/// neither is its size.
+pub fn parse_snapshot(contents: &[u8]) -> Result<State, PresetError> {
+    let (state, mistakes) = check_tables(contents, Layout::Project, &["name", "time"])?;
+    if mistakes.is_empty() {
+        Ok(state)
+    } else {
+        Err(PresetError::Mistakes(mistakes))
+    }
+}
+
 /// Reads the settings in a file with these contents, without those that are faulty, and lists the mistakes. An error
 /// if none of it can be used.
 fn check_state(contents: &[u8], layout: Layout) -> Result<(State, Vec<Mistake>), PresetError> {
     if contents.len() as u64 > MAX_FILE_BYTES {
         return Err(PresetError::TooLarge);
     }
+    check_tables(contents, layout, &[])
+}
+
+/// The same for contents of any size, which may also have these names outside all tables.
+fn check_tables(
+    contents: &[u8],
+    layout: Layout,
+    besides: &[&'static str],
+) -> Result<(State, Vec<Mistake>), PresetError> {
     let mut mistakes = Mistakes::new(contents);
     let text = match std::str::from_utf8(contents) {
         Ok(text) => text,
@@ -246,7 +266,7 @@ fn check_state(contents: &[u8], layout: Layout) -> Result<(State, Vec<Mistake>),
         add_toml_errors(&mut mistakes, &errors);
         return Err(PresetError::Mistakes(mistakes.into_sorted()));
     }
-    let state = read_file(&file, &mut mistakes, layout)?;
+    let state = read_file(&file, &mut mistakes, layout, besides)?;
     let mistakes = mistakes.into_sorted();
     match state {
         Some(state) => Ok((state, mistakes)),
@@ -275,13 +295,17 @@ pub fn add_toml_errors(mistakes: &mut Mistakes, errors: &[toml::de::Error]) {
     }
 }
 
-/// Reads the whole file, noting its mistakes. `None` if its layout is newer.
+/// Reads the whole file, noting its mistakes. `None` if its layout is newer. The names `besides` are no mistakes.
 fn read_file(
     file: &Spanned<DeTable<'_>>,
     mistakes: &mut Mistakes,
     layout: Layout,
+    besides: &[&'static str],
 ) -> Result<Option<State>, PresetError> {
     let mut table = Table::new(file.get_ref(), 0..0, "");
+    for name in besides {
+        table.get(name);
+    }
     let mut state = State::default();
     if layout == Layout::Preset && !read_format_version(&mut table, mistakes) {
         // The rest may mean something else there.

@@ -10,9 +10,10 @@ use crate::app::Message;
 use crate::controls::{controls, export_panel, panel};
 use crate::editing::Editing;
 use crate::photo_view::PhotoView;
+use crate::snapshot_view;
 use crate::state::{
     CommentsQuestion, Content, Error, Event, Failure, Menu, OpeningPanel, PresetQuestion, Question,
-    State,
+    SnapshotEvent, State,
 };
 use crate::strip_view;
 use crate::typing::ShortcutFilter;
@@ -74,10 +75,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let export = state.export_panel().map(export_panel);
     let preset = state.preset_question().map(preset_question);
     let comments = state.comments_question().map(comments_question);
+    let snapshots = state.snapshot_dialog().map(snapshot_view::view);
     let question = state.question().map(question);
     // The topmost gets the keys first. iced leaves out what has no size at all.
     let filter = shader(ShortcutFilter).width(1).height(1);
-    stack![window, menu, export, preset, comments, question, filter].into()
+    stack![
+        window, menu, export, preset, comments, snapshots, question, filter
+    ]
+    .into()
 }
 
 /// A button that sends this.
@@ -252,6 +257,25 @@ fn file_commands(state: &State) -> Element<'_, Message> {
         state
             .editing()
             .map(|_| command("Save", format!("{COMMAND}S"), Some(Event::Save))),
+        state.editing().map(|_| command(
+            "Save As…",
+            format!("{SHIFT}{COMMAND}S"),
+            state.can_save_as().then_some(Event::SaveAsAsked)
+        )),
+        state.editing().map(|_| command(
+            "Create Snapshot",
+            String::new(),
+            state
+                .can_take_snapshot()
+                .then_some(Event::Snapshot(SnapshotEvent::Asked))
+        )),
+        state.editing().map(|_| command(
+            "Restore Snapshot",
+            String::new(),
+            state
+                .can_use_snapshots()
+                .then_some(Event::Snapshot(SnapshotEvent::ListAsked))
+        )),
         state.editing().map(|_| command(
             "Apply Preset…",
             String::new(),
@@ -441,6 +465,11 @@ fn error(error: &Error) -> Element<'_, Message> {
         Failure::Exporting => format!("The photo was not exported as {}", error.file),
         Failure::UsingPreset => format!("The preset {} cannot be used", error.file),
         Failure::SavingPreset => format!("The preset {} was not saved", error.file),
+        Failure::SavingAs => format!("The project was not saved as {}", error.file),
+        Failure::TakingSnapshot => format!("No snapshot could be taken of {}", error.file),
+        Failure::RestoringSnapshot => {
+            format!("The snapshot “{}” cannot be restored", error.file)
+        }
         Failure::ShowingPresets => "The presets folder cannot be shown".to_owned(),
     };
     let title = text(title).size(18);

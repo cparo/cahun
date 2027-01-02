@@ -3,14 +3,6 @@
 use super::presets::with_project;
 use super::*;
 
-/// The place `name`, where nothing is yet.
-fn place(name: &str) -> ChosenPlace {
-    ChosenPlace {
-        path: name.into(),
-        replaces: None,
-    }
-}
-
 /// The preset that this action must save.
 fn saving(action: Option<Action>) -> Result<NewPreset, String> {
     match action {

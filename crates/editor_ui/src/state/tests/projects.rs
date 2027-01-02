@@ -4,7 +4,7 @@ use super::*;
 use crate::editing::tests::framing;
 
 /// Lets the exposure go at this number of steps, and gives the work that follows.
-fn adjust(state: &mut State, steps: f32) -> Vec<Action> {
+pub(super) fn adjust(state: &mut State, steps: f32) -> Vec<Action> {
     assert!(
         state
             .handle(Event::NumberMoved(Number::Exposure, steps))
@@ -15,7 +15,7 @@ fn adjust(state: &mut State, steps: f32) -> Vec<Action> {
 }
 
 /// The save among these actions. There must be at most one.
-fn save_in(actions: Vec<Action>) -> Option<Save> {
+pub(super) fn save_in(actions: Vec<Action>) -> Option<Save> {
     let mut saves = actions.into_iter().filter_map(|action| match action {
         Action::Save(_, save) => Some(save),
         _ => None,
@@ -26,7 +26,7 @@ fn save_in(actions: Vec<Action>) -> Option<Save> {
 }
 
 /// The exposure in this state, in steps.
-fn steps(state: &PhotoState) -> Option<f32> {
+pub(super) fn steps(state: &PhotoState) -> Option<f32> {
     let editing = Editing::new(
         Arc::new(NoProject("")),
         state.clone(),
@@ -38,7 +38,7 @@ fn steps(state: &PhotoState) -> Option<f32> {
 }
 
 /// A window with the project `a.cahun` open and developed.
-fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
+pub(super) fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
     let mut state = State::new();
     state.handle(Event::Room(300.0, 300.0));
     let id = open(&mut state, "a.cahun")?;
@@ -52,7 +52,7 @@ fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
 }
 
 /// The same with a change whose save failed because of this.
-fn with_failed_save(problem: SaveError) -> Result<(State, PhotoId), Box<dyn StdError>> {
+pub(super) fn with_failed_save(problem: SaveError) -> Result<(State, PhotoId), Box<dyn StdError>> {
     let (mut state, id) = with_project()?;
     save_in(adjust(&mut state, 1.0)).ok_or("no save")?;
     assert!(state.handle(Event::Saved(id, Err(problem))).is_none());
@@ -60,7 +60,7 @@ fn with_failed_save(problem: SaveError) -> Result<(State, PhotoId), Box<dyn StdE
     Ok((state, id))
 }
 
-fn no_room() -> SaveError {
+pub(super) fn no_room() -> SaveError {
     SaveError::Failed("there is no room".to_owned())
 }
 
@@ -123,9 +123,9 @@ fn test_start_asks_for_a_place_if_the_folder_takes_no_project() -> Result<(), Bo
     assert!(state.handle(Event::PlaceChosen(id, None)).is_none());
     state.handle(Event::StartProject);
     state.handle(Event::Started(id, refused()));
-    let action = state.handle(Event::PlaceChosen(id, Some("b.cahun".into())));
+    let action = state.handle(Event::PlaceChosen(id, Some(place("b.cahun"))));
     assert!(
-        matches!(&action, Some(Action::Start(_, _, _, Some(place))) if place == Path::new("b.cahun")),
+        matches!(&action, Some(Action::Start(_, _, _, Some(chosen))) if *chosen == place("b.cahun")),
         "{action:?}"
     );
     state.handle(Event::Started(id, Err(StartError::Other("damaged".into()))));
@@ -357,10 +357,10 @@ fn test_saving_elsewhere_goes_on_with_leaving() -> Result<(), Box<dyn StdError>>
     assert!(state.handle(Event::PlaceChosen(id, None)).is_none());
     assert!(state.question().is_some());
     state.handle(Event::SaveElsewhere);
-    let next = state.handle(Event::PlaceChosen(id, Some("b.cahun".into())));
+    let next = state.handle(Event::PlaceChosen(id, Some(place("b.cahun"))));
     assert!(next.is_none() && state.question().is_none());
     let save = save_in(due(&mut state)).ok_or("no save")?;
-    assert_eq!(save.place, Some("b.cahun".into()));
+    assert_eq!(save.place, Some(place("b.cahun")));
     let project = Arc::new(NoProject("b.cahun"));
     let next = state.handle(Event::Saved(id, Ok(Some(project))));
     assert!(matches!(next, Some(Action::Quit)));

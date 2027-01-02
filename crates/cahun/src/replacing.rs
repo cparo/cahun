@@ -1,4 +1,4 @@
-//! Which file an export or a preset may replace, and which never.
+//! Which file an export, a preset or a project may replace, and which never.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +16,7 @@ struct OpenFile {
     id: Option<(u64, u64)>,
 }
 
-/// The files that no export and no preset may replace.
+/// The files that nothing may replace.
 #[derive(Debug, Clone, Default)]
 pub struct OpenFiles(Vec<Arc<OpenFile>>);
 
@@ -66,6 +66,21 @@ pub fn seen(path: &Path) -> Option<SeenFile> {
         length: found.len(),
         modified: found.modified().ok(),
     })
+}
+
+/// Whether the user's choice `place` is the file that they know as `own`: the same name in the same folder, or else the
+/// file that `own` is a link to. Another link to it, or another name of it, is another place.
+pub fn is_own_file(place: &Path, own: &Path) -> bool {
+    let entry = |path: &Path| {
+        let folder = std::path::absolute(path).ok()?;
+        let folder = std::fs::canonicalize(folder.parent()?).ok()?;
+        Some(folder.join(path.file_name()?))
+    };
+    let is_link = |path| std::fs::symlink_metadata(path).is_ok_and(|found| found.is_symlink());
+    // The system knows when two names differ only in how they are written.
+    let real = |path| std::fs::canonicalize(path).ok();
+    entry(place).is_some_and(|place| entry(own) == Some(place))
+        || !is_link(place) && real(place).is_some_and(|place| real(own) == Some(place))
 }
 
 /// The same place with this ending, given without its dot, added to the name. The user has not agreed to replace a file

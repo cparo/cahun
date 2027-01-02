@@ -1,22 +1,24 @@
 //! Cahun, an old-school photo editor. One program serves both uses: editing in a window, and
 //! applying a preset to a file from the command line.
 //!
-//! So far its window can show a raw file with a preset, start a project for it, edit that, export it and save a
-//! preset made from it. The command line can turn a
+//! So far its window can show a raw file with a preset, start a project for it, edit that, take snapshots of it, export it
+//! and save a preset made from it. The command line can turn a
 //! raw file, with or without a preset, or a project into an image, and show a raw file's metadata. Modules:
 //!
 //! - `arguments`: what the command line asks for.
+//! - `clock`: what time it is where the user is.
 //! - `develop`: turning a raw file or a project into an image file.
 //! - `export`: exporting from the window.
 //! - `metadata_text`: metadata as text for a person to read.
 //! - `platform`: connecting the window to the system it runs on.
 //! - `presets`: the presets and settings that the window uses, and where they are.
-//! - `replacing`: which files an export or a preset may replace.
+//! - `replacing`: which files an export, a preset or a project may replace.
 //! - `window`: opening the window, with the files and dialogs that it needs.
 
 #![forbid(unsafe_code)]
 
 mod arguments;
+mod clock;
 mod develop;
 mod export;
 mod metadata_text;

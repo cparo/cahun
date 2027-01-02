@@ -11,6 +11,7 @@ use iced::{Element, Size, Subscription, Task, Theme, window};
 
 use crate::error::WindowError;
 use crate::files::Files;
+use crate::snapshot_view;
 use crate::state::{Action, Event, State};
 use crate::strip_view;
 use crate::system::{Request, Requests, System};
@@ -144,6 +145,12 @@ impl App {
                 Task::perform(self.files.choose_export(&photo, format), chosen)
             }
             Action::Export(id, photo, export) => work::export(id, photo, export),
+            Action::TellTime(id) => work::local_time(id, &self.files),
+            Action::TypeSnapshotName => return snapshot_view::type_name(),
+            Action::ScrollSnapshots(place) => return snapshot_view::scroll_to(place),
+            Action::ReadSnapshot(id, project, wanted) => {
+                work::read_snapshot(id, project, wanted, &self.files)
+            }
             Action::ScrollStrip(place) => return strip_view::scroll_to(place),
             Action::Quit => return iced::exit(),
             Action::AnswerQuit(may_quit) => {
@@ -213,6 +220,9 @@ fn shortcut(event: &keyboard::Event) -> Option<Event> {
         return Some(Event::Escaped);
     }
     let sign = key.to_latin(*physical_key)?;
+    if sign == 's' && *modifiers == Modifiers::COMMAND | Modifiers::SHIFT {
+        return Some(Event::SaveAsAsked);
+    }
     // On many keyboards, plus needs Shift. Without it, the key gives an equals sign.
     let is_shifted_plus = sign == '+' && *modifiers == Modifiers::COMMAND | Modifiers::SHIFT;
     if *modifiers != Modifiers::COMMAND && !is_shifted_plus {
@@ -298,6 +308,11 @@ mod tests {
             letter("e", Code::KeyE, command),
             Some(Event::ExportAsked)
         ));
+        assert!(matches!(
+            letter("s", Code::KeyS, command | Modifiers::SHIFT),
+            Some(Event::SaveAsAsked)
+        ));
+        assert!(letter("s", Code::KeyS, Modifiers::SHIFT).is_none());
         // The same key with a Cyrillic layout.
         assert!(matches!(
             letter("щ", Code::KeyO, command),

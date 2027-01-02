@@ -9,11 +9,12 @@ use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::export::ExportSettings;
 use editor_core::frame::Framing;
 use editor_core::hot_pixels::HotPixelFix;
+use editor_core::snapshot::{LocalTime, Snapshots};
 use editor_core::state::{State, Step};
 use editor_core::white_balance::{ChosenLight, Light};
 
 use crate::curve_pointer::Hold;
-use crate::files::{Project, SaveError};
+use crate::files::{ChosenPlace, Project, SaveError};
 use crate::history::History;
 use crate::numbers::{Number, Shown};
 use crate::strip::Drag;
@@ -63,11 +64,13 @@ pub struct Editing {
     is_moving: bool,
     /// The state after the last adjustment that was finished, which is what is saved.
     finished: State,
+    /// The project's snapshots. Changes to them are no steps to undo.
+    snapshots: Snapshots,
     /// What the user has typed into a field and not entered yet.
     typed: Option<(Field, String)>,
     /// Whether that was entered and is not allowed.
     is_typed_wrong: bool,
-    /// Whether the finished state is neither in the file nor on its way there.
+    /// Whether the finished state or the snapshots are neither in the file nor on its way there.
     is_unsaved: bool,
     /// Whether to start a save as soon as none is running.
     is_due: bool,
@@ -75,7 +78,9 @@ pub struct Editing {
     /// Whether the user agreed that the next save replaces what somebody else did to the file.
     may_replace: bool,
     /// The file that the next save goes to, if the user chose another.
-    place: Option<PathBuf>,
+    place: Option<ChosenPlace>,
+    /// The save that is running, if it goes to another file although nothing was wrong with this one.
+    copying: Option<Copying>,
     /// Why the last save failed, until one succeeds.
     problem: Option<SaveError>,
     /// Whether the user is to say what to do about that.
@@ -89,6 +94,15 @@ pub struct Picker {
     pub problem: Option<PickError>,
 }
 
+/// A save that goes to another file although nothing is wrong with the project's own.
+#[derive(Debug)]
+struct Copying {
+    /// Where it goes.
+    place: PathBuf,
+    /// Whether the project's own file did not have everything when it began.
+    was_unsaved: bool,
+}
+
 /// What a save needs.
 #[derive(Debug, Clone)]
 pub struct Save {
@@ -96,10 +110,12 @@ pub struct Save {
     pub project: Arc<dyn Project>,
     /// The state to save it with.
     pub state: State,
+    /// The snapshots to save with it.
+    pub snapshots: Snapshots,
     /// Whether to go on even if somebody else has changed or removed the file.
     pub may_replace: bool,
     /// Another file to save it in, if the user chose one.
-    pub place: Option<PathBuf>,
+    pub place: Option<ChosenPlace>,
 }
 
 impl Editing {
@@ -126,6 +142,7 @@ impl Editing {
             project,
             finished: state.clone(),
             state,
+            snapshots: Snapshots::default(),
             is_moving: false,
             typed: None,
             is_typed_wrong: false,
@@ -134,9 +151,15 @@ impl Editing {
             is_saving: false,
             may_replace: false,
             place: None,
+            copying: None,
             problem: None,
             is_asking: false,
         }
+    }
+
+    /// The same project, which has these snapshots in its file.
+    pub fn with_snapshots(self, snapshots: Snapshots) -> Self {
+        Self { snapshots, ..self }
     }
 
     /// The project.
@@ -568,6 +591,54 @@ impl Editing {
         self.straightening = Straightening::default();
     }
 
+    /// Gives the photo this state, which a snapshot kept. All of it is one step that can be undone, but for the export settings.
+    pub fn restore(&mut self, kept: &State) {
+        self.settle();
+        self.set_export(kept.export);
+        let before = self.selected;
+        self.state = kept.clone();
+        self.go_to(Step::first(kept));
+        // Comparing them first would take a zero for the same as a negative zero.
+        let from = self.finished.clone();
+        self.history.add(from, before, self.selected);
+        self.finished_changed();
+        // They were about what is gone now, as after a preset.
+        self.point = None;
+        self.picker = None;
+        self.straightening = Straightening::default();
+    }
+
+    /// The project's snapshots.
+    pub fn snapshots(&self) -> &Snapshots {
+        &self.snapshots
+    }
+
+    /// Keeps the finished state in a snapshot with this name and time, unless there is no room for another.
+    pub fn take_snapshot(&mut self, name: &str, time: LocalTime) {
+        self.snapshots.add(name, time, self.finished.clone());
+        self.snapshots_changed();
+    }
+
+    /// Gives the snapshot with this number another name.
+    pub fn rename_snapshot(&mut self, number: u16, name: &str) {
+        if self.snapshots.rename(number, name) {
+            self.snapshots_changed();
+        }
+    }
+
+    /// Deletes the snapshot with this number.
+    pub fn delete_snapshot(&mut self, number: u16) {
+        if self.snapshots.delete(number) {
+            self.snapshots_changed();
+        }
+    }
+
+    /// They are to be saved like an adjustment.
+    fn snapshots_changed(&mut self) {
+        self.is_unsaved = true;
+        self.is_due = true;
+    }
+
     /// Exports the photo with these settings from now on. They are saved like an adjustment, but are no step to undo.
     pub fn set_export(&mut self, settings: ExportSettings) {
         if self.finished.export != settings {
@@ -590,19 +661,37 @@ impl Editing {
         }
         self.is_due = false;
         self.is_saving = true;
-        self.is_unsaved = false;
+        let was_unsaved = std::mem::replace(&mut self.is_unsaved, false);
+        let place = self.place.as_ref().filter(|_| self.problem.is_none());
+        self.copying = place.map(|place| Copying {
+            place: place.path.clone(),
+            was_unsaved,
+        });
         Some(Save {
             project: Arc::clone(&self.project),
             state: self.finished.clone(),
+            snapshots: self.snapshots.clone(),
             may_replace: std::mem::take(&mut self.may_replace),
             place: self.place.take(),
         })
     }
 
     /// The save that [`next_save`](Self::next_save) gave has ended. If it went to another file, `result` holds the
-    /// project there, which takes the place of this one.
-    pub fn saved(&mut self, result: Result<Option<Arc<dyn Project>>, SaveError>) {
+    /// project there, which takes the place of this one. If it only failed to make a copy, the user goes on in this one, and
+    /// nothing is wrong with it. Then this gives the place of the copy, and why there is none.
+    pub fn saved(
+        &mut self,
+        result: Result<Option<Arc<dyn Project>>, SaveError>,
+    ) -> Option<(PathBuf, String)> {
         self.is_saving = false;
+        let result = match (result, self.copying.take()) {
+            (Err(SaveError::Failed(problem)), Some(copying)) => {
+                self.is_unsaved |= copying.was_unsaved;
+                self.is_due |= copying.was_unsaved;
+                return Some((copying.place, problem));
+            }
+            (result, _) => result,
+        };
         let result = result.map(|project| {
             if let Some(project) = project {
                 self.project = project;
@@ -612,6 +701,7 @@ impl Editing {
         self.is_asking = matches!(result, Err(SaveError::Changed | SaveError::Gone));
         self.is_unsaved |= result.is_err();
         self.problem = result.err();
+        None
     }
 
     /// Whether a save is running or about to start.
@@ -651,7 +741,7 @@ impl Editing {
     }
 
     /// Saves in this other file as soon as possible, and goes on in it.
-    pub fn save_at(&mut self, place: PathBuf) {
+    pub fn save_at(&mut self, place: ChosenPlace) {
         self.place = Some(place);
         self.is_due = true;
     }
@@ -678,7 +768,9 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::curve_pointer::place;
-    use crate::files::{Export, NewPreset, OpenPhoto, PresetSaveError};
+    use crate::files::{
+        Export, NewPreset, OpenPhoto, PresetSaveError, ReadSnapshot, WantedSnapshot,
+    };
 
     /// A project that is never really saved.
     #[derive(Debug)]
@@ -695,15 +787,25 @@ pub(crate) mod tests {
             self.0.into()
         }
 
-        fn save(&self, _state: &State, _may_replace: bool) -> Result<(), SaveError> {
+        fn save(
+            &self,
+            _state: &State,
+            _snapshots: &Snapshots,
+            _may_replace: bool,
+        ) -> Result<(), SaveError> {
             Ok(())
         }
 
         fn save_elsewhere(
             &self,
-            _place: &Path,
+            _place: &ChosenPlace,
             _state: &State,
-        ) -> Result<Arc<dyn Project>, String> {
+            _snapshots: &Snapshots,
+        ) -> Result<Option<Arc<dyn Project>>, SaveError> {
+            Err(SaveError::Failed("not here".to_owned()))
+        }
+
+        fn read_snapshot(&self, _wanted: &WantedSnapshot) -> Result<ReadSnapshot, String> {
             Err("not here".to_owned())
         }
 
@@ -1080,11 +1182,15 @@ pub(crate) mod tests {
         editing.finish();
         assert!(editing.next_save().is_some_and(|save| save.place.is_none()));
         // Chosen while another save runs, it is not forgotten.
-        editing.save_at("b.cahun".into());
+        let other = ChosenPlace {
+            path: "b.cahun".into(),
+            replaces: None,
+        };
+        editing.save_at(other.clone());
         assert!(editing.next_save().is_none());
         editing.saved(Err(SaveError::Failed("no room".to_owned())));
         let place = editing.next_save().and_then(|save| save.place);
-        assert_eq!(place, Some("b.cahun".into()));
+        assert_eq!(place, Some(other));
         editing.saved(Ok(Some(Arc::new(NoProject("b.cahun")))));
         assert_eq!(editing.project().path(), Path::new("b.cahun"));
         assert!(editing.problem().is_none() && !editing.is_unsaved());

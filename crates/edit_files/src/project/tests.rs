@@ -15,17 +15,14 @@ const SNAPSHOT: &str = "# kept\nname = \"caf\u{e9}\"\ntime = 2027-01-02T03:04:05
     [sensor_stage]\nmagic = 3 # from a newer Cahun\n\n[[edit]]\ntype = \"bloom\"\n";
 
 pub fn project() -> Result<Project, Box<dyn Error>> {
-    let snapshot = |number, content: &str| Snapshot {
-        number,
-        content: content.to_owned(),
-    };
+    let snapshots = vec![
+        take_snapshot(1, SNAPSHOT.to_owned())?,
+        take_snapshot(7, "name=''\ntime=2026-01-01 00:00:00Z".to_owned())?,
+    ];
     Ok(Project {
         sensor: description::tests::sensor(&description::tests::example()?)?.into(),
         metadata: metadata::tests::example(),
-        snapshots: vec![
-            snapshot(1, SNAPSHOT),
-            snapshot(7, "name=''\ntime=2026-01-01 00:00:00Z"),
-        ],
+        snapshots: Snapshots::new(snapshots).ok_or("out of order")?,
         state: state::tests::changed()?,
     })
 }
@@ -467,6 +464,16 @@ fn test_read_checks_only_the_name_and_time_of_a_snapshot() -> Result<(), Box<dyn
             "\"2027-01-02T03:04:05Z\"",
             "its time",
         ),
+        // No such day, hour or offset.
+        ("2027-01-02T", "2027-02-30T", "not valid TOML"),
+        ("T03:04", "T24:04", "not valid TOML"),
+        ("+13:45", "+99:45", "not valid TOML"),
+        ("time = 2027", "time = 12027", "not valid TOML"),
+        (
+            "time = ",
+            "name = 'twice'\ntime = ",
+            "snapshots/0001.toml: this is not valid TOML",
+        ),
     ] {
         assert_damaged(&change(from, to)?, problem)?;
     }
@@ -485,12 +492,15 @@ fn test_write_project_writes_nothing_that_could_not_be_read() -> Result<(), Box<
     let (mut edits, mut fields, mut snapshots) = (project()?, project()?, project()?);
     edits.state.chain.edits = vec![exposure.clone(); MAX_EDITS + 1];
     fields.metadata.fields.push(field);
-    let many = Snapshot {
-        number: 2,
-        content: format!("{SNAPSHOT}{}", "\n".repeat(1_000_000)),
-    };
-    snapshots.snapshots = vec![many; 10];
-    for project in [&edits, &fields, &snapshots] {
+    let many = format!("{SNAPSHOT}{}", "\n".repeat(1_000_000));
+    let ten = (8..18).map(|number| take_snapshot(number, many.clone()));
+    let ten = Snapshots::new(ten.collect::<Result<_, _>>()?);
+    snapshots.snapshots = ten.ok_or("out of order")?;
+    // A name can make a single one too large.
+    let mut long_name = project()?;
+    let name = "n".repeat(snapshot::MAX_BYTES as usize);
+    assert!(long_name.snapshots.rename(7, &name));
+    for project in [&edits, &fields, &snapshots, &long_name] {
         let mut file = Vec::new();
         let result = write_project(project, &mut file);
         assert!(matches!(result, Err(ProjectError::TooMuch(_))));
@@ -498,12 +508,12 @@ fn test_write_project_writes_nothing_that_could_not_be_read() -> Result<(), Box<
     }
     let mut parts = parts(&project()?)?;
     for number in 8..18 {
-        let content = snapshots.snapshots[0].content.clone().into_bytes();
+        let content = many.clone().into_bytes();
         let at = parts.len() - 1;
         parts.insert(at, (EntryName::Snapshot(number).path(), content));
     }
     let error = refusal(&zip(&parts)?)?;
-    assert!(matches!(error, ProjectError::TooMuch(TOO_MANY_SNAPSHOTS)));
+    assert!(matches!(error, ProjectError::TooMuch(snapshot::TOO_MANY)));
     edits.state.chain.edits.pop();
     assert_eq!(read_bytes(&write(&edits)?)?.state, edits.state);
     Ok(())

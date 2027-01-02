@@ -5,22 +5,25 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
-use edit_files::{ProjectError, SavedProject};
+use edit_files::{Existing, ProjectError, SavedProject};
 use editor_core::export::ExportFormat;
 use editor_core::metadata::Metadata;
 use editor_core::sensor::SensorValues;
+use editor_core::snapshot::{LocalTime, Snapshots};
 use editor_core::state::State;
 use editor_ui::{
-    CheckedPreset, Choice, Export, Files, NewPreset, OpenPhoto, Opened, PlaceChoice, PresetList,
-    PresetProblem, PresetSaveError, Project, RawPhoto, SaveError, Source, StartError,
+    CheckedPreset, Choice, ChosenPlace, Export, Files, NewPreset, OpenPhoto, Opened, PlaceChoice,
+    PresetList, PresetProblem, PresetSaveError, Project, RawPhoto, ReadSnapshot, SaveError, Source,
+    StartError, WantedSnapshot,
 };
 use rfd::AsyncFileDialog;
 
+use crate::clock;
 use crate::develop::is_project;
 use crate::export;
 use crate::platform::{self, Platform};
 use crate::presets::{self, PresetFiles};
-use crate::replacing::{self, OpenFiles};
+use crate::replacing::{self, OpenFiles, is_own_file, seen, with_ending};
 
 /// Shows the window until the user closes it, with the photo in the file `photo` if there is one.
 pub fn open(photo: Option<PathBuf>) -> Result<()> {
@@ -45,11 +48,15 @@ impl Files for SystemFiles {
         Box::pin(async move { chosen.await.map(|file| file.path().to_owned()) })
     }
 
-    fn choose_place(&self, suggested: &Path) -> Choice {
+    fn choose_place(&self, suggested: &Path) -> PlaceChoice {
         let chosen = save_dialog(suggested)
             .add_filter("Cahun projects", &[PROJECT_EXTENSION])
             .save_file();
-        Box::pin(async move { chosen.await.map(|file| file.path().to_owned()) })
+        Box::pin(async move {
+            chosen
+                .await
+                .map(|file| replacing::chosen(file.path().to_owned()))
+        })
     }
 
     fn choose_export(&self, photo: &Path, format: ExportFormat) -> PlaceChoice {
@@ -71,6 +78,7 @@ impl Files for SystemFiles {
                 sensor: Arc::clone(&project.project().sensor),
                 source: Source::Project {
                     state: project.project().state.clone(),
+                    snapshots: project.project().snapshots.clone(),
                     project: Arc::new(OpenProject::new(project, &OpenFiles::default())),
                 },
             });
@@ -135,6 +143,10 @@ impl Files for SystemFiles {
     fn show_presets_folder(&self) -> Result<(), String> {
         self.presets.show_folder(platform::show_folder)
     }
+
+    fn local_time(&self) -> LocalTime {
+        clock::local_time()
+    }
 }
 
 /// The system's dialog for where to save a file, which offers the place `suggested` first.
@@ -158,22 +170,34 @@ pub fn words(error: impl std::error::Error + Send + Sync + 'static) -> String {
     format!("{:#}", anyhow::Error::from(error))
 }
 
-/// Where to save a project for which the user chose `place`, and whether it may replace a file there. They agreed
-/// to that only for the exact name, and never for a file that is no project, such as the raw file.
-fn project_place(place: &Path) -> (PathBuf, bool) {
-    if is_project(place) {
-        return (place.to_owned(), true);
+/// Saves a project at this place with `save`, which is told where, and what it may replace there. That is only a file that
+/// the user agreed to replace, and that is called a project. `open` are files that it must not replace.
+fn save_at(
+    place: &ChosenPlace,
+    open: &OpenFiles,
+    save: impl FnOnce(&Path, Existing<'_>) -> Result<SavedProject, ProjectError>,
+) -> Result<SavedProject, String> {
+    let place = if is_project(&place.path) {
+        place.clone()
+    } else {
+        with_ending(place, PROJECT_EXTENSION)
+    };
+    let path = &place.path;
+    if open.contain(path) {
+        return Err("it is the raw file of the photo, which Cahun never changes".to_owned());
     }
-    let mut name = place.as_os_str().to_owned();
-    name.push(".");
-    name.push(PROJECT_EXTENSION);
-    (name.into(), false)
+    let is_right = || seen(path) == place.replaces && !open.contain(path);
+    let existing = match place.replaces {
+        Some(_) => Existing::ReplaceIf(&is_right),
+        None => Existing::Keep,
+    };
+    save(path, existing).map_err(words)
 }
 
 /// What was read from a raw file. The file itself is not needed any more.
 struct RawFile {
     path: PathBuf,
-    /// The same file, which an export must not replace.
+    /// The same file, which must not be replaced.
     files: OpenFiles,
     sensor: Arc<SensorValues>,
     /// What the raw file says about the photo, or why that could not be read.
@@ -198,28 +222,31 @@ impl RawPhoto for RawFile {
     fn start_project(
         &self,
         state: &State,
-        place: Option<&Path>,
+        place: Option<&ChosenPlace>,
     ) -> Result<Arc<dyn Project>, StartError> {
         let project = edit_files::Project {
             sensor: Arc::clone(&self.sensor),
             metadata: self.metadata.clone().map_err(StartError::Other)?,
-            snapshots: Vec::new(),
+            snapshots: Snapshots::default(),
             state: state.clone(),
         };
-        let result = match place {
+        let project = match place {
             Some(place) => {
-                let (place, may_replace) = project_place(place);
-                SavedProject::create_at(&place, project, may_replace)
+                let create = |path: &Path, existing: Existing<'_>| {
+                    SavedProject::create_at(path, project, existing)
+                };
+                // Another place helps in most cases.
+                save_at(place, &self.files, create).map_err(StartError::Place)?
             }
-            None => SavedProject::create_beside(&self.path, project),
+            None => {
+                let project = SavedProject::create_beside(&self.path, project);
+                project.map_err(|error| match error {
+                    ProjectError::Write(_) => StartError::Place(words(error)),
+                    error => StartError::Other(words(error)),
+                })?
+            }
         };
-        match result {
-            Ok(project) => Ok(Arc::new(OpenProject::new(project, &self.files))),
-            Err(error @ (ProjectError::Write(_) | ProjectError::AlreadyExists)) => {
-                Err(StartError::Place(words(error)))
-            }
-            Err(error) => Err(StartError::Other(words(error))),
-        }
+        Ok(Arc::new(OpenProject::new(project, &self.files)))
     }
 }
 
@@ -230,6 +257,8 @@ struct OpenProject {
     path: PathBuf,
     /// The raw file that it was started from, if that was in this window.
     origin: OpenFiles,
+    /// The same as in `saved`, which is not at hand during a save.
+    sensor: Arc<SensorValues>,
     saved: Mutex<SavedProject>,
 }
 
@@ -238,6 +267,7 @@ impl OpenProject {
         Self {
             path: project.path().to_owned(),
             origin: origin.clone(),
+            sensor: Arc::clone(&project.project().sensor),
             saved: Mutex::new(project),
         }
     }
@@ -254,9 +284,14 @@ impl Project for OpenProject {
         self.path.clone()
     }
 
-    fn save(&self, state: &State, may_replace: bool) -> Result<(), SaveError> {
+    fn save(
+        &self,
+        state: &State,
+        snapshots: &Snapshots,
+        may_replace: bool,
+    ) -> Result<(), SaveError> {
         let mut project = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
-        let result = project.save(state, may_replace);
+        let result = project.save(state, snapshots, may_replace);
         result.map_err(|error| match error {
             edit_files::SaveError::Changed => SaveError::Changed,
             edit_files::SaveError::Gone => SaveError::Gone,
@@ -264,12 +299,44 @@ impl Project for OpenProject {
         })
     }
 
-    fn save_elsewhere(&self, place: &Path, state: &State) -> Result<Arc<dyn Project>, String> {
+    fn save_elsewhere(
+        &self,
+        place: &ChosenPlace,
+        state: &State,
+        snapshots: &Snapshots,
+    ) -> Result<Option<Arc<dyn Project>>, SaveError> {
+        if is_own_file(&place.path, &self.path) {
+            return self.save(state, snapshots, false).map(|()| None);
+        }
         let project = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
-        let (place, may_replace) = project_place(place);
-        let project = project.save_elsewhere(&place, state, may_replace);
-        let project = project.map_err(words)?;
-        Ok(Arc::new(OpenProject::new(project, &self.origin)))
+        let save = |path: &Path, existing: Existing<'_>| {
+            project.save_elsewhere(path, state, snapshots, existing)
+        };
+        let project = save_at(place, &self.origin, save).map_err(SaveError::Failed)?;
+        Ok(Some(Arc::new(OpenProject::new(project, &self.origin))))
+    }
+
+    fn read_snapshot(&self, wanted: &WantedSnapshot) -> Result<ReadSnapshot, String> {
+        let WantedSnapshot {
+            snapshot,
+            current,
+            snapshots,
+        } = wanted;
+        let layout = &self.sensor.calibration().layout;
+        let state = edit_files::read_snapshot(snapshot, layout).map_err(|error| match error {
+            ProjectError::Mistakes(mistakes) => {
+                let lines = presets::listed(&mistakes).join("\n");
+                format!("this Cahun cannot use its edits or settings\n{lines}")
+            }
+            error => words(error),
+        })?;
+        let is_kept = |snapshots: &[_]| edit_files::is_kept(current, snapshots, layout);
+        let is_current = is_kept(std::slice::from_ref(snapshot));
+        Ok(ReadSnapshot {
+            state,
+            is_current,
+            is_current_kept: is_current || is_kept(snapshots.all()),
+        })
     }
 
     fn save_preset(&self, preset: &NewPreset) -> Result<(), PresetSaveError> {
@@ -282,9 +349,12 @@ mod tests {
     use std::error::Error;
 
     use editor_core::compose::{Guide, Spiral};
-    use test_files::folder::TemporaryFolder;
+    use editor_core::develop::{Demosaicing, SensorStage};
+    use editor_core::snapshot::{Kept, KeptText, Snapshot};
+    use test_files::folder::{TemporaryFolder, link};
 
     use super::*;
+    use crate::replacing::chosen;
 
     /// Reads a file with this name and content for the window, and checks that the file does not change.
     fn read(
@@ -373,9 +443,290 @@ mod tests {
 
     fn open_project(path: &Path) -> Result<(Arc<dyn Project>, State), Box<dyn Error>> {
         match SystemFiles::default().read_photo(path)?.source {
-            Source::Project { project, state } => Ok((project, state)),
+            Source::Project { project, state, .. } => Ok((project, state)),
             Source::Raw { .. } => Err("not a project".into()),
         }
+    }
+
+    /// Saves the project at this place, and gives the one there, or else `None`.
+    fn save_as(
+        project: &Arc<dyn Project>,
+        place: &ChosenPlace,
+        state: &State,
+        snapshots: &Snapshots,
+    ) -> Result<Option<Arc<dyn Project>>, String> {
+        let saved = project.save_elsewhere(place, state, snapshots);
+        saved.map_err(|error| format!("{error:?}"))
+    }
+
+    /// A folder with a raw file and its project, which has one snapshot, and the places of both.
+    fn with_project() -> Result<(TemporaryFolder, PathBuf, PathBuf), Box<dyn Error>> {
+        let (folder, raw) = with_raw()?;
+        let project = open_raw(&raw)?.0.start_project(&State::default(), None);
+        let project = project.map_err(|error| format!("{error:?}"))?;
+        let saved = project.save(&State::default(), &snapshots(), false);
+        saved.map_err(|error| format!("{error:?}"))?;
+        Ok((folder, raw, project.path()))
+    }
+
+    /// A new state for the made-up raw file, as it is once it was saved.
+    fn starting(highlight_room: f32) -> State {
+        State {
+            sensor_stage: SensorStage {
+                demosaicing: Some(Demosaicing::Markesteijn1),
+                ..SensorStage::default()
+            },
+            ..State::starting(highlight_room)
+        }
+    }
+
+    /// One snapshot, with a made-up time.
+    fn snapshots() -> Snapshots {
+        let time = LocalTime {
+            year: 2027,
+            month: 1,
+            day: 2,
+            offset: -210,
+            ..LocalTime::default()
+        };
+        let mut snapshots = Snapshots::default();
+        snapshots.add("soft", time, starting(0.72));
+        snapshots
+    }
+
+    /// The names in this folder.
+    fn names(folder: &TemporaryFolder) -> std::io::Result<Vec<String>> {
+        let entries = std::fs::read_dir(folder.path())?;
+        let names = entries.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()));
+        let mut names = names.collect::<std::io::Result<Vec<_>>>()?;
+        names.sort();
+        Ok(names)
+    }
+
+    #[test]
+    fn test_save_elsewhere_makes_a_copy_and_leaves_the_first_project() -> Result<(), Box<dyn Error>>
+    {
+        let (folder, raw, first) = with_project()?;
+        let (original, saved) = (std::fs::read(&raw)?, std::fs::read(&first)?);
+        let (project, _) = open_project(&first)?;
+        // With a change that the first project does not have yet.
+        let (state, mut snapshots) = (starting(1.72), snapshots());
+        snapshots.add("", LocalTime::default(), state.clone());
+        // The ending is added if it is missing.
+        let copy = save_as(
+            &project,
+            &chosen(folder.path().join("b")),
+            &state,
+            &snapshots,
+        )?;
+        let copy = copy.ok_or("no other project")?;
+        assert_eq!(copy.path(), folder.path().join("b.cahun"));
+        // What is changed then goes only there.
+        snapshots.rename(1, "hard");
+        let result = copy.save(&state, &snapshots, false);
+        assert_eq!(result, Ok(()));
+        assert!(std::fs::read(&first)? == saved);
+        assert!(std::fs::read(&raw)? == original);
+        assert_eq!(
+            names(&folder)?,
+            ["DSCF0001.RAF", "DSCF0001.cahun", "b.cahun"]
+        );
+
+        let (first, second) = (
+            edit_files::read_project(&first)?,
+            edit_files::read_project(&copy.path())?,
+        );
+        assert_eq!(
+            (second.sensor, second.metadata),
+            (first.sensor, first.metadata)
+        );
+        assert_eq!(second.state, state);
+        let times = second.snapshots.all().iter().map(|one| one.time.offset);
+        assert_eq!(times.collect::<Vec<_>>(), [-210, 0]);
+        let found = second.snapshots.all().iter().map(|one| &*one.name);
+        assert_eq!(found.collect::<Vec<_>>(), ["hard", ""]);
+        // The copy is protected as the first was.
+        std::fs::write(copy.path(), "theirs")?;
+        let result = copy.save(&state, &snapshots, false);
+        assert_eq!(result, Err(SaveError::Changed));
+        Ok(())
+    }
+
+    #[test]
+    fn test_save_elsewhere_at_the_project_itself_is_an_ordinary_save() -> Result<(), Box<dyn Error>>
+    {
+        let (folder, _, first) = with_project()?;
+        let (project, _) = open_project(&first)?;
+        let mut places = vec![
+            first.clone(),
+            folder.path().join(".").join("DSCF0001.cahun"),
+        ];
+        // Where the system takes both for the same.
+        let other_case = folder.path().join("dscf0001.CAHUN");
+        if other_case.exists() {
+            places.push(other_case);
+        }
+        for (place, room) in places.into_iter().zip([0.72, 1.72, 0.5]) {
+            let state = starting(room);
+            let saved = save_as(&project, &chosen(place), &state, &snapshots())?;
+            assert!(saved.is_none());
+            assert_eq!(open_project(&first)?.1, state);
+        }
+        assert_eq!(names(&folder)?, ["DSCF0001.RAF", "DSCF0001.cahun"]);
+        // With the same protection.
+        std::fs::write(&first, "theirs")?;
+        let state = State::default();
+        let result = project.save_elsewhere(&chosen(first.clone()), &state, &snapshots());
+        assert!(matches!(result, Err(SaveError::Changed)), "{result:?}");
+        assert_eq!(std::fs::read(&first)?, b"theirs");
+        Ok(())
+    }
+
+    #[test]
+    fn test_save_elsewhere_follows_a_link_only_if_it_is_the_open_project()
+    -> Result<(), Box<dyn Error>> {
+        let (folder, _, first) = with_project()?;
+        let (open, other) = (
+            folder.path().join("open.cahun"),
+            folder.path().join("other.cahun"),
+        );
+        if !link(&first, &open) || !link(&first, &other) {
+            return Ok(());
+        }
+        let (project, _) = open_project(&open)?;
+        // The link that is open, and the file that it leads to.
+        for (place, room) in [(&open, 0.72), (&first, 1.72)] {
+            let state = starting(room);
+            let saved = save_as(&project, &chosen(place.clone()), &state, &snapshots())?;
+            assert!(saved.is_none());
+            assert!(std::fs::symlink_metadata(&open)?.is_symlink());
+            assert_eq!(open_project(&first)?.1, state);
+        }
+        // Another link to it is replaced itself.
+        let saved = std::fs::read(&first)?;
+        let copy = save_as(
+            &project,
+            &chosen(other.clone()),
+            &State::default(),
+            &snapshots(),
+        )?;
+        assert!(copy.is_some());
+        assert!(!std::fs::symlink_metadata(&other)?.is_symlink());
+        assert!(std::fs::read(&first)? == saved);
+        assert_eq!(open_project(&other)?.1.chain, State::default().chain);
+        Ok(())
+    }
+
+    #[test]
+    fn test_save_elsewhere_never_replaces_the_raw_file() -> Result<(), Box<dyn Error>> {
+        let (folder, raw, _) = with_project()?;
+        let original = std::fs::read(&raw)?;
+        let project = open_raw(&raw)?.0.start_project(&State::default(), None);
+        let project = project.map_err(|error| format!("{error:?}"))?;
+        let save = |place: &Path| {
+            let place = chosen(place.to_owned());
+            save_as(&project, &place, &State::default(), &snapshots())
+        };
+        // Its own name gets another ending.
+        let copy = save(&raw)?.ok_or("no other project")?;
+        assert_eq!(copy.path(), folder.path().join("DSCF0001.RAF.cahun"));
+        // Under a name like that of a project, it is refused.
+        let (hard, soft) = (
+            folder.path().join("hard.cahun"),
+            folder.path().join("soft.cahun"),
+        );
+        std::fs::hard_link(&raw, &hard)?;
+        let has_link = link(&raw, &soft);
+        let before = names(&folder)?;
+        for place in [Some(&hard), has_link.then_some(&soft)]
+            .into_iter()
+            .flatten()
+        {
+            let problem = save(place).err().ok_or("replaced the raw file")?;
+            assert!(problem.contains("raw file"), "{problem}");
+            // The same when a project is started.
+            let start = open_raw(&raw)?.0;
+            let start = start.start_project(&State::default(), Some(&chosen(place.clone())));
+            assert!(matches!(start, Err(StartError::Place(_))), "{start:?}");
+            assert!(std::fs::read(place)? == original);
+        }
+        assert!(std::fs::read(&raw)? == original);
+        assert_eq!(names(&folder)?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn test_save_elsewhere_replaces_only_what_the_user_agreed_to() -> Result<(), Box<dyn Error>> {
+        let (folder, _, first) = with_project()?;
+        let (project, _) = open_project(&first)?;
+        let place = folder.path().join("b.cahun");
+        let save = |place: &ChosenPlace| save_as(&project, place, &State::default(), &snapshots());
+        // There was nothing when the dialog closed.
+        let free = chosen(place.clone());
+        std::fs::write(&place, "theirs")?;
+        assert!(save(&free).is_err());
+        // It is another file now.
+        let old = chosen(place.clone());
+        std::fs::write(&place, "theirs, and longer")?;
+        assert!(save(&old).is_err());
+        assert_eq!(std::fs::read(&place)?, b"theirs, and longer");
+        // The name got its ending only later.
+        std::fs::write(folder.path().join("b"), "mine")?;
+        assert!(save(&chosen(folder.path().join("b"))).is_err());
+        // Nor can it be a folder, or in none.
+        std::fs::create_dir(folder.path().join("c.cahun"))?;
+        assert!(save(&chosen(folder.path().join("c.cahun"))).is_err());
+        assert!(save(&chosen(folder.path().join("no").join("d.cahun"))).is_err());
+        assert_eq!(
+            names(&folder)?,
+            ["DSCF0001.RAF", "DSCF0001.cahun", "b", "b.cahun", "c.cahun"]
+        );
+        // The file that the dialog asked about is replaced.
+        assert!(save(&chosen(place.clone()))?.is_some());
+        assert!(open_project(&place).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn test_read_snapshot_compares_it_and_lists_its_mistakes() -> Result<(), Box<dyn Error>> {
+        let (_folder, _, first) = with_project()?;
+        let (project, _) = open_project(&first)?;
+        let all = edit_files::read_project(&first)?.snapshots;
+        let read = |current: &State, snapshots: &Snapshots| {
+            project.read_snapshot(&WantedSnapshot {
+                snapshot: snapshots.all().first().ok_or("no snapshot")?.clone(),
+                current: current.clone(),
+                snapshots: snapshots.clone(),
+            })
+        };
+        let kept = starting(0.72);
+        let expected = |is_current, is_current_kept| ReadSnapshot {
+            state: kept.clone(),
+            is_current,
+            is_current_kept,
+        };
+        assert_eq!(read(&kept, &all)?, expected(true, true));
+        assert_eq!(read(&State::default(), &all)?, expected(false, false));
+        let mut more = all.clone();
+        more.add("", LocalTime::default(), State::default());
+        assert_eq!(read(&State::default(), &more)?, expected(false, true));
+
+        // A project from elsewhere can have one that this Cahun cannot use.
+        let header = "name = ''\ntime = 2027-01-02T03:04:05Z\n";
+        let text = KeptText {
+            content: format!("{header}[[edit]]\ntype = \"magic\"\n"),
+            name: "".into(),
+            name_at: 7..9,
+        };
+        let text = Kept::Text(Arc::new(text));
+        let faulty = vec![Snapshot::new(1, "".into(), LocalTime::default(), text)];
+        let faulty = Snapshots::new(faulty).ok_or("out of order")?;
+        let problem = read(&kept, &faulty).err().ok_or("no mistakes")?;
+        assert!(
+            problem.contains("magic") && problem.contains("line 4"),
+            "{problem}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -415,17 +766,22 @@ mod tests {
             chain: State::starting(0.72).chain,
             ..state
         };
-        assert_eq!(project.save(&changed, false), Ok(()));
+        let none = Snapshots::default();
+        assert_eq!(project.save(&changed, &none, false), Ok(()));
         assert_eq!(open_project(&place)?.1, changed);
 
         let other = folder.path().join("other.cahun");
-        let elsewhere = project.save_elsewhere(&other, &changed)?;
+        let elsewhere = save_as(&project, &chosen(other.clone()), &changed, &none)?;
+        let elsewhere = elsewhere.ok_or("no other project")?;
         assert_eq!(elsewhere.path(), other);
         std::fs::write(&place, "theirs")?;
-        assert_eq!(project.save(&changed, false), Err(SaveError::Changed));
+        assert_eq!(
+            project.save(&changed, &none, false),
+            Err(SaveError::Changed)
+        );
         std::fs::remove_file(&place)?;
-        assert_eq!(project.save(&changed, false), Err(SaveError::Gone));
-        assert_eq!(elsewhere.save(&State::default(), false), Ok(()));
+        assert_eq!(project.save(&changed, &none, false), Err(SaveError::Gone));
+        assert_eq!(elsewhere.save(&State::default(), &none, false), Ok(()));
         Ok(())
     }
 
@@ -447,7 +803,7 @@ mod tests {
                 ..state.clone()
             };
             assert!(!changed.chain.has_compose());
-            assert_eq!(project.save(&changed, false), Ok(()));
+            assert_eq!(project.save(&changed, &Snapshots::default(), false), Ok(()));
             let (_, again) = open_project(&place)?;
             assert_eq!((again.last_guide, again.next_guide()), (last_guide, guide));
         }
@@ -459,7 +815,7 @@ mod tests {
         let (folder, path) = with_raw()?;
         let (raw, _) = open_raw(&path)?;
         let missing = folder.path().join("missing").join("a.cahun");
-        let result = raw.start_project(&State::default(), Some(&missing));
+        let result = raw.start_project(&State::default(), Some(&chosen(missing)));
         assert!(matches!(result, Err(StartError::Place(_))), "{result:?}");
         Ok(())
     }
@@ -471,7 +827,7 @@ mod tests {
         let (raw, _) = open_raw(&path)?;
         // Even if the user chose it, and agreed to replace it.
         for expected in [true, false] {
-            let result = raw.start_project(&State::default(), Some(&path));
+            let result = raw.start_project(&State::default(), Some(&chosen(path.clone())));
             assert_eq!(result.is_ok(), expected, "{result:?}");
             assert!(std::fs::read(&path)? == original);
         }
@@ -479,7 +835,10 @@ mod tests {
         // A project may be replaced.
         let place = folder.path().join("mine.cahun");
         std::fs::write(&place, "old")?;
-        assert!(raw.start_project(&State::default(), Some(&place)).is_ok());
+        assert!(
+            raw.start_project(&State::default(), Some(&chosen(place.clone())))
+                .is_ok()
+        );
         assert!(open_project(&place).is_ok());
         Ok(())
     }

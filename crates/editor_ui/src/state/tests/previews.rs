@@ -146,10 +146,10 @@ fn test_starting_a_project_and_saving_elsewhere_keep_the_preview() -> Result<(),
     assert!(before.is_some() && shown(&state).is_some());
     assert!(reduce_with(&mut state, late)?.is_empty());
 
+    state.handle(Event::PlaceChosen(id, Some(place("b.cahun"))));
+    assert!(matches!(due(&mut state).as_slice(), [Action::Save(..)]));
     state.handle(Event::NumberMoved(Number::Exposure, 1.0));
     let quick = quick_in(due(&mut state)).ok_or("no quick preview")?;
-    state.handle(Event::PlaceChosen(id, Some("b.cahun".into())));
-    assert!(matches!(due(&mut state).as_slice(), [Action::Save(..)]));
     let project: Arc<dyn Project> = Arc::new(NoProject("b.cahun"));
     state.handle(Event::Saved(id, Ok(Some(project))));
     assert!(make_quick(&mut state, quick, Duration::ZERO)?.is_empty());

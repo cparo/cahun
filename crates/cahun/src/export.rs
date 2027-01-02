@@ -71,6 +71,7 @@ mod tests {
 
     use editor_core::export::{ChromaSubsampling, ExportSettings, JpegQuality, JpegSettings};
     use editor_core::frame::Framing;
+    use editor_core::snapshot::Snapshots;
     use editor_core::state::State;
     use editor_core::workers::{AbandonSwitch, RightOfWay, Workers};
     use editor_ui::{Files, OpenPhoto, Opened, Project, RawPhoto, Source};
@@ -98,7 +99,7 @@ mod tests {
                     let state = State::opening(&opened.sensor);
                     (Arc::<dyn RawPhoto>::clone(raw), state)
                 }
-                Source::Project { project, state } => {
+                Source::Project { project, state, .. } => {
                     (Arc::<dyn Project>::clone(project), state.clone())
                 }
             };
@@ -390,7 +391,10 @@ mod tests {
         };
         let project = source.start_project(&open.state, None);
         let project = project.map_err(|error| format!("{error:?}"))?;
-        let elsewhere = project.save_elsewhere(&folder.path().join("b.cahun"), &open.state)?;
+        let copy = chosen(folder.path().join("b.cahun"));
+        let elsewhere = project.save_elsewhere(&copy, &open.state, &Snapshots::default());
+        let elsewhere = elsewhere.map_err(|error| format!("{error:?}"))?;
+        let elsewhere = elsewhere.ok_or("no other project")?;
         let moved = folder.path().join("moved.jpg");
         std::fs::rename(&raw, &moved)?;
         let export = open.to(chosen(moved.clone()));
@@ -416,7 +420,7 @@ mod tests {
         };
         // Each save puts another file in its place.
         project
-            .save(&State::default(), false)
+            .save(&State::default(), &Snapshots::default(), false)
             .map_err(|error| format!("{error:?}"))?;
         let other = folder.path().join("other.jpg");
         std::fs::hard_link(&path, &other)?;

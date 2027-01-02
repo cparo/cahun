@@ -8,35 +8,25 @@ use std::sync::Arc;
 
 use editor_core::metadata::Metadata;
 use editor_core::sensor::SensorValues;
+use editor_core::snapshot::Snapshots;
 use editor_core::state::State;
 use rawzip::{FileReader, ReaderAt};
-use toml::de::{DeTable, DeValue};
 
 use crate::archive::{Archive, ArchiveWriter, EntryName, MAX_FILE_BYTES, TOO_LARGE};
 use crate::description::{MAX_VALUES, read_description, write_description};
-use crate::error::{PresetError, ProjectError};
+use crate::error::ProjectError;
 use crate::metadata::{self, read_metadata, write_metadata};
 use crate::preset::{self, Layout, MAX_EDITS, parse_state};
+use crate::snapshot::{
+    self, STATE_TOO_LARGE, TOO_MANY_EDITS, check_contents, content, state_error, take_snapshot,
+};
 use crate::state::write_state;
-use crate::text::count_separators;
 
 /// The most bytes of `project.toml`, which has about 1 KB.
 const MAX_DESCRIPTION_BYTES: u64 = 1 << 16;
 
-/// The most bytes of a snapshot: the largest state, and as much again for its name.
-const MAX_SNAPSHOT_BYTES: u64 = 2 * preset::MAX_FILE_BYTES;
-
-/// The most separators in all snapshots together, which limit the memory that checking them takes. A snapshot of the
-/// starting chain has about 120.
-const MAX_SNAPSHOT_SEPARATORS: usize = 10_000_000;
-
 /// How many sensor values are written at once.
 const CHUNK_VALUES: usize = 1 << 15;
-
-const TOO_MANY_SNAPSHOTS: &str = "its snapshots together hold more than a project may";
-const TOO_MANY_EDITS: &str = "it has more than 1,000 edits, the most a project may have";
-const STATE_TOO_LARGE: &str =
-    "its edits and settings take more than 1 MiB, the most a project may have";
 
 /// A photo with everything needed to go on editing it without its raw file.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,17 +36,9 @@ pub struct Project {
     /// Everything the raw file says about the photo.
     pub metadata: Metadata,
     /// The snapshots, in their order.
-    pub snapshots: Vec<Snapshot>,
+    pub snapshots: Snapshots,
     /// The current state.
     pub state: State,
-}
-
-/// A named copy of a project's state, word for word as it is in the file. What it holds may be wrong or unknown to
-/// this Cahun, which matters only once it is restored.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Snapshot {
-    number: u16,
-    content: String,
 }
 
 /// Reads the project at `path`, which is never changed.
@@ -85,18 +67,21 @@ fn read(file: impl ReaderAt, length: u64) -> Result<Project, ProjectError> {
     let entries = archive.entries()?;
     let metadata = entries.text(EntryName::Metadata, metadata::MAX_BYTES)?;
     let metadata = read_metadata(&metadata)?;
-    let snapshots = entries.snapshots().into_iter().map(|number| {
-        let content = entries.text(EntryName::Snapshot(number), MAX_SNAPSHOT_BYTES)?;
-        Ok(Snapshot { number, content })
+    let contents = entries.snapshots().into_iter().map(|number| {
+        let content = entries.text(EntryName::Snapshot(number), snapshot::MAX_BYTES)?;
+        Ok((number, content))
     });
-    let snapshots = snapshots.collect::<Result<Vec<_>, ProjectError>>()?;
-    check_total(&snapshots)?;
-    for Snapshot { number, content } in &snapshots {
-        check_snapshot(content).map_err(|problem| {
-            let name = EntryName::Snapshot(*number).path();
+    let contents = contents.collect::<Result<Vec<_>, ProjectError>>()?;
+    check_contents(contents.iter().map(|(_, content)| content.as_str()))?;
+    let snapshots = contents.into_iter().map(|(number, content)| {
+        take_snapshot(number, content).map_err(|problem| {
+            let name = EntryName::Snapshot(number).path();
             ProjectError::Damaged(format!("{name}: {problem}"))
-        })?;
-    }
+        })
+    });
+    let snapshots = Snapshots::new(snapshots.collect::<Result<_, _>>()?);
+    let snapshots = snapshots
+        .ok_or_else(|| ProjectError::Damaged("its snapshots are out of order".to_owned()))?;
     let state = entries.text(EntryName::State, preset::MAX_FILE_BYTES)?;
 
     let count = description.width.checked_mul(description.height);
@@ -113,44 +98,13 @@ fn read(file: impl ReaderAt, length: u64) -> Result<Project, ProjectError> {
     .map_err(|error| ProjectError::Damaged(error.to_string()))?;
 
     // Last, so that its mistakes are only reported for a project that is otherwise whole.
-    let state = parse_state(state.as_bytes(), Layout::Project).map_err(|error| match error {
-        PresetError::Mistakes(mistakes) => ProjectError::Mistakes(mistakes),
-        PresetError::TooManyEdits => ProjectError::TooMuch(TOO_MANY_EDITS),
-        // The others are about files, and about the size, which was checked.
-        other => ProjectError::Damaged(other.to_string()),
-    })?;
+    let state = parse_state(state.as_bytes(), Layout::Project).map_err(state_error)?;
     Ok(Project {
         sensor: Arc::new(sensor),
         metadata,
         snapshots,
         state,
     })
-}
-
-/// Checks that these snapshots do not hold too much together.
-fn check_total(snapshots: &[Snapshot]) -> Result<(), ProjectError> {
-    let separators = snapshots.iter().map(|s| count_separators(&s.content));
-    if separators.sum::<usize>() > MAX_SNAPSHOT_SEPARATORS {
-        return Err(ProjectError::TooMuch(TOO_MANY_SNAPSHOTS));
-    }
-    Ok(())
-}
-
-/// Checks what every snapshot must have: a name, and a time with its offset from UTC. Gives what is wrong.
-fn check_snapshot(content: &str) -> Result<(), &'static str> {
-    let file = DeTable::parse(content).map_err(|_| "this is not valid TOML")?;
-    let get = |name| file.get_ref().get(name).map(|value| value.get_ref());
-    if !matches!(get("name"), Some(DeValue::String(_))) {
-        return Err("its name is missing or not a text");
-    }
-    let whole = |time: &&DeValue<'_>| {
-        let time = time.as_datetime();
-        time.is_some_and(|t| t.date.is_some() && t.time.is_some() && t.offset.is_some())
-    };
-    if get("time").filter(whole).is_none() {
-        return Err("its time is missing or not a date and time with an offset from UTC");
-    }
-    Ok(())
 }
 
 /// Writes this project to `out`. The same project always gives the same bytes.
@@ -160,21 +114,24 @@ fn check_snapshot(content: &str) -> Result<(), &'static str> {
 /// When `out` cannot be written, or the project has more than [`read_project`] would accept. In the second case
 /// nothing was written.
 pub fn write_project(project: &Project, out: impl Write) -> Result<(), ProjectError> {
-    write_with(project, &project.state, out)
+    write_with(project, &project.state, &project.snapshots, out)
 }
 
-/// Writes this project like [`write_project`], but with `state` in place of its own.
-pub fn write_with(project: &Project, state: &State, out: impl Write) -> Result<(), ProjectError> {
+/// Writes this project like [`write_project`], but with this state and these snapshots in place of its own.
+pub fn write_with(
+    project: &Project,
+    state: &State,
+    snapshots: &Snapshots,
+    out: impl Write,
+) -> Result<(), ProjectError> {
     let Project {
-        sensor,
-        metadata,
-        snapshots,
-        ..
+        sensor, metadata, ..
     } = project;
+    let layout = &sensor.calibration().layout;
     if state.chain.edits.len() > MAX_EDITS {
         return Err(ProjectError::TooMuch(TOO_MANY_EDITS));
     }
-    let state = write_state(state, &sensor.calibration().layout);
+    let state = write_state(state, layout);
     if state.len() as u64 > preset::MAX_FILE_BYTES {
         return Err(ProjectError::TooMuch(STATE_TOO_LARGE));
     }
@@ -184,10 +141,13 @@ pub fn write_with(project: &Project, state: &State, out: impl Write) -> Result<(
             "the photo's sensor has more pixels than a project may hold",
         ));
     }
-    check_total(snapshots)?;
+    let snapshots = snapshots.all().iter();
+    let snapshots = snapshots.map(|snapshot| (snapshot.number(), content(snapshot, layout)));
+    let snapshots: Vec<_> = snapshots.collect();
+    check_contents(snapshots.iter().map(|(_, content)| &**content))?;
     let description = write_description(sensor);
     let metadata = write_metadata(metadata)?;
-    let snapshot_bytes: usize = snapshots.iter().map(|s| s.content.len()).sum();
+    let snapshot_bytes: usize = snapshots.iter().map(|(_, content)| content.len()).sum();
     let content =
         description.len() + 2 * values.len() + metadata.len() + snapshot_bytes + state.len();
     // What the archive adds for each entry is at most this.
@@ -204,8 +164,8 @@ pub fn write_with(project: &Project, state: &State, out: impl Write) -> Result<(
     });
     archive.add(EntryName::SensorValues, chunks)?;
     archive.add(EntryName::Metadata, [metadata])?;
-    for Snapshot { number, content } in snapshots {
-        archive.add(EntryName::Snapshot(*number), [content])?;
+    for (number, content) in &snapshots {
+        archive.add(EntryName::Snapshot(*number), [content.as_bytes()])?;
     }
     archive.add(EntryName::State, [state])?;
     archive.finish()

@@ -31,6 +31,8 @@
 //! - [`preview`]: the images kept for an open photo, and quick previews made from them.
 //! - [`export`]: the export settings.
 //! - [`state`]: everything about a photo that the user can change.
+//! - [`snapshot`]: the snapshots of a project.
+//! - [`printable`]: text from files, made safe to show.
 //! - [`setting`]: what a setting may be.
 //! - `demosaic`: the sensor values to demosaic, and averaging them to find the colors not recorded.
 //! - `markesteijn`: Markesteijn's algorithm, which finds them for X-Trans sensors.
@@ -68,11 +70,13 @@ pub mod noise_reduction;
 pub mod part;
 pub mod placing;
 pub mod preview;
+pub mod printable;
 pub mod reduce;
 mod route;
 pub mod sensor;
 pub mod setting;
 pub mod sharpening;
+pub mod snapshot;
 mod starting_curve;
 pub mod state;
 pub mod tone_curve;

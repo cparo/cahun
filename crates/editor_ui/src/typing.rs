@@ -7,6 +7,7 @@ use iced::{Rectangle, Task, mouse};
 
 use crate::compose_controls::RATIO_FIELD;
 use crate::numbers::Number;
+use crate::snapshot_view::NAME_FIELD;
 use crate::state::Event;
 use crate::unseen::Unseen;
 
@@ -14,7 +15,7 @@ use crate::unseen::Unseen;
 pub fn is_typing() -> Task<bool> {
     // A field that is not in the window gives no answer.
     let numbers = Number::ALL.into_iter().chain([Number::JpegQuality]);
-    let fields = numbers.map(Number::field).chain([RATIO_FIELD]);
+    let fields = numbers.map(Number::field).chain([RATIO_FIELD, NAME_FIELD]);
     let fields = fields.map(operation::is_focused);
     let answers = Task::batch(fields).collect();
     answers.map(|answers| answers.contains(&true))

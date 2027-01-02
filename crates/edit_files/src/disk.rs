@@ -48,6 +48,27 @@ pub struct SystemDisk;
 
 impl Disk for SystemDisk {}
 
+/// What to do about a file that already has the name of a new one.
+#[derive(Clone, Copy)]
+pub enum Existing<'a> {
+    /// Leave it, and write nothing.
+    Keep,
+    /// Replace it if this says that it is the right one, which is asked right before. A link is replaced itself, and not
+    /// what it points to.
+    ReplaceIf(&'a dyn Fn() -> bool),
+}
+
+/// Why a new file did not get its name. What was there is as it was.
+#[derive(Debug)]
+pub enum PlaceError {
+    /// The name is taken, and nothing there may be replaced.
+    AlreadyExists,
+    /// The file there is not the one that may be replaced.
+    Changed,
+    /// The system did not allow it.
+    Write(std::io::Error),
+}
+
 /// The name of an unfinished file, which is deleted unless it is renamed.
 #[derive(Debug)]
 pub struct Temporary {
@@ -113,6 +134,28 @@ impl Temporary {
             let _ = std::fs::remove_file(to);
         }
         result.map(|()| true)
+    }
+
+    /// Gives the file the name `to`. What has that name already is replaced only as `existing` says.
+    pub fn rename_over(
+        self,
+        disk: &dyn Disk,
+        to: &Path,
+        existing: Existing<'_>,
+    ) -> Result<(), PlaceError> {
+        if let Existing::ReplaceIf(is_right) = existing
+            && std::fs::symlink_metadata(to).is_ok()
+        {
+            if !is_right() {
+                return Err(PlaceError::Changed);
+            }
+            return self.rename(disk, to).map_err(PlaceError::Write);
+        }
+        match self.rename_to_free(disk, to) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(PlaceError::AlreadyExists),
+            Err(error) => Err(PlaceError::Write(error)),
+        }
     }
 }
 
