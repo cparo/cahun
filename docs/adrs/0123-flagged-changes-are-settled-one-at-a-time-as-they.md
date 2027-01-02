@@ -1,7 +1,7 @@
 # ADR-0123 — Flagged changes are settled one at a time, as they were shown
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #108
 - **Architecture:** [Flagged changes](../architecture/baselines.md#flagged-changes)

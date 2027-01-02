@@ -1,7 +1,7 @@
 # ADR-0124 — The window fits a photo to sRGB first and then reduces it
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2027-01-01
 - **Issue:** #111
 - **Architecture:** [Drawing and color](../architecture/window.md#drawing-and-color)
