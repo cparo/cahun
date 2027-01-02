@@ -185,3 +185,4 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0159](0159-the-golden-spiral-is-made-of-quarter-ellipses-and.md) | The golden spiral is made of quarter ellipses, and guides stay while straightening | Accepted | [Guides](../architecture/compose.md#guides) |
 | [ADR-0160](0160-snapshots-stay-whole-in-memory-and-are-compared-as.md) | Snapshots stay whole in memory and are compared as they would be written | Accepted | [Snapshots](../architecture/projects.md#snapshots) |
 | [ADR-0161](0161-save-as-takes-unsaved-changes-along-and-a-failed.md) | Save As takes unsaved changes along and a failed copy changes nothing | Accepted | [Saving](../architecture/projects.md#saving) |
+| [ADR-0162](0162-a-project-with-faulty-edits-is-kept-whole-before.md) | A project with faulty edits is kept whole before it goes on | Accepted | [Mistakes in projects](../architecture/projects.md#mistakes-in-projects) |
