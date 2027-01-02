@@ -5,6 +5,8 @@ use editor_core::export::{ExportFormat, ExportSettings};
 use editor_core::noise_reduction::NoiseReduction;
 use editor_core::snapshot::{Kept, LocalTime, Snapshots};
 
+use super::compose::turned;
+use super::composing::{INSIDE, with};
 use super::projects::{adjust, no_room, save_in, steps, with_failed_save, with_project};
 use super::*;
 use crate::files::ReadSnapshot;
@@ -488,6 +490,7 @@ fn test_restore_leaves_nothing_of_what_was_under_way() -> Outcome {
     assert!(state.editing().is_some_and(|editing| !editing.is_moving()));
     state.handle(Event::Undo);
     assert_eq!(steps(&current(&state)?), Some(5.0));
+    state.handle(Event::StripScrolled(0.0));
     state.handle(Event::StripPressed(20.0));
     state.handle(Event::StripReleased(None));
     state.handle(Event::PickerToggled);
@@ -501,6 +504,44 @@ fn test_restore_leaves_nothing_of_what_was_under_way() -> Outcome {
     let editing = state.editing().ok_or("no project")?;
     assert!(editing.picker().is_none());
     assert_eq!(editing.selected(), Step::Edit(0));
+    Ok(())
+}
+
+#[test]
+fn test_restore_while_the_frame_or_the_photo_is_moved() -> Outcome {
+    let small = turned(0.0, [36.0, 24.0], [20.0, 12.0])?;
+    for turns in [false, true] {
+        let mut state = with(small.clone(), 2)?;
+        take(&mut state, "first", NOON)?;
+        let first = current(&state)?;
+        // What the pointer holds counts as let go where it is.
+        if turns {
+            state.handle(Event::StraighteningToggled);
+            state.handle(Event::ProtractorPressed(Hand::Turn, [200.0, 0.0]));
+            state.handle(Event::ProtractorDragged(Hand::Turn, [190.0, 30.0]));
+        } else {
+            state.handle(Event::FramePressed(INSIDE, [30.0, 20.0]));
+            state.handle(Event::FrameDragged([33.0, 21.0]));
+        }
+        let moved = current(&state)?;
+        assert_ne!(moved, first);
+        restore(&mut state, 1)?;
+        assert!(is_asking(&state));
+        // What the pointer does now means nothing.
+        state.handle(Event::FrameDragged([10.0, 10.0]));
+        state.handle(Event::ProtractorDragged(Hand::Turn, [0.0, 200.0]));
+        snapshot(&mut state, SnapshotEvent::RestoreConfirmed(false));
+        assert_eq!(current(&state)?, first);
+        state.handle(Event::FrameReleased(Some([10.0, 10.0])));
+        state.handle(Event::ProtractorReleased(Hand::Turn, Some([0.0, 200.0])));
+        assert_eq!(current(&state)?, first);
+        let editing = state.editing().ok_or("no project")?;
+        assert!(!editing.is_straightening() && !editing.is_moving());
+        state.handle(Event::Undo);
+        assert_eq!(current(&state)?, moved);
+        state.handle(Event::Undo);
+        assert_eq!(current(&state)?, first);
+    }
     Ok(())
 }
 
