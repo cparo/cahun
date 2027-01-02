@@ -3,11 +3,14 @@
 
 use std::ops::RangeInclusive;
 
+use editor_core::compose::Compose;
 use editor_core::develop::{SensorStage, WhiteBalanceSetting};
 use editor_core::edit::EditKind;
 use editor_core::export::JpegQuality;
 use editor_core::exposure::Exposure;
+use editor_core::frame::Framing;
 use editor_core::noise_reduction::NoiseReduction;
+use editor_core::placing::Placing;
 use editor_core::setting::{NumberSetting, WholeNumberSetting};
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::state::{State, Step};
@@ -30,6 +33,8 @@ pub struct Shown {
     pub as_shot: Option<Light>,
     /// The selected point of the tone curve that is shown, if any.
     pub point: Option<usize>,
+    /// The size of the photo and the ratio set in the camera. Without them, the angle of a compose edit cannot be set.
+    pub framing: Option<Framing>,
 }
 
 /// A setting that is a number.
@@ -57,13 +62,15 @@ pub enum Number {
     PointInput,
     /// Its output.
     PointOutput,
+    /// The angle of a compose edit.
+    Angle,
     /// The quality of JPEG files. It belongs to no step: the export panel has it.
     JpegQuality,
 }
 
 impl Number {
     /// Every one that a step has.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Exposure,
         Self::Temperature,
         Self::Tint,
@@ -75,6 +82,7 @@ impl Number {
         Self::Chroma,
         Self::PointInput,
         Self::PointOutput,
+        Self::Angle,
     ];
 
     /// What the user calls it.
@@ -91,6 +99,7 @@ impl Number {
             Self::Chroma => "Chroma",
             Self::PointInput => "Input",
             Self::PointOutput => "Output",
+            Self::Angle => "Angle",
             Self::JpegQuality => "Quality",
         }
     }
@@ -100,6 +109,7 @@ impl Number {
         match self {
             Self::Exposure | Self::PointInput | Self::PointOutput => Some("stops"),
             Self::Temperature => Some("K"),
+            Self::Angle => Some("°"),
             _ => None,
         }
     }
@@ -118,6 +128,7 @@ impl Number {
             Self::Chroma => "chroma",
             Self::PointInput => "point input",
             Self::PointOutput => "point output",
+            Self::Angle => "angle",
             Self::JpegQuality => "jpeg quality",
         }
     }
@@ -135,6 +146,7 @@ impl Number {
             Self::DetailLimit => Sharpening::DETAIL_LIMIT,
             Self::Chroma => ToneCurve::CHROMA,
             Self::PointInput | Self::PointOutput => ToneCurve::GRID,
+            Self::Angle => Compose::ANGLE,
             Self::JpegQuality => {
                 let WholeNumberSetting { min, max, default } = JpegQuality::SETTING;
                 let [min, max, default] = [min, max, default].map(f32::from);
@@ -173,7 +185,7 @@ impl Number {
                 Some(100.0)
             }
             Self::SharpeningAmount | Self::DetailSize | Self::NoiseThreshold => Some(20.0),
-            Self::DetailLimit => Some(10.0),
+            Self::DetailLimit | Self::Angle => Some(10.0),
         }
     }
 
@@ -249,7 +261,8 @@ impl Number {
                 Some(point) if point < curve.points().len() => &[Self::PointOutput, Self::Chroma],
                 _ => &[Self::Chroma],
             },
-            Some(EditKind::Compose(_)) | None => &[],
+            Some(EditKind::Compose(_)) => &[Self::Angle],
+            None => &[],
         }
     }
 
@@ -272,7 +285,7 @@ impl Number {
                     Some(axis) => Some(axis.of(curve.points().get(shown.point?)?.at)),
                     None => Some(curve.chroma()),
                 },
-                EditKind::Compose(_) => None,
+                EditKind::Compose(compose) => Some(compose.angle()),
             },
         }
     }
@@ -311,6 +324,10 @@ impl Number {
             Self::NoiseReduction => {
                 let version = stage.noise_reduction.version();
                 stage.noise_reduction = NoiseReduction::new(version, value).ok()?;
+            }
+            Self::Angle => {
+                let placing = Placing::new(&state.chain, edit_at(step)?, &shown.framing?)?;
+                return set_compose(state, step, placing.with_angle(value).ok()?);
             }
             _ => match &mut edit_at(step)
                 .and_then(|at| state.chain.edits.get_mut(at))?
@@ -370,6 +387,15 @@ pub fn set_curve(state: &mut State, step: Step, curve: ToneCurve) -> Option<()> 
     Some(())
 }
 
+/// Puts another compose edit in the place of this step, if that is one.
+pub fn set_compose(state: &mut State, step: Step, compose: Compose) -> Option<()> {
+    match &mut state.chain.edits.get_mut(edit_at(step)?)?.kind {
+        EditKind::Compose(shown) => *shown = compose,
+        _ => return None,
+    }
+    Some(())
+}
+
 /// The allowed value that is closest to this one.
 fn closest(setting: NumberSetting, value: f32) -> f32 {
     value.clamp(setting.min, setting.max)
@@ -390,6 +416,7 @@ mod tests {
     use editor_core::edit::Edit;
 
     use super::*;
+    use crate::editing::tests::framing;
 
     /// A light as a camera could find it, whose numbers are not round. The second point of the curve is selected.
     const AS_SHOT: Shown = Shown {
@@ -398,13 +425,24 @@ mod tests {
             tint: -3.456,
         }),
         point: Some(1),
+        framing: None,
     };
 
-    /// The starting chain and sharpening.
+    /// The same for a photo of 600 x 400 pixels.
+    fn as_shot() -> Shown {
+        Shown {
+            framing: Some(framing()),
+            ..AS_SHOT
+        }
+    }
+
+    /// The starting chain, sharpening and a compose edit.
     fn state() -> State {
         let mut state = State::starting(0.72);
         let sharpening = EditKind::Sharpening(Sharpening::default());
         state.chain.edits.push(Edit::new(sharpening));
+        let compose = EditKind::Compose(Compose::default());
+        state.chain.edits.push(Edit::new(compose));
         state
     }
 
@@ -415,6 +453,7 @@ mod tests {
             Step::Edit(0),
             Step::Edit(1),
             Step::Edit(2),
+            Step::Edit(3),
         ];
         let mut steps = steps
             .into_iter()
@@ -437,11 +476,11 @@ mod tests {
                 Number::PointOutput => -5.45,
                 _ => number.setting().default,
             };
-            assert_eq!(number.get(&state(), step, AS_SHOT), Some(expected));
+            assert_eq!(number.get(&state(), step, as_shot()), Some(expected));
             let elsewhere = if step == Step::Edit(1) { 0 } else { 1 };
-            assert_eq!(number.get(&state(), Step::Edit(elsewhere), AS_SHOT), None);
+            assert_eq!(number.get(&state(), Step::Edit(elsewhere), as_shot()), None);
             let mut state = state();
-            let set = number.set(&mut state, Step::Edit(9), AS_SHOT, expected);
+            let set = number.set(&mut state, Step::Edit(9), as_shot(), expected);
             assert!(set.is_none() && state == self::state());
         }
         Ok(())
@@ -452,21 +491,21 @@ mod tests {
         for number in Number::ALL {
             let step = step_of(number)?;
             let mut state = state();
-            let NumberSetting { min, max, .. } = number.allowed(&state, step, AS_SHOT);
+            let NumberSetting { min, max, .. } = number.allowed(&state, step, as_shot());
             for value in [min, max, (min + max) / 2.0] {
                 number
-                    .set(&mut state, step, AS_SHOT, value)
+                    .set(&mut state, step, as_shot(), value)
                     .ok_or("not set")?;
                 for other in Number::ALL {
-                    let now = other.get(&state, step_of(other)?, AS_SHOT);
-                    let before = other.get(&self::state(), step_of(other)?, AS_SHOT);
+                    let now = other.get(&state, step_of(other)?, as_shot());
+                    let before = other.get(&self::state(), step_of(other)?, as_shot());
                     let expected = if other == number { Some(value) } else { before };
                     assert_eq!(now, expected, "{other:?} after {number:?}");
                 }
             }
             let before = state.clone();
             for value in [min - 0.01, max + 0.01, f32::NAN, f32::INFINITY] {
-                assert_eq!(number.set(&mut state, step, AS_SHOT, value), None);
+                assert_eq!(number.set(&mut state, step, as_shot(), value), None);
                 assert_eq!(state, before, "{number:?}: {value}");
             }
         }
@@ -483,10 +522,10 @@ mod tests {
             let mut last = None;
             let stops = (0..).map(|at| start + at as f32 * number.step());
             for place in stops.take_while(|place| *place < end).chain([end]) {
-                let moved = number.move_to(&mut state, step, AS_SHOT, place);
+                let moved = number.move_to(&mut state, step, as_shot(), place);
                 moved.ok_or_else(|| format!("{number:?} at {place}"))?;
-                let value = number.get(&state, step, AS_SHOT).ok_or("no value")?;
-                assert!(number.text(value).len() <= 5, "{number:?}: {value}");
+                let value = number.get(&state, step, as_shot()).ok_or("no value")?;
+                assert!(number.text(value).len() <= 6, "{number:?}: {value}");
                 assert!(last.is_none_or(|last| value > last), "{number:?}: {value}");
                 assert_eq!(last.is_none(), value == min, "{number:?}: {value}");
                 let error = (number.place(value) - place).abs();
@@ -502,8 +541,10 @@ mod tests {
     fn test_first_number_set_keeps_the_other_as_it_was_shown() -> Result<(), Box<dyn Error>> {
         let set = |number: Number, as_shot, value| -> Result<Light, String> {
             let mut state = state();
-            let point = None;
-            let shown = Shown { as_shot, point };
+            let shown = Shown {
+                as_shot,
+                ..Shown::default()
+            };
             let set = number.set(&mut state, Step::SensorStage, shown, value);
             set.ok_or("not set")?;
             match state.sensor_stage.white_balance {

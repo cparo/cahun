@@ -21,7 +21,7 @@ fn photo(ratio: (u32, u32)) -> Result<Arc<SensorValues>, SensorError> {
 }
 
 /// The same with this width and height.
-fn photo_of(
+pub(super) fn photo_of(
     width: usize,
     height: usize,
     ratio: (u32, u32),
@@ -45,25 +45,32 @@ const SQUARE: Part = Part {
     height: 8,
 };
 
-fn compose(text: &str) -> Result<Edit, Box<dyn StdError>> {
+pub(super) fn compose(text: &str) -> Result<Edit, Box<dyn StdError>> {
     let ratio = ChosenRatio::parse(text).ok_or("no ratio")?;
     let compose = Compose::new(1, Ratio::Of(ratio), Guide::None)?;
     Ok(Edit::new(EditKind::Compose(compose)))
 }
 
-fn exposure_of(stops: f32) -> Result<Edit, Box<dyn StdError>> {
+pub(super) fn exposure_of(stops: f32) -> Result<Edit, Box<dyn StdError>> {
     Ok(Edit::new(EditKind::Exposure(Exposure::new(1, stops)?)))
 }
 
 /// A compose edit that turns by this angle, with the frame placed here.
-fn turned(angle: f32, center: [f64; 2], size: [f64; 2]) -> Result<Edit, Box<dyn StdError>> {
+pub(super) fn turned(
+    angle: f32,
+    center: [f64; 2],
+    size: [f64; 2],
+) -> Result<Edit, Box<dyn StdError>> {
     let compose = Compose::default().with_angle(angle)?;
     let compose = compose.with_placed(Some(Placed::new(center, size)?));
     Ok(Edit::new(EditKind::Compose(compose)))
 }
 
 /// A window with this photo open from a project, as [`with_project`] has it, but with these edits.
-fn with_edits(sensor: Arc<SensorValues>, edits: Vec<Edit>) -> Result<State, Box<dyn StdError>> {
+pub(super) fn with_edits(
+    sensor: Arc<SensorValues>,
+    edits: Vec<Edit>,
+) -> Result<State, Box<dyn StdError>> {
     let mut start = PhotoState::opening(&sensor);
     start.chain.edits = edits;
     with_state(sensor, start)
@@ -79,7 +86,10 @@ fn with_project(sensor: Arc<SensorValues>) -> Result<State, Box<dyn StdError>> {
 }
 
 /// A window with this photo open from a project in this state, drawn in an area of 12 x 8 pixels.
-fn with_state(sensor: Arc<SensorValues>, start: PhotoState) -> Result<State, Box<dyn StdError>> {
+pub(super) fn with_state(
+    sensor: Arc<SensorValues>,
+    start: PhotoState,
+) -> Result<State, Box<dyn StdError>> {
     let mut state = State::new();
     state.handle(Event::Room(12.0, 8.0));
     state.handle(Event::StripRoom(2000.0));
@@ -95,7 +105,7 @@ fn with_state(sensor: Arc<SensorValues>, start: PhotoState) -> Result<State, Box
 }
 
 /// Selects the step with this number, where the sensor stage is 0, and draws what that needs.
-fn select(state: &mut State, step: usize) -> Result<(), Box<dyn StdError>> {
+pub(super) fn select(state: &mut State, step: usize) -> Result<(), Box<dyn StdError>> {
     let middle = (STEP_WIDTH + GAP) * (step as f32 + 0.5);
     state.handle(Event::StripPressed(middle));
     state.handle(Event::StripReleased(None));
@@ -103,13 +113,40 @@ fn select(state: &mut State, step: usize) -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-fn edits(state: &State) -> Result<Vec<Edit>, &'static str> {
+pub(super) fn edits(state: &State) -> Result<Vec<Edit>, &'static str> {
     let editing = state.editing().ok_or("no project")?;
     Ok(editing.state().chain.edits.clone())
 }
 
+/// Checks that the newest picture has the photo with these edits in the frame that they give it. While a compose edit is in use, it
+/// has more.
+pub(super) fn check_shown(
+    state: &State,
+    edits: &[Edit],
+    words: &str,
+) -> Result<(), Box<dyn StdError>> {
+    let Content::Photo(photo) = state.content() else {
+        return Err("no photo".into());
+    };
+    let newest = &photo.pictures.last().ok_or("no picture")?.right;
+    let expected = finished_with(state, edits)?;
+    if !newest.frame().is_open() {
+        assert_eq!(**newest, expected, "{words}");
+        return Ok(());
+    }
+    let part = newest.frame().part_of(&expected.frame());
+    let part = part.ok_or("the frame is elsewhere")?;
+    let (width, _) = newest.photo();
+    let (pixels, _) = newest.bytes().as_chunks::<8>();
+    let rows = (part.top..part.bottom()).map(|row| &pixels[row * width as usize..]);
+    let pixels = rows.flat_map(|row| &row[part.left..part.right()]);
+    let pixels: Vec<u8> = pixels.flatten().copied().collect();
+    assert_eq!(expected.bytes(), pixels, "{words}");
+    Ok(())
+}
+
 /// What is shown of the finished image, by its full size and the frame of the newest picture.
-fn framed(state: &State) -> Result<(Size, Part), &'static str> {
+pub(super) fn framed(state: &State) -> Result<(Size, Part), &'static str> {
     let Content::Photo(photo) = state.content() else {
         return Err("no photo");
     };
@@ -149,13 +186,14 @@ fn test_skipping_removing_and_undoing_change_the_frame() -> Result<(), Box<dyn S
     let square = ((8, 8), SQUARE);
     assert_eq!(framed(&state)?, square);
     select(&mut state, 3)?;
+    // While the compose edit is in use, the whole photo is shown with the frame over it.
     let changes = [
-        (Event::EditEnabled(false), whole),
-        (Event::EditEnabled(true), square),
-        (Event::EditRemoved, whole),
-        (Event::Undo, square),
-        (Event::Redo, whole),
-        (Event::EditAdded(NewEdit::Compose), square),
+        (Event::EditEnabled(false), None),
+        (Event::EditEnabled(true), Some(SQUARE)),
+        (Event::EditRemoved, None),
+        (Event::Undo, Some(SQUARE)),
+        (Event::Redo, None),
+        (Event::EditAdded(NewEdit::Compose), Some(SQUARE)),
     ];
     for (event, expected) in changes {
         let words = format!("{event:?}");
@@ -163,17 +201,16 @@ fn test_skipping_removing_and_undoing_change_the_frame() -> Result<(), Box<dyn S
         // Until the next picture is there, the last one stays as it was.
         framed(&state)?;
         work_off(&mut state)?;
-        assert_eq!(framed(&state)?, expected, "{words}");
+        assert_eq!(framed(&state)?, whole, "{words}");
         let Content::Photo(photo) = state.content() else {
             return Err("no photo".into());
         };
-        let newest = photo.pictures.last().ok_or("no picture")?;
-        assert_eq!(
-            *newest.right,
-            finished_with(&state, &edits(&state)?)?,
-            "{words}"
-        );
+        let frame = photo.compose.and_then(|compose| compose.frame);
+        assert_eq!(frame, expected, "{words}");
+        check_shown(&state, &edits(&state)?, &words)?;
     }
+    select(&mut state, 1)?;
+    assert_eq!(framed(&state)?, square);
     Ok(())
 }
 
@@ -232,7 +269,7 @@ fn test_picker_takes_the_place_within_the_frame() -> Result<(), Box<dyn StdError
 }
 
 /// Applies a preset with these edits to the open project, and draws the photo with it.
-fn apply_edits(state: &mut State, edits: Vec<Edit>) -> Result<(), Box<dyn StdError>> {
+pub(super) fn apply_edits(state: &mut State, edits: Vec<Edit>) -> Result<(), Box<dyn StdError>> {
     let id = state.photo.as_ref().ok_or("no photo")?.id;
     let mut preset = PhotoState::default();
     preset.chain.edits = edits;
@@ -325,13 +362,17 @@ fn test_turned_photo_is_shown_as_an_export_has_it() -> Result<(), Box<dyn StdErr
                 return Err("no photo".into());
             };
             let newest = photo.pictures.last().ok_or("no picture")?;
+            if newest.right.frame().is_open() {
+                // A compose edit in use, which has tests of its own (`composing`).
+                assert!(photo.compose.is_some() && wipe(&state).is_none());
+                continue;
+            }
             assert_eq!(*newest.right, finished_with(&state, &chain)?, "{words}");
             let Some((_, sides)) = wipe(&state) else {
                 // Only where the edits after this one change nothing but the frame, or there are none.
                 let is_compose = |edit: &Edit| matches!(edit.kind, EditKind::Compose(_));
-                let is_selected = step > 0 && is_compose(&chain[step - 1]);
                 let later = &chain[step..];
-                assert!(is_selected || later.iter().all(is_compose), "{words}");
+                assert!(later.iter().all(is_compose), "{words}");
                 continue;
             };
             // The left side is in the finished frame, and turned as it is.

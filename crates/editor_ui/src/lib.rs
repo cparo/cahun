@@ -36,6 +36,8 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod compose_controls;
+mod compose_view;
 mod controls;
 mod curve_changes;
 mod curve_pointer;

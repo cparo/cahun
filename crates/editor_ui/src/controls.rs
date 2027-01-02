@@ -11,6 +11,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill, Left, Right};
 
 use crate::app::Message;
+use crate::compose_controls::{proposal, quarter_turns, ratio};
 use crate::curve_changes::{allow_falling, is_between, join_handles};
 use crate::curve_pointer::{MARGIN, STOP, WIDGET};
 use crate::curve_view::CurveView;
@@ -62,18 +63,24 @@ pub fn controls<'a>(
             Some("Judge sharpening at 100% zoom. At other sizes, the finest detail does not show.")
         }
         EditKind::Compose(_) => Some(
-            "Sets which part of the photo is shown and exported. Nothing outside it is lost: switch this off to see \
-             the full image.",
+            "Drag the frame to move it, and its edges and corners to change its size. Nothing outside it is lost. Select \
+             another step to see the photo cut to it.",
         ),
         EditKind::Exposure(_) | EditKind::ToneCurve(_) => None,
     };
     let note = words.map(note);
+    let placing = editing.placing();
+    let frame = placing.as_ref().map(|placing| {
+        let controls = column![proposal(placing), ratio(editing, placing)];
+        controls.spacing(16)
+    });
+    let turns = placing.as_ref().map(|_| quarter_turns());
     let remove = button("Remove edit")
         .style(button::secondary)
         .on_press(Message::State(Event::EditRemoved));
     let controls = column![text(kinds::name(&edit.kind)).size(18), enabled];
-    let controls = controls.push(grid).extend(numbers).push(falling);
-    let controls = controls.push(note).push(remove);
+    let controls = controls.push(grid).push(frame).extend(numbers);
+    let controls = controls.push(turns).push(falling).push(note).push(remove);
     panel(controls.spacing(16))
 }
 
@@ -326,6 +333,6 @@ fn jpeg_settings(panel: &ExportPanel) -> Element<'_, Message> {
 }
 
 /// Something worth knowing about the controls above it.
-fn note(words: &str) -> Element<'_, Message> {
+pub fn note(words: &str) -> Element<'_, Message> {
     text(words).size(13).style(text::secondary).into()
 }

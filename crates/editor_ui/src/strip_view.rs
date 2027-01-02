@@ -16,7 +16,7 @@ use crate::kinds::NewEdit;
 use crate::rendering::STEP_PICTURE;
 use crate::state::Event;
 use crate::step_picture::StepPicture;
-use crate::strip::{ADD_WIDTH, GAP, STEP_WIDTH, Strip, StripStep};
+use crate::strip::{ADD_WIDTH, GAP, STEP_WIDTH, Share, Strip, StripStep, WHOLE};
 use crate::unseen::Unseen;
 
 /// The name of the part that scrolls.
@@ -105,16 +105,22 @@ fn gap(is_landing: bool) -> Element<'static, Message> {
     gap.align_x(Center).into()
 }
 
+/// How large this part of a picture of this size is drawn, in logical pixels: as large as there is room for. All of a picture is not
+/// drawn larger than for a screen that has two pixels for each logical one.
+fn shown_size((width, height): (u32, u32), part: Share) -> (f32, f32) {
+    let [_, _, wide, high] = part;
+    let (width, height) = (width as f32 * wide, height as f32 * high);
+    let scale = (PICTURE.0 / width).min(PICTURE.1 / height);
+    let scale = if part == WHOLE { scale.min(0.5) } else { scale };
+    (width * scale, height * scale)
+}
+
 /// One step: a picture of the image after it, and its name.
 fn step_view(step: StripStep, is_selected: bool, is_dragged: bool) -> Element<'static, Message> {
     let picture = step.picture.map(|picture| {
-        let (width, height) = picture.size();
-        let picture = shader(StepPicture(picture));
-        center(
-            picture
-                .width(width as f32 / 2.0)
-                .height(height as f32 / 2.0),
-        )
+        let (width, height) = shown_size(picture.size(), step.part);
+        let picture = shader(StepPicture(picture, step.part));
+        center(picture.width(width).height(height))
     });
     let mark = step.is_skipped.then(|| text("Skipped").size(13));
     let is_dimmed = step.is_skipped || is_dragged;
@@ -277,6 +283,21 @@ mod tests {
         {
             (Some(Message::State(event)), ..) => Some(event),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn test_shown_size_keeps_the_shape_of_the_part() {
+        for (size, part, expected) in [
+            ((240, 160), WHOLE, (120.0, 80.0)),
+            ((106, 160), WHOLE, (53.0, 80.0)),
+            // Those made while a compose edit is in use are larger.
+            ((480, 320), WHOLE, (120.0, 80.0)),
+            ((200, 320), WHOLE, (50.0, 80.0)),
+            ((200, 320), [0.0, 0.25, 1.0, 0.5], (100.0, 80.0)),
+            ((60, 40), WHOLE, (30.0, 20.0)),
+        ] {
+            assert_eq!(shown_size(size, part), expected, "{size:?}");
         }
     }
 

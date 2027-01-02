@@ -137,12 +137,27 @@ impl Framing {
 pub struct Frame {
     pose: Pose,
     part: Part,
+    /// The angle of the compose edit that is in use, if it is all that this receives.
+    opened: Option<f32>,
 }
 
 impl Frame {
     /// The frame that is this part of an image with this pose.
     pub(crate) fn new(pose: Pose, part: Part) -> Self {
-        Self { pose, part }
+        Self {
+            pose,
+            part,
+            opened: None,
+        }
+    }
+
+    /// The frame that holds all that a compose edit receives, which is this part of an image with this pose. That edit turned it
+    /// by this many degrees, so the corners can lie outside the photo.
+    pub(crate) fn open(pose: Pose, part: Part, degrees: f32) -> Self {
+        Self {
+            opened: Some(degrees),
+            ..Self::new(pose, part)
+        }
     }
 
     /// The frame that is all of an upright photo with this width and height.
@@ -158,6 +173,24 @@ impl Frame {
     /// Which part of the image it is. That is also the part of the upright photo, unless a compose edit turned it.
     pub fn part(&self) -> Part {
         self.part
+    }
+
+    /// Whether it is not one that the photo is ever cut to, but all that there is to place one in
+    /// ([`EditChain::opened`](crate::edit::EditChain::opened)).
+    pub fn is_open(&self) -> bool {
+        self.opened.is_some()
+    }
+
+    /// By how many degrees the compose edit in use turned an open one.
+    pub(crate) fn opened_angle(&self) -> Option<f32> {
+        self.opened
+    }
+
+    /// Where the picture inside `other` is in the picture inside this one, in pixels from its top left corner. `None` if the photo
+    /// lies otherwise there, or some of it is outside.
+    pub fn part_of(&self, other: &Self) -> Option<Part> {
+        let is_inside = self.pose == other.pose && self.part.holds(&other.part);
+        is_inside.then(|| other.part.within(&self.part))
     }
 
     /// The width and height of the picture inside it.

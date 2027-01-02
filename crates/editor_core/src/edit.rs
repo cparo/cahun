@@ -8,6 +8,7 @@ use crate::error::Abandoned;
 use crate::exposure::Exposure;
 use crate::frame::{Frame, Framed, Framing};
 use crate::image::{Image, Oklab};
+use crate::placing::Placing;
 use crate::route::Route;
 use crate::sharpening::Sharpening;
 use crate::state::Step;
@@ -163,6 +164,38 @@ impl EditChain {
     /// The frame after every enabled edit, of a photo with this framing.
     pub fn frame(&self, framing: &Framing) -> Frame {
         self.route(framing, Frame::whole(framing.size())).last()
+    }
+
+    /// The chain to show while the compose edit at this place is in use, in a photo with this framing: with all that there is
+    /// to place its frame in, turned by its angle if it is enabled. Later compose edits are skipped, since they would turn and cut that.
+    /// The chain stays the same while only the frame changes. `None` if there is no compose edit there.
+    ///
+    /// It is only to be shown. The corners of a turned picture then lie outside the photo.
+    pub fn opened(&self, at: usize, framing: &Framing) -> Option<Self> {
+        let placing = Placing::new(self, at, framing)?;
+        // An edit that finds no room for a frame does not turn the photo either.
+        let angle = if self.edits[at].enabled && placing.is_turned() {
+            placing.edit().angle()
+        } else {
+            0.0
+        };
+        let mut chain = self.clone();
+        chain.edits[at] = Edit::new(EditKind::Compose(placing.edit().opened(angle)));
+        for later in &mut chain.edits[at + 1..] {
+            later.enabled &= !later.kind.sets_frame();
+        }
+        Some(chain)
+    }
+
+    /// The frame after each edit, skipped ones included, in a photo with this framing.
+    pub fn frames(&self, framing: &Framing) -> Vec<Frame> {
+        let route = self.route(framing, Frame::whole(framing.size()));
+        let mut applied = 0;
+        let frames = self.edits.iter().map(|edit| {
+            applied += usize::from(edit.enabled);
+            route.frame(applied)
+        });
+        frames.collect()
     }
 
     /// The way of an image through the enabled edits, which has the frame `start` before them.

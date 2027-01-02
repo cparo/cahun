@@ -139,9 +139,9 @@ guide = "golden ratio"
   - `"as shot"` – the frame that was set in the camera. Without one, that is the full image.
   - `"full image"` – everything that the sensor recorded.
   - `"free"`, or two numbers such as `"1:1"`, `"5:4"`, `"4:3"`, `"3:2"`, `"16:9"` or `"7:5"`. Each is a whole number from 1 to 10,000, and neither
-    can be more than 100 times the other. A photo taken upright gets `"2:3"` for `"3:2"`. **These have no effect yet:** you have to place such a frame on
-    each photo, which Cahun cannot do so far. Until then the photo keeps its frame as shot, and `cahun develop` says so in a line that starts with
-    `Warning:`.
+    can be more than 100 times the other. A photo taken upright gets `"2:3"` for `"3:2"`. You have to place such a frame on
+    each photo: [start a project](projects.md#starting-a-project), and select its [compose edit](projects.md#compose). Until then the photo keeps its
+    frame as shot, and `cahun develop` says so in a line that starts with `Warning:`.
 - **guide** (default `"golden ratio"`) – lines to help you compose: `"none"`, `"center lines"`, `"thirds"`, `"golden ratio"` or `"diagonals"`. Cahun
   keeps your choice, but does not draw the lines yet. They are never in the image.
 - **spiral** – for the golden ratio only. Leave it out for no spiral, or write

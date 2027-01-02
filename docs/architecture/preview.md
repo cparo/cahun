@@ -34,7 +34,7 @@ While a control moves, the window must show a quick preview. When an adjustment 
 - A picture must never replace one of newer edits, nor a quick one an exact one of the same edits. Results for a photo that was
   closed must be dropped.
 - If a quick preview is still running when the control is released, the last position must get a quick preview too. A typed value
-  gets only an exact one.
+  gets only an exact one, except where the photo then lies [elsewhere in the picture](#the-photo-while-compose-is-in-use).
 - `editor_ui::previews` must decide what to calculate next, without threads, a clock or drawing.
 
 ([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
@@ -58,7 +58,7 @@ While a control moves, the window must show a quick preview. When an adjustment 
 ## Benchmark
 
 `cargo run --release -p cahun --example preview_times -- PHOTO.RAF` must time the previews of every setting, with the chain that the photo opens with
-plus sharpening and another exposure edit, moved by the window's own controls ([numbers](window.md#controls-of-numbers), [tone curve](window.md#tone-curve-editor)),
+plus a compose edit, sharpening and another exposure edit in that order, moved by the window's own controls ([numbers](window.md#controls-of-numbers), [tone curve](window.md#tone-curve-editor)),
 from a new setting to the picture that the graphics processor gets, both at fit and at 100%, each with and without the
 [wipe](window.md#wipe). It is the test of [Stay responsive](constraints.md#rules-every-change-must-respect), and a person must run it on
 the reference machine after a change that could slow the previews. A new setting must be added to it. With `--while-exporting` before the photo, it measures the same during exports, and with `--turned`, with a
@@ -105,6 +105,20 @@ view go by, is that of the frame.
 [ADR-0152](../adrs/0152-a-strip-picture-shows-the-frame-of-its-step-and-a.md),
 [ADR-0154](../adrs/0154-a-frame-shifts-before-it-shrinks-and-beyond-a.md))
 
+## The photo while compose is in use
+
+While [compose](compose.md#composing-in-the-window) is in use, the previews must run the chain with all that the selected compose edit receives, turned by
+its angle, and with every later edit except compose edits (`EditChain::opened`).
+
+- That chain must not hold the frame, so that moving the frame calculates nothing again. An export must never use it.
+- Inside the frame, the pixels must be exactly those of the finished image, unless a later compose edit changes them.
+- The frame drawn over a picture must be the one for the angle that the picture was made with.
+- When the picture shown has another angle, or compose comes into use or is left, a quick preview must be made even though no control moves.
+- The strip's pictures must be made of the same chain and drawn cut to the frame after their step. Where the picture was made for another angle, they must
+  be cut to that of the selected edit until the next exact preview. They must have twice the width and height, unless the chain has more than 100 edits.
+
+([ADR-0156](../adrs/0156-while-compose-is-in-use-the-preview-leaves-out-its.md))
+
 ## Step pictures, histogram and wipe
 
 - The strip's pictures and the tone curve's histogram must be updated by the exact preview only.
@@ -122,7 +136,8 @@ view go by, is that of the frame.
   while there is no left side yet may the finished image come first.
 - A quick preview must bring each side into sRGB only where it is seen. When moving or hiding the line shows more before the exact preview
   is ready, another quick one must be made. Until then, the last exact one shows there, as when a [zoomed](#zoom) photo moves.
-- The left side must be made only while the wipe is shown. Selecting a step may start nothing but the new left side, and a left side that
+- The left side must be made only while the wipe is shown. Selecting a step may start nothing but the new left side and the picture
+  [for compose](#the-photo-while-compose-is-in-use), and a left side that
   stays the same must not be made again at full size.
 
 ([ADR-0068](../adrs/0068-the-preview-is-quick-while-a-control-moves-and.md),
