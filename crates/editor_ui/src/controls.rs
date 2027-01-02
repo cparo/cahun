@@ -57,9 +57,17 @@ pub fn controls<'a>(
     let numbers = editing.numbers().iter();
     let numbers = numbers.filter(|number| number.has_slider());
     let numbers = numbers.map(|this| number(editing, *this));
-    let note = matches!(edit.kind, EditKind::Sharpening(_)).then(|| {
-        note("Judge sharpening at 100% zoom. At other sizes, the finest detail does not show.")
-    });
+    let words = match edit.kind {
+        EditKind::Sharpening(_) => {
+            Some("Judge sharpening at 100% zoom. At other sizes, the finest detail does not show.")
+        }
+        EditKind::Compose(_) => Some(
+            "Sets which part of the photo is shown and exported. Nothing outside it is lost: switch this off to see \
+             the full image.",
+        ),
+        EditKind::Exposure(_) | EditKind::ToneCurve(_) => None,
+    };
+    let note = words.map(note);
     let remove = button("Remove edit")
         .style(button::secondary)
         .on_press(Message::State(Event::EditRemoved));

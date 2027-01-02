@@ -215,6 +215,7 @@ mod tests {
     use editor_core::edit::{Edit, EditKind};
     use editor_core::export::ExportFormat;
     use editor_core::exposure::Exposure;
+    use editor_core::frame::Framing;
     use editor_core::sharpening::Sharpening;
     use editor_core::state::State;
     use editor_core::white_balance::ChosenLight;
@@ -427,7 +428,7 @@ mod tests {
             let raw = folder.path().join("photo.raf");
             std::fs::write(&raw, test_files::raw::raf())?;
             let opened = SystemFiles::default().read_photo(&raw)?;
-            let state = edited()?;
+            let state = edited()?.suited_to(&Framing::of(&opened.sensor));
             let Source::Raw { raw: source, .. } = &opened.source else {
                 return Err("not a raw file".into());
             };
@@ -500,12 +501,12 @@ mod tests {
         let from_preset = image(&started.raw, Some(&preset), "preset.tif")?;
         assert!(from_project == from_preset);
         assert!(image(&started.raw, None, "plain.tif")? != from_preset);
-        // The window reads it without a question, and has all but the skipped edit.
+        // The window reads it without a question, and has all but the skipped edit and the compose edit.
         let read = PresetFiles::default().read(&preset);
         let read = read.map_err(|error| format!("{error:?}"))?;
         assert!(read.mistakes.is_empty());
         let mut expected = started.state.chain.clone();
-        expected.edits.retain(|edit| edit.enabled);
+        (expected.edits).retain(|edit| edit.enabled && !edit.kind.sets_frame());
         assert_eq!(read.state.chain, expected);
         Ok(())
     }

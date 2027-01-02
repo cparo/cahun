@@ -23,7 +23,7 @@ If the folder cannot hold the project, because it is read-only for example, Cahu
 
 The strip under the photo shows how it is made, from left to right. First comes the **Sensor stage**, which turns the raw file into a picture, and
 then every edit, in the order in which they are applied. The order matters: sharpening before a tone curve does not look the same as after it.
-Each step has a picture of the photo as it is after that step. The pictures are updated when you finish a change.
+Each step has a picture of the photo as it is after that step, so those before a **Compose** edit show the full image. The pictures are updated when you finish a change.
 
 Click a step to select it. Its controls then appear beside the photo, and a line in the photo
 [compares the step with the finished photo](README.md#comparing-a-step-with-the-finished-photo). Without a project, you can look at
@@ -33,6 +33,9 @@ the steps, but not change them.
   - **Exposure**: starts at 0, and so changes nothing yet.
   - **Tone curve**: starts as a straight line, which changes nothing until you [shape it](#tone-curve).
   - **Sharpening**: sharpens with the [default settings](#sharpening), which you can then change.
+  - **Compose**: gives the photo the frame that you set in the camera, if any.
+- **Compose** – a photo taken with another [aspect ratio](glossary.md#aspect-ratio) than 3:2 has this edit from the start. Nothing outside the frame is
+  lost: turn the edit off or remove it to see the full image, or add it to get the frame back. It has no settings in the window yet.
 - **Moving an edit** – drag it to another place. A line shows where it will land. In a long strip, hold it at the left or right end to
   scroll. Press Escape before you let go to leave it where it was. The sensor stage always stays first.
 - **Enabled** (default on), beside the photo – turn it off to see the photo without the selected edit. The edit stays in the strip, marked
@@ -164,7 +167,7 @@ point.
 
 Behind the curve is a [histogram](glossary.md#histogram) of the photo as it reaches this edit, on the same scale from left to right. Pixels
 that are too dark for the grid, black ones included, are a bar to the left of it, and those that are too bright are a bar to the right. The
-histogram is updated when you finish a change. Cahun never changes a curve because of it.
+histogram is updated when you finish a change, and counts the full image, also outside the frame. Cahun never changes a curve because of it.
 
 To write a curve as text, use a [preset](presets.md#tone-curve). To use it on other photos, [save a preset](presets.md#saving-a-preset).
 

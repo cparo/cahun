@@ -71,6 +71,7 @@ mod tests {
     use std::sync::Arc;
 
     use editor_core::export::{ChromaSubsampling, ExportSettings, JpegQuality, JpegSettings};
+    use editor_core::frame::Framing;
     use editor_core::state::State;
     use editor_core::workers::{AbandonSwitch, RightOfWay, Workers};
     use editor_ui::{Files, OpenPhoto, Opened, Project, RawPhoto, Source};
@@ -95,8 +96,8 @@ mod tests {
             let opened = SystemFiles::default().read_photo(path)?;
             let (photo, state): (Arc<dyn OpenPhoto>, _) = match &opened.source {
                 Source::Raw { raw, .. } => {
-                    let room = opened.sensor.calibration().highlight_room;
-                    (Arc::<dyn RawPhoto>::clone(raw), State::starting(room))
+                    let state = State::opening(&opened.sensor);
+                    (Arc::<dyn RawPhoto>::clone(raw), state)
                 }
                 Source::Project { project, state } => {
                     (Arc::<dyn Project>::clone(project), state.clone())
@@ -169,9 +170,12 @@ mod tests {
             chroma_subsampling: ChromaSubsampling::Ratio420,
         };
         for format in [ExportFormat::Jpeg, ExportFormat::Tiff] {
-            let mut state = State::starting(0.72);
+            let open = Open::new(&raw)?;
+            // The made-up photo was cropped in the camera.
+            assert!(open.state.chain.has_compose());
+            let mut state = open.state.clone();
             state.export = ExportSettings { format, jpeg };
-            let project = start(&Open::new(&raw)?, &state)?;
+            let project = start(&open, &state)?;
             for source in [&raw, &project] {
                 let mut open = Open::new(source)?;
                 open.state.export.format = format;
@@ -228,7 +232,7 @@ mod tests {
             // From the raw file, from a project started with it, and from that project opened again.
             let window = folder.path().join(format!("window.{ending}"));
             let mut open = Open::new(&raw)?;
-            open.state = read.state;
+            open.state = read.state.suited_to(&Framing::of(&open.opened.sensor));
             open.export(&window)?;
             assert!(std::fs::read(&window)? == command, "{name}");
             let project = start(&open, &open.state)?;

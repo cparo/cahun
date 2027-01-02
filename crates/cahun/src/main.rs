@@ -39,8 +39,8 @@ fn main() -> Result<()> {
             output,
             export,
         } => {
-            for warning in develop::develop(&photo, preset.as_deref(), &output, &export)? {
-                eprintln!("Warning: {warning}");
+            for note in develop::develop(&photo, preset.as_deref(), &output, &export)? {
+                eprintln!("Warning: {note}");
             }
         }
         Command::Edit(photo) => window::open(photo)?,

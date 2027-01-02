@@ -48,6 +48,7 @@ type = "compose"
 version = 1
 ratio = "3:2"
 guide = "golden ratio"
+spiral = { quadrant = "lower right", direction = "clockwise", stretched = true }
 ```
 
 - Names must be the words of `GLOSSARY.md`. Curve handles are positions on the curve's grid, not offsets.
@@ -56,6 +57,9 @@ guide = "golden ratio"
   sensor is used. Cahun must write every setting.
 - `format_version` is a whole number that goes up only when the existing layout changes meaning, not when an edit is added.
 - `1` and `1.0` must mean the same. Numbers must be written so that they read back exactly.
+- `spiral` holds the options of a compose edit's [spiral](compose.md#guides), is only for the guide "golden ratio", and must be left out when there is no
+  spiral. Each of its options may be left out.
+- A compose edit's `angle`, `center` and `size` must be mistakes in a preset, and the message must say that they belong to one photo.
 - A curve point whose handles the user split has `split = true`. Without it, handles up to 1° out of line must be accepted
   and used as written, and beyond that are a mistake.
 - Presets must be saved as `.toml`, and read whatever the file is called. The file name is the preset's name.
@@ -139,9 +143,13 @@ Folder" must open it in the Finder, and create it first if there is none. A pres
 "Apply Preset…" in the File menu must replace the open project's sensor stage settings, whole edit chain and export settings.
 
 - It must be one undo step, without confirmation. Undoing it must leave the export settings as the preset set them.
-- When the preset has no compose edit, the project's own compose edit must be kept, at the end of the preset's chain.
+- When the preset has no compose edit, the project's own ones must be kept, skipped ones too, in their order at the end of the preset's chain. A
+  project without any must get an as-shot one if the photo was cropped in the camera.
+- No more edits may be added than a preset can hold.
+- Only the ratios of the preset may be [turned to suit the photo](compose.md#ratios).
 
-([ADR-0096](../adrs/0096-applying-a-preset-to-an-open-project-is-one-undo.md))
+([ADR-0096](../adrs/0096-applying-a-preset-to-an-open-project-is-one-undo.md),
+[ADR-0153](../adrs/0153-saved-presets-leave-out-compose-until-its-controls.md))
 
 ## Saving a preset
 
@@ -149,6 +157,7 @@ Folder" must open it in the Finder, and create it first if there is none. A pres
 
 - It must hold the sensor stage settings, chain and export settings as they are when the save dialog closes. A control that still moves must be
   finished first. Where no demosaicing method was chosen, the default for the photo's sensor must be written.
+- [Skipped edits](editing.md#skipped-edits) must be left out. So must compose edits, until the window can place the frame that their ratio needs.
 - It must not be an undo step, leave the project unsaved, or change the last preset used.
 - The dialog must suggest the name `New preset.toml` in the [presets folder](#presets-folder), which must be created if there is none. If there
   can be none, it must suggest the project's folder.
@@ -159,12 +168,13 @@ Folder" must open it in the Finder, and create it first if there is none. A pres
   cannot be read, is over 1 MiB, or has a `#` and is not valid TOML. A `#` in quotes must not count.
 - A preset over the limits for reading one must not be saved. A failed save must leave the old file as it was, and no incomplete file.
 
-([ADR-0150](../adrs/0150-cahun-asks-before-a-saved-preset-replaces-a-file.md))
+([ADR-0150](../adrs/0150-cahun-asks-before-a-saved-preset-replaces-a-file.md),
+[ADR-0153](../adrs/0153-saved-presets-leave-out-compose-until-its-controls.md))
 
 ## Presets on the command line
 
 `cahun develop --preset PRESET FILE OUTPUT` must apply one preset, and `develop` without it the starting chain. For each edit
 left out because it needs the user's input, one line on standard error must give its place in the chain, its type and what
-it needs. The image must still be created, and the command succeed.
+it needs. The image must still be created, and the command succeed. The same goes for the edits of a project.
 
 ([ADR-0056](../adrs/0056-a-preset-is-applied-with-an-option-of-the-develop.md))

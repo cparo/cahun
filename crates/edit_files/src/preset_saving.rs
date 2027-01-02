@@ -10,7 +10,7 @@ use toml::de::DeTable;
 use crate::disk::{Disk, SystemDisk, Temporary};
 use crate::error::{PresetError, PresetSaveError};
 use crate::preset::{MAX_EDITS, MAX_FILE_BYTES, read_contents};
-use crate::state::write_preset_text;
+use crate::state::{goes_in_preset, write_preset_text};
 
 /// What to do about a file that already has the preset's name.
 #[derive(Clone, Copy)]
@@ -33,7 +33,7 @@ pub enum Comments {
     Unknown,
 }
 
-/// Saves a preset at `path` that gives other photos this state, without its skipped edits. Where no demosaicing method
+/// Saves a preset at `path` that gives other photos this state, without its skipped edits and its compose edits. Where no demosaicing method
 /// was chosen, it names the default for the photo's filters, `layout`.
 ///
 /// # Errors
@@ -56,7 +56,7 @@ fn write_on(
     layout: &FilterLayout,
     existing: Existing<'_>,
 ) -> Result<(), PresetSaveError> {
-    let edits = state.chain.edits.iter().filter(|edit| edit.enabled);
+    let edits = state.chain.edits.iter().filter(|edit| goes_in_preset(edit));
     if edits.count() > MAX_EDITS {
         return Err(PresetSaveError::TooManyEdits);
     }

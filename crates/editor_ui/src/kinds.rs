@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use editor_core::compose::Compose;
 use editor_core::edit::{Edit, EditKind};
 use editor_core::exposure::Exposure;
 use editor_core::sharpening::Sharpening;
@@ -16,6 +17,7 @@ pub fn name(kind: &EditKind) -> &'static str {
         EditKind::Exposure(_) => "Exposure",
         EditKind::ToneCurve(_) => "Tone curve",
         EditKind::Sharpening(_) => "Sharpening",
+        EditKind::Compose(_) => "Compose",
     }
 }
 
@@ -28,11 +30,18 @@ pub enum NewEdit {
     ToneCurve,
     /// Sharpening with its default settings.
     Sharpening,
+    /// The frame as shot.
+    Compose,
 }
 
 impl NewEdit {
     /// Every one, in the order in which they are offered.
-    pub const ALL: [Self; 3] = [Self::Exposure, Self::ToneCurve, Self::Sharpening];
+    pub const ALL: [Self; 4] = [
+        Self::Exposure,
+        Self::ToneCurve,
+        Self::Sharpening,
+        Self::Compose,
+    ];
 
     /// The edit as it is added.
     pub fn edit(self) -> Edit {
@@ -40,6 +49,7 @@ impl NewEdit {
             Self::Exposure => EditKind::Exposure(Exposure::default()),
             Self::ToneCurve => EditKind::ToneCurve(ToneCurve::default()),
             Self::Sharpening => EditKind::Sharpening(Sharpening::default()),
+            Self::Compose => EditKind::Compose(Compose::default()),
         })
     }
 }
@@ -59,7 +69,7 @@ mod tests {
         for (new, expected) in
             NewEdit::ALL
                 .into_iter()
-                .zip(["Exposure", "Tone curve", "Sharpening"])
+                .zip(["Exposure", "Tone curve", "Sharpening", "Compose"])
         {
             assert!(new.edit().enabled);
             assert_eq!(new.to_string(), expected);

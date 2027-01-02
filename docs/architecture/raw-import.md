@@ -27,3 +27,5 @@ balance levels, dynamic range push, [highlight room](editing.md#starting-chain),
 - What a file does not state is a constant of the camera model in `raw_import`: the white level, and the
   matrix from CIE XYZ to the camera's colors
   ([ADR-0034](../adrs/0034-the-x-e3-s-colors-are-converted-with-dcraw-s.md)).
+- An aspect ratio that is missing, zero or negative must become that of the full image
+  ([ADR-0151](../adrs/0151-frames-are-on-whole-pixels-and-impossible-ratios.md)).

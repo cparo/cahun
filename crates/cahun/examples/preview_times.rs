@@ -69,10 +69,10 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Exports the photo with the starting chain and sharpening, as a JPEG and a TIFF file in turn, until that is
+/// Exports the photo with the chain that it opens with and sharpening, as a JPEG and a TIFF file in turn, until that is
 /// abandoned. Gives how long each took.
 fn export_until(sensor: &SensorValues, workers: &Workers) -> Result<Vec<Duration>> {
-    let mut state = State::starting(sensor.calibration().highlight_room);
+    let mut state = State::opening(sensor);
     let sharpening = EditKind::Sharpening(Sharpening::default());
     state.chain.edits.push(Edit::new(sharpening));
     let path = std::env::temp_dir().join(format!("cahun-times-{}", std::process::id()));
@@ -83,7 +83,7 @@ fn export_until(sensor: &SensorValues, workers: &Workers) -> Result<Vec<Duration
         let export = || -> Result<()> {
             let developed = develop(sensor, &state.sensor_stage, workers)?;
             let edited = state.chain.apply(developed.image, workers)?;
-            let image = encode_srgb(fit_to_srgb(edited, workers)?, workers)?;
+            let image = encode_srgb(fit_to_srgb(edited.cut(workers)?, workers)?, workers)?;
             let existing = Existing::ReplaceIf(&|| true);
             image_export::write_file(&path, &image, &state.export, existing, workers)?;
             Ok(())

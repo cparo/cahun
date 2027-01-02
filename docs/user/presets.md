@@ -31,8 +31,8 @@ stops = 0.33
     the photo's sensor.
 - **[export]**, **[jpeg_export]** and **[tiff_export]** hold the [export settings](#export-settings), and can be left out.
 - Each **[[edit]]** block is one edit. They are applied from top to bottom, and there can be up to 1,000.
-  - **type** is required, and says which edit it is. It can be [`"exposure"`](#exposure),
-    [`"sharpening"`](#sharpening) or [`"tone curve"`](#tone-curve).
+  - **type** is required, and says which edit it is. It can be [`"compose"`](#compose),
+    [`"exposure"`](#exposure), [`"sharpening"`](#sharpening) or [`"tone curve"`](#tone-curve).
   - **version** keeps the edit looking the same in later versions of Cahun. It is 1 if left out, which is the
     only version so far.
   - The other lines are the edit's own settings. Any left out has its default.
@@ -73,6 +73,8 @@ The folder is `~/Library/Application Support/Cahun/Presets`, in case you want to
 Choose **Apply Preset…** in the **File** menu, and then a preset. It replaces every edit in the project, the settings of its sensor stage and
 its export settings. Cahun also remembers it for the next raw file.
 
+If the preset has no [compose](#compose) edit, the project keeps its own, and so the photo its frame.
+
 **Undo** brings back the edits and the sensor stage in one step. The export settings stay as the preset set them.
 
 ### Saving a preset
@@ -81,6 +83,7 @@ To use a look on other photos, choose **Save Preset…** in the **File** menu wh
 [the presets folder](#the-presets-folder), and adds `.toml` to the name if it is missing. Saved there, the preset appears in the list. You can save it anywhere else too.
 
 - The preset holds every edit, the settings of the sensor stage and the export settings. [Skipped edits](projects.md#the-strip) are left out.
+- [Compose](#compose) edits are left out too for now. Each photo that gets the preset keeps its own frame.
 - The white balance stays as shot, so that each photo keeps its own, unless you set numbers or picked a gray place. Then those numbers are saved.
 - The project does not change, and the next raw file still opens with the preset you used last.
 
@@ -117,6 +120,35 @@ chroma_subsampling = "4:4:4"
 - **quality** and **chroma_subsampling** – the same as the [options for JPEG files](README.md#image-files), with the same ranges and
   defaults. They are used for every JPEG file, and ignored for a TIFF file.
 - **[tiff_export]** has no settings yet.
+
+## Compose
+
+Sets the frame: which part of the photo the image shows. Edits after it still use what lies outside, and only the new file leaves it out. A photo
+taken with another [aspect ratio](glossary.md#aspect-ratio) than 3:2 gets the frame that was set in the camera, unless a preset says something
+else here.
+
+```toml
+[[edit]]
+type = "compose"
+version = 1
+ratio = "as shot"
+guide = "golden ratio"
+```
+
+- **ratio** (default `"as shot"`) – the shape of the frame:
+  - `"as shot"` – the frame that was set in the camera. Without one, that is the full image.
+  - `"full image"` – everything that the sensor recorded.
+  - `"free"`, or two numbers such as `"1:1"`, `"5:4"`, `"4:3"`, `"3:2"`, `"16:9"` or `"7:5"`. Each is a whole number from 1 to 10,000, and neither
+    can be more than 100 times the other. A photo taken upright gets `"2:3"` for `"3:2"`. **These have no effect yet:** you have to place such a frame on
+    each photo, which Cahun cannot do so far. Until then the photo keeps its frame as shot, and `cahun develop` says so in a line that starts with
+    `Warning:`.
+- **guide** (default `"golden ratio"`) – lines to help you compose: `"none"`, `"center lines"`, `"thirds"`, `"golden ratio"` or `"diagonals"`. Cahun
+  keeps your choice, but does not draw the lines yet. They are never in the image.
+- **spiral** – for the golden ratio only. Leave it out for no spiral, or write
+  `spiral = { quadrant = "lower right", direction = "clockwise", stretched = true }`, which also shows the defaults. A **quadrant** is `"upper left"`,
+  `"upper right"`, `"lower left"` or `"lower right"`, and a **direction** is `"clockwise"` or `"counterclockwise"`.
+
+An angle, or the place or size of a frame, cannot be in a preset, as it suits only one photo.
 
 ## Exposure
 

@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use editor_core::EditError;
+use editor_core::compose::Compose;
 use editor_core::develop::{Demosaicing, SensorStage, WhiteBalanceSetting};
 use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::export::{
@@ -23,6 +24,7 @@ use editor_core::white_balance::ChosenLight;
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
+use crate::compose::read_compose;
 use crate::curve::read_tone_curve;
 use crate::error::{Mistake, PresetError};
 use crate::table::{Mistakes, Table, describe, quoted_list, to_whole_number};
@@ -74,6 +76,8 @@ struct EditFormat {
     name: &'static str,
     /// The versions this Cahun has.
     versions: &'static [u32],
+    /// The settings that belong to one photo, and so are a mistake in a preset.
+    photo_settings: &'static [&'static str],
     /// Reads the settings of one of those versions.
     read: fn(&mut Table<'_>, &mut Mistakes, u32) -> Result<EditKind, EditError>,
 }
@@ -83,6 +87,7 @@ const EDITS: &[EditFormat] = &[
     EditFormat {
         name: "exposure",
         versions: Exposure::VERSIONS,
+        photo_settings: &[],
         read: |table, mistakes, version| {
             let stops = table.number(mistakes, "stops", &Exposure::STOPS);
             Exposure::new(version, stops).map(EditKind::Exposure)
@@ -91,6 +96,7 @@ const EDITS: &[EditFormat] = &[
     EditFormat {
         name: "tone curve",
         versions: ToneCurve::VERSIONS,
+        photo_settings: &[],
         read: |table, mistakes, version| {
             read_tone_curve(table, mistakes, version).map(EditKind::ToneCurve)
         },
@@ -98,6 +104,7 @@ const EDITS: &[EditFormat] = &[
     EditFormat {
         name: "sharpening",
         versions: Sharpening::VERSIONS,
+        photo_settings: &[],
         read: |table, mistakes, version| {
             let settings = SharpeningSettings {
                 amount: table.number(mistakes, "amount", &Sharpening::AMOUNT),
@@ -110,6 +117,14 @@ const EDITS: &[EditFormat] = &[
                 detail_limit: table.number(mistakes, "detail_limit", &Sharpening::DETAIL_LIMIT),
             };
             Sharpening::new(version, settings).map(EditKind::Sharpening)
+        },
+    },
+    EditFormat {
+        name: "compose",
+        versions: Compose::VERSIONS,
+        photo_settings: &["angle", "center", "size"],
+        read: |table, mistakes, version| {
+            read_compose(table, mistakes, version).map(EditKind::Compose)
         },
     },
 ];
@@ -541,6 +556,10 @@ fn read_edit(
     table.rename(format!("{place} ({name})"));
     let version = table.version(mistakes, format.versions)?;
     let enabled = layout == Layout::Preset || table.switch(mistakes, "enabled", true);
+    if layout == Layout::Preset {
+        let reason = "as it belongs to one photo and a preset is for any";
+        table.refuse(mistakes, format.photo_settings, reason);
+    }
     let before = mistakes.count();
     let read = (format.read)(&mut table, mistakes, version);
     // Settings that are right one by one can still be wrong together. If one was wrong by itself, its
@@ -591,7 +610,7 @@ mod tests {
         Ok(edits
             .filter_map(|edit| match &edit.kind {
                 EditKind::Exposure(exposure) => Some(exposure.stops()),
-                EditKind::ToneCurve(_) | EditKind::Sharpening(_) => None,
+                EditKind::ToneCurve(_) | EditKind::Sharpening(_) | EditKind::Compose(_) => None,
             })
             .collect())
     }
@@ -665,8 +684,8 @@ mod tests {
             mistakes("[[edit]]\nstops = 1")?,
             [
                 "line 1: \"format_version\" is missing, and must be 1",
-                "line 1: edit 1: \"type\" is missing, and must be \"exposure\", \"tone curve\" or \
-                 \"sharpening\"",
+                "line 1: edit 1: \"type\" is missing, and must be \"exposure\", \"tone curve\", \
+                 \"sharpening\" or \"compose\"",
             ]
         );
         Ok(())
@@ -730,7 +749,7 @@ mod tests {
                 "line 14: edit 2 (exposure): \"version\" is 2, which is unknown, perhaps from a newer \
                  Cahun; it must be 1",
                 "line 17: edit 3: \"type\" is \"bloom\", which is unknown, perhaps from a newer Cahun; \
-                 it must be \"exposure\", \"tone curve\" or \"sharpening\"",
+                 it must be \"exposure\", \"tone curve\", \"sharpening\" or \"compose\"",
                 "line 21: edit 4 (exposure): \"stops\" is \"1\", but must be a number from -5 to 5",
             ]
         );
@@ -1138,7 +1157,7 @@ mod tests {
             ),
             (
                 "[[edit]]\ntype = 1",
-                "edit 1: \"type\" is 1, but must be \"exposure\", \"tone curve\" or \"sharpening\"",
+                "edit 1: \"type\" is 1, but must be \"exposure\", \"tone curve\", \"sharpening\" or \"compose\"",
             ),
         ] {
             let found = mistakes(&format!("format_version = 1\n{entry}"))?;

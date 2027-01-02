@@ -191,18 +191,20 @@ impl Fields<'_, '_> {
         Ok(FilterLayout::new(tile(colors))?)
     }
 
-    /// The aspect ratio set in the camera, or that of the whole image, `crop`, if none is recorded.
+    /// The aspect ratio set in the camera. It is that of the whole image, `crop`, if none is recorded or a side of it is
+    /// not above zero.
     fn aspect_ratio(&self, crop: &Crop) -> Result<AspectRatio, RawError> {
         const TAG: u16 = 0x0115;
-        let recorded = self.value(Place::RawFile, tags::raf(TAG)).is_ok();
-        let [height, width] = if recorded {
-            self.raw_file(TAG)?
-        } else {
-            let whole = [crop.height, crop.width].map(u32::try_from);
-            let [Ok(height), Ok(width)] = whole else {
-                return Err(self.damaged("its image is impossibly large"));
-            };
-            [height, width]
+        let side = |side: &i64| u32::try_from(*side).ok().filter(|side| *side > 0);
+        if self.value(Place::RawFile, tags::raf(TAG)).is_ok() {
+            let sides: [i64; 2] = self.raw_file(TAG)?;
+            if let [Some(height), Some(width)] = sides.each_ref().map(side) {
+                return Ok(AspectRatio { width, height });
+            }
+        }
+        let whole = [crop.width, crop.height].map(u32::try_from);
+        let [Ok(width), Ok(height)] = whole else {
+            return Err(self.damaged("its image is impossibly large"));
         };
         Ok(AspectRatio { width, height })
     }
@@ -224,6 +226,8 @@ mod tests {
     use std::error::Error;
 
     use editor_core::develop::{SensorStage, develop};
+    use editor_core::frame::Framing;
+    use editor_core::state::State;
     use editor_core::white_balance::{ChosenLight, Light};
     use editor_core::workers::Workers;
 
@@ -262,19 +266,39 @@ mod tests {
     }
 
     #[test]
-    fn test_read_sensor_values_checks_the_aspect_ratio() -> Result<(), Box<dyn Error>> {
+    fn test_read_sensor_values_takes_a_missing_or_absurd_aspect_ratio_for_the_full_image()
+    -> Result<(), Box<dyn Error>> {
         let mut file = test_file::raf();
         let field = [0x01, 0x15, 0, 4, 0, 9, 0, 16];
         let at = file.windows(8).position(|bytes| bytes == field);
         let at = at.ok_or("no aspect ratio")?;
-        file[at + 5] = 0;
-        let result = read_sensor_values(&file);
-        assert!(matches!(result, Err(RawError::Unusable(_))), "{result:?}");
+        assert!(Framing::of(&read_sensor_values(&file)?).is_cropped());
+        let whole = AspectRatio {
+            width: 4,
+            height: 3,
+        };
+        // The first number is the height.
+        for (height, width) in [(0, 16), (9, 0), (0, 0)] {
+            file[at + 5] = height;
+            file[at + 7] = width;
+            let sensor = read_sensor_values(&file)?;
+            assert_eq!(sensor.calibration().aspect_ratio, whole);
+        }
+        // Below zero, far too wide, and far too high.
+        for (height, width) in [
+            ([0xff, 0xff], [0, 1]),
+            ([0, 1], [0x7f, 0xff]),
+            ([0x7f, 0xff], [0, 1]),
+        ] {
+            file[at + 4..at + 6].copy_from_slice(&height);
+            file[at + 6..at + 8].copy_from_slice(&width);
+            assert!(!Framing::of(&read_sensor_values(&file)?).is_cropped());
+        }
         // Now another field, so that there is none.
         file[at + 1] = 0x16;
-        let calibration = *read_sensor_values(&file)?.calibration();
-        let (width, height) = (4, 3);
-        assert_eq!(calibration.aspect_ratio, AspectRatio { width, height });
+        let sensor = read_sensor_values(&file)?;
+        assert_eq!(sensor.calibration().aspect_ratio, whole);
+        assert!(!Framing::of(&sensor).is_cropped());
         Ok(())
     }
 
@@ -420,8 +444,11 @@ mod tests {
                 file[at] = value;
                 // Either result is right; a panic or endless loop is not.
                 if let Ok(sensor) = read_sensor_values(&file) {
-                    let image = develop(&sensor, &SensorStage::default(), &Workers::all())?;
-                    assert!(image.image.pixels().iter().flatten().all(|v| v.is_finite()));
+                    let workers = Workers::all();
+                    let image = develop(&sensor, &SensorStage::default(), &workers)?.image;
+                    let image = State::opening(&sensor).chain.apply(image, &workers)?;
+                    let image = image.cut(&workers)?;
+                    assert!(image.pixels().iter().flatten().all(|v| v.is_finite()));
                 }
             }
         }

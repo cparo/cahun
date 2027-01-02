@@ -177,12 +177,12 @@ fn drag_curve(state: &mut State, step: Step, part: Part, share: f32) -> Option<(
     numbers::set_curve(state, step, curve)
 }
 
-/// Measures the previews of a photo that has the starting chain, sharpening and another exposure edit, for a photo area of this width and
+/// Measures the previews of a photo that has the chain it opens with, sharpening and another exposure edit, for a photo area of this width and
 /// height in physical pixels, which shows the middle of the photo at this level. Each is made `runs` times. At 100% and
 /// above there are none with half the width and height.
 ///
 /// With `has_wipe`, the wipe is shown, so that each preview needs a second picture, and the last entry is the time from
-/// selecting another step to its left side. Since the wipe is hidden for the last step of a chain, another exposure edit
+/// selecting another step to its left side. Since the wipe is hidden if nothing changes the image after a step, another exposure edit
 /// comes after sharpening, with and without it.
 ///
 /// An export that runs meanwhile has to give way to `right_of_way`, as in the window.
@@ -198,13 +198,16 @@ pub fn time_previews(
     runs: usize,
     right_of_way: &RightOfWay,
 ) -> Result<Vec<PreviewTimes>, MeasureError> {
-    let mut state = State::starting(sensor.calibration().highlight_room);
+    let mut state = State::opening(sensor);
+    // A photo that was cropped in the camera has a compose edit after these. Sharpening reads beyond the frame either way.
+    let after_curve = state.chain.edits.split_off(2);
     let sharpening = EditKind::Sharpening(Sharpening::default());
     state.chain.edits.push(Edit::new(sharpening));
     // The same chain with and without the wipe, so that both can be compared.
     let exposure = Exposure::new(1, 1.0 / 3.0)?;
     let last = Edit::new(EditKind::Exposure(exposure));
     state.chain.edits.push(last);
+    state.chain.edits.extend(after_curve);
     let shown = Shows {
         area,
         level,
@@ -437,7 +440,8 @@ impl Measured {
         // The photo itself is there before.
         if let Some(Job::Reduce(ticket, size, ..)) = self.next(look, false).pop() {
             let image = self.stage.finish(&look.chain, &Workers::all())?;
-            let right = Arc::new(Picture::new(&image, size, &Workers::all())?);
+            let frame = look.frame(self.stage.framing());
+            let right = Arc::new(Picture::new(&image, size, frame, &Workers::all())?);
             let pictures = Ok(Some(Sides { left: None, right }));
             self.previews.exact_ended(ticket, pictures);
         }

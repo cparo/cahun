@@ -3,7 +3,7 @@
 //!
 //! This crate reads and writes no files, draws nothing on screen, and holds no platform-specific
 //! code. [`develop::develop`] turns sensor values into a first color image, and
-//! [`edit::EditChain::apply`] applies edits to it. Modules:
+//! [`edit::EditChain::apply`] applies edits to it. Its picture is what [`frame::Framed::cut`] leaves. Modules:
 //!
 //! - [`metadata`]: the types that describe a photo's metadata.
 //! - [`sensor`]: sensor values, and what is needed to use them.
@@ -17,6 +17,8 @@
 //! - [`exposure`]: the exposure edit.
 //! - [`tone_curve`]: the tone curve edit.
 //! - [`sharpening`]: the sharpening edit.
+//! - [`compose`]: the compose edit, which sets the frame.
+//! - [`frame`]: the frame that an image in the edit chain carries.
 //! - [`histogram`]: how much of an image has each lightness, to show behind a tone curve.
 //! - `near_black`: how much of a change in lightness colors follow close to black.
 //! - `starting_curve`: the tone curves that photos open with.
@@ -40,12 +42,14 @@
 
 mod bezier;
 pub mod color;
+pub mod compose;
 mod demosaic;
 pub mod develop;
 pub mod edit;
 mod error;
 pub mod export;
 pub mod exposure;
+pub mod frame;
 pub mod histogram;
 mod homogeneity;
 pub mod hot_pixels;

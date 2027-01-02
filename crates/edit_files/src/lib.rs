@@ -9,6 +9,7 @@
 //! - `preset_saving`: saving a preset, and whether the file that it replaces has comments.
 //! - `presets_folder`: which presets the presets folder holds, and where a preset is.
 //! - `settings`: the settings file.
+//! - `compose`: reading and writing the settings of a compose edit.
 //! - `curve`: reading the settings of a tone curve.
 //! - `state`: writing the settings and edits that a project or a preset keeps.
 //! - `project`: a whole project, entry by entry.
@@ -24,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 mod archive;
+mod compose;
 mod curve;
 mod description;
 mod disk;

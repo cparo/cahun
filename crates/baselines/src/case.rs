@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use editor_core::develop::{Demosaicing, SensorStage, WhiteBalanceSetting, develop};
 use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::exposure::Exposure;
+use editor_core::frame::Framed;
 use editor_core::hot_pixels::HotPixelFix;
 use editor_core::image::{Image, Oklab};
 use editor_core::noise_reduction::NoiseReduction;
-use editor_core::sensor::SensorValues;
+use editor_core::sensor::{AspectRatio, SensorValues};
 use editor_core::sharpening::{Sharpening, SharpeningSettings};
 use editor_core::tone_curve::{CurvePoint, Position, ToneCurve};
 use editor_core::white_balance::ChosenLight;
@@ -126,12 +127,22 @@ pub const CASES: &[Case] = &[
     },
 ];
 
-/// The direct output of one edit.
+/// The direct output of one edit, of a photo that was not cropped in the camera.
 fn edit(image: Image<Oklab>, kind: EditKind) -> Result<Output, BaselineError> {
+    // The test images are square.
+    let square = AspectRatio {
+        width: 1,
+        height: 1,
+    };
     let chain = EditChain {
         edits: vec![Edit::new(kind)],
     };
-    Ok(Output::from_oklab(&chain.apply(image, &Workers::all())?))
+    let workers = Workers::all();
+    Ok(Output::from_oklab(
+        &chain
+            .apply(Framed::new(image, square), &workers)?
+            .cut(&workers)?,
+    ))
 }
 
 /// Version 1 of exposure.
@@ -236,7 +247,7 @@ fn only_noise_reduction() -> Result<SensorStage, BaselineError> {
 }
 
 /// The sensor stage's image. It is an error if a step was left out.
-fn developed(sensor: &SensorValues, stage: &SensorStage) -> Result<Image<Oklab>, BaselineError> {
+fn developed(sensor: &SensorValues, stage: &SensorStage) -> Result<Framed, BaselineError> {
     let developed = develop(sensor, stage, &Workers::all())?;
     match developed.warnings.first() {
         Some(warning) => Err(BaselineError::Warning(warning.to_string())),
@@ -246,7 +257,7 @@ fn developed(sensor: &SensorValues, stage: &SensorStage) -> Result<Image<Oklab>,
 
 /// The output of the sensor stage.
 fn sensor_stage(sensor: &SensorValues, stage: &SensorStage) -> Result<Output, BaselineError> {
-    Ok(Output::from_oklab(&developed(sensor, stage)?))
+    Ok(Output::from_oklab(developed(sensor, stage)?.image()))
 }
 
 /// The exported image of these sensor values, with the chain that a photo opens with and then `edits`.
@@ -257,7 +268,9 @@ fn export(
 ) -> Result<Output, BaselineError> {
     let mut chain = EditChain::starting(sensor.calibration().highlight_room);
     chain.edits.extend(edits.iter().cloned().map(Edit::new));
-    Output::from_export(chain.apply(developed(sensor, stage)?, &Workers::all())?)
+    let workers = Workers::all();
+    let edited = chain.apply(developed(sensor, stage)?, &workers)?;
+    Output::from_export(edited.cut(&workers)?)
 }
 
 impl Case {

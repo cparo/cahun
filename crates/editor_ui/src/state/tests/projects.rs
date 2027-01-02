@@ -36,6 +36,7 @@ fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
     state.handle(Event::Room(300.0, 300.0));
     let id = open(&mut state, "a.cahun")?;
     let photo = project_photo("a.cahun", PhotoState::starting(0.72))?;
+    let photo = sized(photo, 600, 400)?;
     let (_, work) = developing(state.handle(Event::Read(id, Ok(photo))))?;
     state.handle(Event::Developed(id, finished(work, 600, 400)));
     assert!(reduce(&mut state)?.is_empty());
@@ -179,6 +180,7 @@ fn test_adjustment_before_the_photo_is_developed_is_drawn_after() -> Result<(), 
     let mut state = State::new();
     let id = open(&mut state, "a.cahun")?;
     let photo = project_photo("a.cahun", PhotoState::starting(0.72))?;
+    let photo = sized(photo, 60, 40)?;
     let (_, work) = developing(state.handle(Event::Read(id, Ok(photo))))?;
     let actions = adjust(&mut state, 1.0);
     assert!(matches!(actions.as_slice(), [Action::Save(..)]));

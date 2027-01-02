@@ -6,6 +6,7 @@ use std::num::NonZeroUsize;
 
 use editor_core::Abandoned;
 use editor_core::color::{CameraColors, encode_srgb, fit_to_srgb};
+use editor_core::compose::Compose;
 use editor_core::develop::{Developed, SensorStage, develop};
 use editor_core::edit::{Edit, EditChain, EditKind};
 use editor_core::exposure::Exposure;
@@ -86,8 +87,8 @@ fn photo(layout: [&str; TILE], turn: Turn) -> Result<SensorValues, Box<dyn Error
         highlight_room: 1.0,
         turn,
         aspect_ratio: AspectRatio {
-            width: 3,
-            height: 2,
+            width: 16,
+            height: 9,
         },
     };
     Ok(SensorValues::new(
@@ -98,11 +99,13 @@ fn photo(layout: [&str; TILE], turn: Turn) -> Result<SensorValues, Box<dyn Error
     )?)
 }
 
-/// The starting chain with every kind of edit doing something.
+/// The starting chain with every kind of edit doing something. Compose comes before sharpening, so that this reads beyond
+/// the frame.
 fn chain() -> Result<EditChain, Box<dyn Error>> {
     let mut chain = EditChain::starting(1.0);
     for kind in [
         EditKind::Exposure(Exposure::new(1, 0.7)?),
+        EditKind::Compose(Compose::default()),
         EditKind::Sharpening(Sharpening::default()),
     ] {
         chain.edits.push(Edit::new(kind));
@@ -124,7 +127,7 @@ type Outcome = (Developed, Image<EncodedSrgb>, Image<EncodedSrgb>);
 fn finish(sensor: &SensorValues, workers: &Workers) -> Result<Outcome, Box<dyn Error>> {
     let developed = develop(sensor, &stage()?, workers)?;
     let edited = chain()?.apply(developed.image.clone(), workers)?;
-    let fitted = fit_to_srgb(edited, workers)?;
+    let fitted = fit_to_srgb(edited.cut(workers)?, workers)?;
     let reduced = encode_srgb(reduce(&fitted, 131, 77, workers)?, workers)?;
     Ok((developed, encode_srgb(fitted, workers)?, reduced))
 }
@@ -152,7 +155,10 @@ fn test_develop_gives_the_same_with_any_number_of_threads() -> Result<(), Box<dy
         for workers in &others {
             let other = finish(&sensor, workers)?;
             assert_eq!(other.0.warnings, one.0.warnings);
-            assert!(bits(&other.0.image) == bits(&one.0.image), "{workers:?}");
+            assert!(
+                bits(other.0.image.image()) == bits(one.0.image.image()),
+                "{workers:?}"
+            );
             assert!(bits(&other.1) == bits(&one.1), "{workers:?}");
             assert!(bits(&other.2) == bits(&one.2), "{workers:?}");
         }
@@ -164,13 +170,13 @@ fn test_develop_gives_the_same_with_any_number_of_threads() -> Result<(), Box<dy
 fn test_abandoned_work_gives_no_image() -> Result<(), Box<dyn Error>> {
     let sensor = photo(X_TRANS, Turn::None)?;
     let image = develop(&sensor, &stage()?, &Workers::all())?.image;
-    let fitted = fit_to_srgb(image.clone(), &Workers::all())?;
+    let fitted = fit_to_srgb(image.image().clone(), &Workers::all())?;
     let switch = AbandonSwitch::default();
     let workers = Workers::all().abandoned_by(&switch);
     switch.abandon();
     assert_eq!(develop(&sensor, &stage()?, &workers), Err(Abandoned));
     assert_eq!(chain()?.apply(image.clone(), &workers), Err(Abandoned));
-    assert_eq!(fit_to_srgb(image, &workers), Err(Abandoned));
+    assert_eq!(fit_to_srgb(image.image().clone(), &workers), Err(Abandoned));
     assert_eq!(reduce(&fitted, 131, 77, &workers), Err(Abandoned));
     assert_eq!(encode_srgb(fitted, &workers), Err(Abandoned));
     Ok(())

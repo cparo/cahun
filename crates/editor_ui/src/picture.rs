@@ -13,13 +13,16 @@ pub const BYTES_PER_PIXEL: u32 = 8;
 /// An image of the photo, or of a part of it, ready to be drawn.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Picture {
+    /// The frame of the finished image, in pixels of the whole photo.
+    frame: Part,
     photo: (u32, u32),
     part: Part,
     pixels: Vec<[u8; BYTES_PER_PIXEL as usize]>,
 }
 
 impl Picture {
-    /// This finished image reduced to `size`, its width and height, which must not be larger than the image.
+    /// This finished image reduced to `size`, its width and height, which must not be larger than the image. The image is
+    /// what lies in `frame` of the whole photo.
     ///
     /// # Errors
     ///
@@ -27,37 +30,43 @@ impl Picture {
     pub fn new(
         image: &Image<LinearSrgb>,
         (width, height): (u32, u32),
+        frame: Part,
         workers: &Workers,
     ) -> Result<Self, Abandoned> {
         let (width, height) = (width as usize, height as usize);
         if (width, height) == (image.width(), image.height()) {
-            return Self::whole(image, workers);
+            return Self::whole(image, frame, workers);
         }
         let reduced = reduce(image, width, height, workers)?;
-        Self::whole(&reduced, workers)
+        Self::whole(&reduced, frame, workers)
     }
 
-    /// This image at its own size.
+    /// This image at its own size. It is what lies in `frame` of the whole photo.
     ///
     /// # Errors
     ///
     /// When the work was abandoned.
-    pub fn whole(image: &Image<LinearSrgb>, workers: &Workers) -> Result<Self, Abandoned> {
+    pub fn whole(
+        image: &Image<LinearSrgb>,
+        frame: Part,
+        workers: &Workers,
+    ) -> Result<Self, Abandoned> {
         let size = (image.width(), image.height());
-        Self::from_pixels(size, Part::whole(size), image.pixels(), workers)
+        Self::from_pixels(frame, size, Part::whole(size), image.pixels(), workers)
     }
 
-    /// A quick preview.
+    /// A quick preview of what lies in `frame` of the whole photo.
     ///
     /// # Errors
     ///
     /// When the work was abandoned.
-    pub fn quick(image: &QuickImage, workers: &Workers) -> Result<Self, Abandoned> {
-        Self::from_pixels(image.photo(), image.part(), image.pixels(), workers)
+    pub fn quick(image: &QuickImage, frame: Part, workers: &Workers) -> Result<Self, Abandoned> {
+        Self::from_pixels(frame, image.photo(), image.part(), image.pixels(), workers)
     }
 
     /// This part of a photo with the size `photo`, from its pixels row by row.
     fn from_pixels(
+        frame: Part,
         photo: (usize, usize),
         part: Part,
         colors: &[[f32; 3]],
@@ -75,6 +84,7 @@ impl Picture {
             }
         })?;
         Ok(Self {
+            frame,
             photo: (photo.0 as u32, photo.1 as u32),
             part,
             pixels,
@@ -92,7 +102,12 @@ impl Picture {
         let color = &color;
         let pixels = rows.flat_map(|row| (part.left..part.right()).map(move |at| color(at, row)));
         let pixels: Vec<[f32; 3]> = pixels.collect();
-        Self::from_pixels(photo, part, &pixels, &Workers::all())
+        Self::from_pixels(Part::whole(photo), photo, part, &pixels, &Workers::all())
+    }
+
+    /// The frame of the finished image that it was made from, in pixels of the whole photo.
+    pub fn frame(&self) -> Part {
+        self.frame
     }
 
     /// The width and height in pixels.
@@ -167,7 +182,7 @@ mod tests {
     #[test]
     fn test_new_limits_values_and_adds_alpha() -> Result<(), Box<dyn Error>> {
         let image = Image::new(1, vec![[-0.5, 0.5, 1.5]]).ok_or("no image")?;
-        let picture = Picture::new(&image, (1, 1), &Workers::all())?;
+        let picture = Picture::new(&image, (1, 1), Part::whole((1, 1)), &Workers::all())?;
         let expected: Vec<u8> = [0x0000_u16, 0x3800, 0x3c00, 0x3c00]
             .into_iter()
             .flat_map(u16::to_ne_bytes)

@@ -18,7 +18,8 @@ Cropping and straightening must be one positioned edit, compose. Its settings ar
 
 - The frame must set the bounds of the picture without discarding what lies outside. Later edits must be able to read
   the real pixels beyond it, and an edit that fits the picture's shape, such as a vignette, must fit the frame. Only
-  export cuts to the frame.
+  export cuts to the frame, and what is [shown](preview.md#frames) is the part inside it. `editor_core::frame::Framed` carries the whole
+  image with its frame through the chain, and must be cut (`Framed::cut`) before anything can be exported.
 - The frame must always lie inside the photo, so that no empty corner can show. When the angle changes, the frame
   must shrink or shift only as much as it must, keeping its ratio, and grow back when the angle is undone.
 - A chain may hold several compose edits. Each works on the frame of the one before and must stay inside it.
@@ -61,10 +62,15 @@ button must swap landscape and portrait.
 
 - "As shot" is the ratio set in the camera. Until the user places the frame, it is the largest centered frame of that
   ratio.
+- The largest frame of a ratio must keep one side whole and round the other to the nearest pixel, and at least 1. It must be centered, with one
+  fewer pixel cut off at the left or the top if their number is odd. An area that already has a size that this can give must be kept whole.
+- A ratio set in the camera that is missing, zero, negative or more than 100 to 1 must count as that of the full image.
+- A typed ratio must be two whole numbers from 1 to 10,000, neither more than 100 times the other.
 - "Full image" is the ratio of the whole image the edit receives.
 - A ratio from a preset must follow the photo's own orientation, so that 3:2 becomes 2:3 on a portrait photo.
 
-([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md))
+([ADR-0052](../adrs/0052-a-photo-cropped-in-the-camera-opens-with-that-crop.md),
+[ADR-0151](../adrs/0151-frames-are-on-whole-pixels-and-impossible-ratios.md))
 
 ## Compose in starting chains and presets
 

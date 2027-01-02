@@ -23,9 +23,10 @@ use crate::state::tests::{changed, x_trans};
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The state that a preset saved from this one gives a photo.
-fn without_skipped(state: &State) -> State {
+fn without_left_out(state: &State) -> State {
     let mut state = state.clone();
-    state.chain.edits.retain(|edit| edit.enabled);
+    let edits = &mut state.chain.edits;
+    edits.retain(|edit| edit.enabled && !matches!(edit.kind, EditKind::Compose(_)));
     state
 }
 
@@ -48,11 +49,11 @@ fn exact(state: &State) -> String {
 }
 
 #[test]
-fn test_write_preset_is_read_back_without_skipped_edits() -> Outcome {
+fn test_write_preset_is_read_back_without_skipped_and_compose_edits() -> Outcome {
     let changed = changed()?;
     let read = save_and_read(&changed)?;
-    assert_eq!(read, without_skipped(&changed));
-    assert_eq!((changed.chain.edits.len(), read.chain.edits.len()), (4, 2));
+    assert_eq!(read, without_left_out(&changed));
+    assert_eq!((changed.chain.edits.len(), read.chain.edits.len()), (5, 2));
     let Some(EditKind::ToneCurve(curve)) = read.chain.edits.first().map(|edit| &edit.kind) else {
         return Err("no curve".into());
     };

@@ -1,5 +1,7 @@
 //! A rectangle of an image's pixels.
 
+use crate::sensor::Turn;
+
 /// A part of an image, in whole pixels. It has at least one pixel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Part {
@@ -22,6 +24,11 @@ impl Part {
             width,
             height,
         }
+    }
+
+    /// Its width and height.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
     }
 
     /// The column after its last.
@@ -82,6 +89,44 @@ impl Part {
             top,
             width: (self.right() + margin).min(width) - left,
             height: (self.bottom() + margin).min(height) - top,
+        }
+    }
+
+    /// The size that an image had before it was turned to this one, and where this part of it was then.
+    pub(crate) fn before_turn(
+        &self,
+        turn: Turn,
+        (width, height): (usize, usize),
+    ) -> ((usize, usize), Self) {
+        let from_right = width - self.right();
+        let from_bottom = height - self.bottom();
+        let turned = |left, top| Self {
+            left,
+            top,
+            width: self.height,
+            height: self.width,
+        };
+        match turn {
+            Turn::None => ((width, height), *self),
+            Turn::Half => {
+                let part = Self {
+                    left: from_right,
+                    top: from_bottom,
+                    ..*self
+                };
+                ((width, height), part)
+            }
+            Turn::Clockwise => ((height, width), turned(self.top, from_right)),
+            Turn::Counterclockwise => ((height, width), turned(from_bottom, self.left)),
+        }
+    }
+
+    /// The part that starts this many columns and rows further on.
+    pub fn moved(&self, (columns, rows): (usize, usize)) -> Self {
+        Self {
+            left: self.left + columns,
+            top: self.top + rows,
+            ..*self
         }
     }
 

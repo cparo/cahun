@@ -67,6 +67,7 @@ Developing the photo takes about a second on a fast Mac, and longer on others. A
   **Dismiss** closes it.
 - If a file cannot be opened, a message in the middle of the window says why. **OK** or Escape closes it.
 - A project with an edit, setting or version that this Cahun does not know cannot be opened yet. The message lists them.
+- If you set another aspect ratio than 3:2 in the camera, the raw file opens with that [frame](projects.md#the-strip). Cahun still has the full image.
 
 ### Comparing a step with the finished photo
 
@@ -78,8 +79,10 @@ A line with a round handle divides the photo. To its left, you see the photo as 
 - While you hold the line, and for about 5 seconds after, the labels **at step** and **final image** say which side is which. A label is left
   out if its side is too narrow for it.
 - To see the whole finished photo, drag the line to the left edge, or select the last step.
+- Both sides have the [frame](projects.md#the-strip) of the finished photo.
 - The line is hidden when both sides would be the same: if no step follows the selected one, or if those that follow are skipped or
-  have settings that change nothing, such as an exposure of 0. It is also hidden while you pick a [gray place](projects.md#white-balance).
+  have settings that change nothing, such as an exposure of 0. It is also hidden while you pick a [gray place](projects.md#white-balance), and
+  while a **Compose** edit is selected.
 - Both sides follow when you change a setting. When you select another step, its picture takes a moment to appear.
 - The left side is shown with the same colors as an exported photo. Highlights that a later step brings back can still look plain white
   there.
@@ -137,7 +140,7 @@ Closing the window also quits Cahun, and so does Cmd+Q. Both wait for the projec
 
 The menu's name shows how large the photo is now, such as **Zoom: Fit**. It is there once a photo is open, with or without a project.
 
-- **Fit** (Cmd+0) – the whole photo, as large as it fits, but never enlarged. Each photo opens this way.
+- **Fit** (Cmd+0) – the whole photo inside its [frame](projects.md#the-strip), as large as it fits, but never enlarged. Each photo opens this way.
 - **50%** – half as wide and high as the photo is.
 - **100%** (Cmd+1) – one pixel of the photo on each pixel of your screen. Judge sharpness and noise here.
 - **200%** and **400%** – each pixel of the photo as a plain square, to look at single pixels.
@@ -172,7 +175,8 @@ cahun develop --preset brighter.toml DSCF0001.RAF DSCF0001-export.jpg
   reduced, and the image only sharpened, if a preset says so
   ([noise reduction](presets.md#noise-reduction), [sharpening](presets.md#sharpening)). High-contrast edges can have thin colored fringes that the lens causes and the camera's JPEG corrects.
 - [Hot pixels](presets.md#hot-pixels) are fixed, unless a preset turns that off.
-- The image covers the whole sensor, whatever aspect ratio the camera was set to.
+- If the camera was set to another [aspect ratio](glossary.md#aspect-ratio) than 3:2, such as 1:1 or 16:9, the image shows the same part of the
+  scene as the camera's JPEG, to within a pixel or so. To get the full image, use a preset with [compose](presets.md#compose) set to `"full image"`.
 - A photo taken with the camera turned on its side comes out upright.
 
 ### Developing a project
@@ -184,6 +188,7 @@ cahun develop DSCF0001.cahun DSCF0001-export.jpg
 This turns a [project](projects.md) into an image, with the edits and export settings in it. The project is not changed.
 
 - A preset cannot be applied to a project.
+- The image has the frame that the project's [compose](presets.md#compose) edit gives it.
 - If the project is damaged, or has an edit, setting or version that this Cahun does not know, Cahun says what is wrong and creates
   no image.
 

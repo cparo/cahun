@@ -309,7 +309,12 @@ fn test_read_survives_changes_with_the_right_checksum() -> Result<(), Box<dyn Er
                     let image =
                         develop(&found.sensor, &found.state.sensor_stage, &Workers::all())?.image;
                     let image = found.state.chain.apply(image, &Workers::all())?;
-                    let finite = image.pixels().iter().flatten().all(|v| v.is_finite());
+                    let finite = image
+                        .image()
+                        .pixels()
+                        .iter()
+                        .flatten()
+                        .all(|v| v.is_finite());
                     assert!(finite, "{name}, byte {at} as {value}");
                     developed += 1;
                 }
@@ -375,7 +380,14 @@ fn test_read_develops_the_most_extreme_sensor_values() -> Result<(), Box<dyn Err
     assert_eq!(found.sensor, project.sensor);
     for stage in [SensorStage::default(), project.state.sensor_stage] {
         let image = develop(&found.sensor, &stage, &Workers::all())?.image;
-        assert!(image.pixels().iter().flatten().all(|v| v.is_finite()));
+        assert!(
+            image
+                .image()
+                .pixels()
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite())
+        );
     }
     Ok(())
 }

@@ -97,6 +97,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Shortcuts in the quick preview](preview.md#shortcuts-in-the-quick-preview)
   - [Benchmark](preview.md#benchmark)
   - [Zoom](preview.md#zoom)
+  - [Frames](preview.md#frames)
   - [Step pictures, histogram and wipe](preview.md#step-pictures-histogram-and-wipe)
   - [Memory](preview.md#memory)
 - [Design Principles](principles.md)

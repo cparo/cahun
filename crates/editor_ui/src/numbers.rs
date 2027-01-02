@@ -249,7 +249,7 @@ impl Number {
                 Some(point) if point < curve.points().len() => &[Self::PointOutput, Self::Chroma],
                 _ => &[Self::Chroma],
             },
-            None => &[],
+            Some(EditKind::Compose(_)) | None => &[],
         }
     }
 
@@ -272,6 +272,7 @@ impl Number {
                     Some(axis) => Some(axis.of(curve.points().get(shown.point?)?.at)),
                     None => Some(curve.chroma()),
                 },
+                EditKind::Compose(_) => None,
             },
         }
     }
@@ -329,6 +330,7 @@ impl Number {
                         None => curve_changes::with_chroma(curve, value)?,
                     };
                 }
+                EditKind::Compose(_) => return None,
             },
         }
         Some(())

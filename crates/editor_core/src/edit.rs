@@ -3,10 +3,14 @@
 //! An edit of a new kind gets a module with its settings, versions and processing, and a place in
 //! [`EditKind`].
 
+use crate::compose::{Compose, Ratio};
 use crate::error::Abandoned;
 use crate::exposure::Exposure;
+use crate::frame::{Framed, Framing};
 use crate::image::{Image, Oklab};
+use crate::part::Part;
 use crate::sharpening::Sharpening;
+use crate::state::Step;
 use crate::tone_curve::ToneCurve;
 use crate::workers::Workers;
 
@@ -20,10 +24,12 @@ pub enum EditKind {
     ToneCurve(ToneCurve),
     /// Makes fine and larger detail stand out more.
     Sharpening(Sharpening),
+    /// Sets the frame.
+    Compose(Compose),
 }
 
 impl EditKind {
-    /// Applies the edit. Each pixel of `image` is `reduction` pixels of the full-size image wide and high: 1, except
+    /// Applies the edit to every pixel, those outside the frame too. Each pixel of `image` is `reduction` pixels of the full-size image wide and high: 1, except
     /// in a quick preview.
     pub(crate) fn apply(
         &self,
@@ -35,7 +41,21 @@ impl EditKind {
             Self::Exposure(exposure) => exposure.apply(image, workers),
             Self::ToneCurve(curve) => curve.apply(image, workers),
             Self::Sharpening(sharpening) => sharpening.apply(image, reduction, workers),
+            Self::Compose(_) => Ok(image),
         }
+    }
+
+    /// Applies the edit to a full-size image and its frame.
+    pub(crate) fn apply_framed(
+        &self,
+        framed: Framed,
+        workers: &Workers,
+    ) -> Result<Framed, Abandoned> {
+        Ok(Framed {
+            image: self.apply(framed.image, 1.0, workers)?,
+            frame: self.frame(&framed.framing, framed.frame),
+            framing: framed.framing,
+        })
     }
 
     /// How far the edit looks: a pixel of the result depends on no pixel of the image further away than this, across
@@ -43,19 +63,52 @@ impl EditKind {
     /// an edge where the image goes on. It must not depend on the settings that a control moves.
     pub(crate) fn margin(&self, reduction: f32) -> usize {
         match self {
-            Self::Exposure(_) | Self::ToneCurve(_) => 0,
+            Self::Exposure(_) | Self::ToneCurve(_) | Self::Compose(_) => 0,
             Self::Sharpening(_) => Sharpening::margin(reduction),
         }
     }
 
-    /// Whether the settings are such that the edit gives every image back as it was, to the bit.
+    /// The frame after the edit, in a photo with this framing that has the frame `before`.
+    fn frame(&self, framing: &Framing, before: Part) -> Part {
+        match self {
+            Self::Exposure(_) | Self::ToneCurve(_) | Self::Sharpening(_) => before,
+            Self::Compose(compose) => compose.frame(framing, before),
+        }
+    }
+
+    /// What the user has to do before the edit can do all that its settings ask for. `None` if nothing.
+    pub fn need(&self) -> Option<Need> {
+        match self {
+            Self::Exposure(_) | Self::ToneCurve(_) | Self::Sharpening(_) => None,
+            Self::Compose(compose) => match compose.ratio() {
+                Ratio::AsShot => None,
+                ratio => Some(Need::Frame(ratio)),
+            },
+        }
+    }
+
+    /// Whether this kind of edit sets the frame, which is all that it does.
+    pub fn sets_frame(&self) -> bool {
+        matches!(self, Self::Compose(_))
+    }
+
+    /// Whether the settings are such that the edit gives every image back as it was, to the bit, and with its frame.
     fn changes_nothing(&self) -> bool {
         match self {
             Self::Exposure(exposure) => exposure.stops() == 0.0,
             Self::ToneCurve(curve) => curve.changes_nothing(),
             Self::Sharpening(sharpening) => sharpening.settings().amount == 0.0,
+            // Whether it does depends on the photo.
+            Self::Compose(_) => false,
         }
     }
+}
+
+/// Something that an edit waits for, and only the user can give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Where the frame with this ratio lies. Until then, the photo keeps its frame as shot.
+    Frame(Ratio),
 }
 
 /// One entry in an edit chain.
@@ -107,14 +160,75 @@ impl EditChain {
         }
     }
 
-    /// Applies every enabled edit to the sensor stage's image, in order.
+    /// Whether it has a compose edit, skipped ones included.
+    pub fn has_compose(&self) -> bool {
+        self.edits.iter().any(|edit| edit.kind.sets_frame())
+    }
+
+    /// The frame after every enabled edit, of a photo with this framing.
+    pub fn frame(&self, framing: &Framing) -> Part {
+        let enabled = self.edits.iter().filter(|edit| edit.enabled);
+        enabled.fold(framing.full(), |frame, edit| {
+            edit.kind.frame(framing, frame)
+        })
+    }
+
+    /// The enabled edits that wait for the user, as their places in the chain, and what each needs.
+    pub fn waiting(&self) -> impl Iterator<Item = (usize, Need)> {
+        let enabled = self
+            .edits
+            .iter()
+            .enumerate()
+            .filter(|(_, edit)| edit.enabled);
+        enabled.filter_map(|(at, edit)| edit.kind.need().map(|need| (at, need)))
+    }
+
+    /// The chain cut off after this step, but for the later edits that set the frame: what gives the image after the step
+    /// in the finished photo's frame.
+    pub fn cut_off(&self, after: Step) -> Self {
+        let length = match after {
+            Step::SensorStage => 0,
+            Step::Edit(at) => (at + 1).min(self.edits.len()),
+        };
+        let (before, later) = self.edits.split_at(length);
+        let framing = later.iter().filter(|edit| edit.kind.sets_frame());
+        Self {
+            edits: before.iter().chain(framing).cloned().collect(),
+        }
+    }
+
+    /// The chain of a preset or a start, made to suit a photo with this framing. A ratio follows the photo's
+    /// orientation. If it has no compose edit, those of `own` are added at the end, as far as there is room. If there is none
+    /// either and the photo was cropped in the camera, one that is as shot is added.
+    pub(crate) fn suited_to(mut self, framing: &Framing, own: &Self) -> Self {
+        for edit in &mut self.edits {
+            if let EditKind::Compose(compose) = &mut edit.kind {
+                *compose = compose.suited_to(framing);
+            }
+        }
+        if !self.has_compose() {
+            let own = own.edits.iter().filter(|edit| edit.kind.sets_frame());
+            let mut added: Vec<Edit> = own.cloned().collect();
+            if added.is_empty() && framing.is_cropped() {
+                added.push(Edit::new(EditKind::Compose(Compose::default())));
+            }
+            // One edit more than allowed would make a project that cannot be opened.
+            added.truncate(Self::MAX_EDITS.saturating_sub(self.edits.len()));
+            self.edits.append(&mut added);
+        }
+        self
+    }
+
+    /// Applies every enabled edit to the sensor stage's image, in order. Nothing outside the frame is left out.
     ///
     /// # Errors
     ///
     /// When the work was abandoned.
-    pub fn apply(&self, image: Image<Oklab>, workers: &Workers) -> Result<Image<Oklab>, Abandoned> {
+    pub fn apply(&self, framed: Framed, workers: &Workers) -> Result<Framed, Abandoned> {
         let mut enabled = self.edits.iter().filter(|edit| edit.enabled);
-        enabled.try_fold(image, |image, edit| edit.kind.apply(image, 1.0, workers))
+        enabled.try_fold(framed, |framed, edit| {
+            edit.kind.apply_framed(framed, workers)
+        })
     }
 }
 
@@ -123,15 +237,35 @@ mod tests {
     use std::error::Error;
 
     use super::*;
+    use crate::compose::{ChosenRatio, Guide};
+    use crate::sensor::AspectRatio;
     use crate::sharpening::SharpeningSettings;
 
     fn exposure(stops: f32) -> Result<Edit, Box<dyn Error>> {
         Ok(Edit::new(EditKind::Exposure(Exposure::new(1, stops)?)))
     }
 
-    fn image() -> Result<Image<Oklab>, Box<dyn Error>> {
+    /// An image of two pixels, from a camera that was set to square photos.
+    fn image() -> Result<Framed, Box<dyn Error>> {
         let pixels = vec![[0.5, 0.1, -0.1], [1.5, 0.0, 0.2]];
-        Ok(Image::new(2, pixels).ok_or("no image")?)
+        Ok(Framed::new(
+            Image::new(2, pixels).ok_or("no image")?,
+            SQUARE,
+        ))
+    }
+
+    const SQUARE: AspectRatio = AspectRatio {
+        width: 1,
+        height: 1,
+    };
+
+    fn compose(ratio: &str) -> Result<Edit, Box<dyn Error>> {
+        let ratio = match ChosenRatio::parse(ratio) {
+            Some(ratio) => Ratio::Of(ratio),
+            None => Ratio::AsShot,
+        };
+        let compose = Compose::new(1, ratio, Guide::None)?;
+        Ok(Edit::new(EditKind::Compose(compose)))
     }
 
     #[test]
@@ -140,7 +274,7 @@ mod tests {
             edits: vec![exposure(3.0)?, exposure(-3.0)?, exposure(3.0)?],
         };
         let edited = chain.apply(image()?, &Workers::all())?;
-        assert_eq!(edited.pixels(), [[1.0, 0.2, -0.2], [3.0, 0.0, 0.4]]);
+        assert_eq!(edited.image().pixels(), [[1.0, 0.2, -0.2], [3.0, 0.0, 0.4]]);
         Ok(())
     }
 
@@ -193,6 +327,14 @@ mod tests {
             (sharpening(0.0)?, false),
             (sharpening(0.05)?, true),
             (skipped, false),
+            (compose("as shot")?, true),
+            (
+                Edit {
+                    enabled: false,
+                    ..compose("as shot")?
+                },
+                false,
+            ),
         ] {
             assert_eq!(edit.has_effect(), expected, "{edit:?}");
             let chain = EditChain { edits: vec![edit] };
@@ -208,7 +350,7 @@ mod tests {
             edits: vec![Edit::new(EditKind::Sharpening(Sharpening::default()))],
         };
         let edited = chain.apply(image()?, &Workers::all())?;
-        let [dark, bright] = [edited.pixels()[0][0], edited.pixels()[1][0]];
+        let [dark, bright] = [edited.image().pixels()[0][0], edited.image().pixels()[1][0]];
         assert!(dark < 0.5 && bright > 1.5, "{dark} and {bright}");
         Ok(())
     }
@@ -230,6 +372,137 @@ mod tests {
             EditChain::default().apply(image()?, &Workers::all())?,
             image()?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_sharpening_inside_the_frame_equals_sharpening_all_and_cutting()
+    -> Result<(), Box<dyn Error>> {
+        let workers = Workers::all();
+        let pixels = (0..150 * 100).map(|at| {
+            let light = (at * 7919 % 1009) as f32 / 1009.0;
+            [light, 0.1 * light, -0.05]
+        });
+        let image = Image::<Oklab>::new(150, pixels.collect()).ok_or("no image")?;
+        let strong = SharpeningSettings {
+            detail_size: 3.0,
+            noise_threshold: 0.0,
+            ..SharpeningSettings::default()
+        };
+        let sharpening = Edit::new(EditKind::Sharpening(Sharpening::new(1, strong)?));
+        let chain = |edits| EditChain { edits };
+        let framed = || Framed::new(image.clone(), SQUARE);
+        let whole = chain(vec![sharpening.clone()]).apply(framed(), &workers)?;
+        let frame = framed().framing.as_shot();
+        assert_eq!(frame.size(), (100, 100));
+        let expected = whole.image().part(&frame, &workers)?;
+        for edits in [
+            vec![compose("as shot")?, sharpening.clone()],
+            vec![sharpening.clone(), compose("as shot")?],
+            vec![compose("as shot")?, sharpening.clone(), compose("as shot")?],
+        ] {
+            let edited = chain(edits).apply(framed(), &workers)?;
+            // Nothing outside the frame is lost or changed either.
+            assert_eq!(edited.image(), whole.image());
+            assert_eq!(edited.frame(), frame);
+            assert!(edited.cut(&workers)? == expected);
+        }
+        // Without what lies beyond the frame, its edges come out different.
+        let cut = Framed::new(framed().image.part(&frame, &workers)?, SQUARE);
+        let cut = chain(vec![sharpening]).apply(cut, &workers)?;
+        assert!(cut.cut(&workers)? != expected);
+        Ok(())
+    }
+
+    #[test]
+    fn test_frame_is_full_without_an_enabled_compose_edit() -> Result<(), Box<dyn Error>> {
+        let framing = Framing::new((60, 40), SQUARE);
+        let skipped = Edit {
+            enabled: false,
+            ..compose("as shot")?
+        };
+        for (edits, is_cut) in [
+            (vec![], false),
+            (vec![exposure(1.0)?, skipped.clone()], false),
+            (vec![compose("as shot")?, exposure(1.0)?], true),
+            (vec![skipped, compose("3:2")?], true),
+        ] {
+            let chain = EditChain { edits };
+            let expected = if is_cut {
+                framing.as_shot()
+            } else {
+                framing.full()
+            };
+            assert_eq!(chain.frame(&framing), expected, "{chain:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_waiting_names_enabled_edits_without_a_placed_frame() -> Result<(), Box<dyn Error>> {
+        let skipped = Edit {
+            enabled: false,
+            ..compose("1:1")?
+        };
+        let chain = EditChain {
+            edits: vec![
+                exposure(1.0)?,
+                compose("16:9")?,
+                compose("as shot")?,
+                skipped,
+            ],
+        };
+        let found: Vec<(usize, Need)> = chain.waiting().collect();
+        let ratio = ChosenRatio::new(16, 9).ok_or("no ratio")?;
+        assert_eq!(found, [(1, Need::Frame(Ratio::Of(ratio)))]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_suited_to_adds_the_camera_s_crop_only_where_it_is_missing() -> Result<(), Box<dyn Error>>
+    {
+        let (cropped, plain) = (((60, 40), true), ((40, 40), false));
+        for (size, is_cropped) in [cropped, plain] {
+            let framing = Framing::new(size, SQUARE);
+            let none = EditChain::default();
+            let suited = |edits| EditChain { edits }.suited_to(&framing, &none).edits;
+            let mut with = vec![exposure(1.0)?];
+            if is_cropped {
+                with.push(Edit::new(EditKind::Compose(Compose::default())));
+            }
+            assert_eq!(suited(vec![exposure(1.0)?]), with, "{size:?}");
+            // One that is there stays as it is, also if it is skipped.
+            let skipped = Edit {
+                enabled: false,
+                ..compose("as shot")?
+            };
+            for own in [vec![compose("1:1")?, exposure(1.0)?], vec![skipped]] {
+                assert_eq!(suited(own.clone()), own);
+            }
+            let most = vec![exposure(1.0)?; EditChain::MAX_EDITS];
+            assert_eq!(suited(most).len(), EditChain::MAX_EDITS);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_suited_to_keeps_the_compose_edits_of_an_open_project() -> Result<(), Box<dyn Error>> {
+        let framing = Framing::new((60, 40), SQUARE);
+        let skipped = Edit {
+            enabled: false,
+            ..compose("5:4")?
+        };
+        let own = EditChain {
+            edits: vec![skipped.clone(), exposure(2.0)?, compose("2:3")?],
+        };
+        let suited = |edits| EditChain { edits }.suited_to(&framing, &own).edits;
+        // They stay as they are, whatever the photo's orientation.
+        let expected = [exposure(1.0)?, skipped, compose("2:3")?];
+        assert_eq!(suited(vec![exposure(1.0)?]), expected);
+        // The preset's own goes first.
+        assert_eq!(suited(vec![compose("2:3")?]), [compose("3:2")?]);
+        let most = vec![exposure(1.0)?; EditChain::MAX_EDITS - 1];
+        assert_eq!(suited(most).len(), EditChain::MAX_EDITS);
         Ok(())
     }
 }

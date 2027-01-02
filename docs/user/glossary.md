@@ -2,6 +2,11 @@
 
 The photographic terms used in this guide, in alphabetical order.
 
+### Aspect ratio
+
+How wide an image is compared with its height, such as 3:2 or 1:1.
+[Read more](https://en.wikipedia.org/wiki/Aspect_ratio_(image)).
+
 ### Chroma
 
 How far a color is from a neutral gray, whatever its brightness.

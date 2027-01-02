@@ -5,6 +5,7 @@ use std::fmt;
 use crate::color::to_oklab;
 use crate::demosaic::{Average, Mosaic};
 use crate::error::Abandoned;
+use crate::frame::Framed;
 use crate::hot_pixels::{HotPixelFix, find_hot_pixels};
 use crate::image::{Image, LinearCamera, Oklab};
 use crate::markesteijn::markesteijn;
@@ -122,8 +123,8 @@ impl fmt::Display for Warning {
 /// What the sensor stage gives.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Developed {
-    /// The upright image, for edits to work on.
-    pub image: Image<Oklab>,
+    /// The upright image, for edits to work on. Its frame is the whole photo.
+    pub image: Framed,
     /// What to tell the user, in the order of the stage's steps.
     pub warnings: Vec<Warning>,
 }
@@ -144,15 +145,21 @@ pub fn develop(
     workers: &Workers,
 ) -> Result<Developed, Abandoned> {
     let (camera, warnings) = camera_colors(sensor, settings, workers)?;
+    let image = finish(
+        camera,
+        sensor.calibration(),
+        settings.white_balance,
+        workers,
+    )?;
     Ok(Developed {
-        image: finish(
-            camera,
-            sensor.calibration(),
-            settings.white_balance,
-            workers,
-        )?,
+        image: framed(image, sensor.calibration()),
         warnings,
     })
+}
+
+/// This upright image of a photo with this calibration, which no edit has framed yet.
+pub(crate) fn framed(image: Image<Oklab>, calibration: &Calibration) -> Framed {
+    Framed::new(image, calibration.aspect_ratio.after(calibration.turn))
 }
 
 /// The steps of the stage up to demosaicing, with what to tell the user. No value is limited, and the image is not
@@ -382,7 +389,7 @@ mod tests {
 
     /// Develops with the default settings.
     fn develop(sensor: &SensorValues) -> Result<Image<Oklab>, Abandoned> {
-        Ok(develop_with(sensor, &SensorStage::default())?.image)
+        Ok(develop_with(sensor, &SensorStage::default())?.image.image)
     }
 
     /// Develops with these settings.
@@ -484,7 +491,7 @@ mod tests {
             ..SensorStage::default()
         };
         let sensor = sensor(calibration()?, [2000; 3])?;
-        let image = develop_with(&sensor, &settings)?.image;
+        let image = develop_with(&sensor, &settings)?.image.image;
         Ok(*image.pixels().first().ok_or("no pixels")?)
     }
 
@@ -526,7 +533,7 @@ mod tests {
                     white_balance: to,
                     ..as_shot
                 };
-                let exact = develop_with(&sensor, &exact)?.image;
+                let exact = develop_with(&sensor, &exact)?.image.image;
                 for (quick, exact) in quick.pixels().iter().zip(exact.pixels()) {
                     for (quick, exact) in quick.iter().zip(exact) {
                         assert!((quick - exact).abs() < 1e-4, "{to:?}: {quick}, not {exact}");
@@ -559,7 +566,9 @@ mod tests {
         let levels = settings.white_balance.levels(&calibration);
         let limit = levels.red / levels.green;
         assert!(limit < 0.9, "{limit}");
-        let image = develop_with(&sensor(calibration, [9000; 3])?, &settings)?.image;
+        let image = develop_with(&sensor(calibration, [9000; 3])?, &settings)?
+            .image
+            .image;
         assert_all(&image, [limit; 3]);
         Ok(())
     }
@@ -628,7 +637,7 @@ mod tests {
             let default = develop_with(&sensor, &default)?;
             assert_eq!(default.warnings, []);
             assert_eq!(developed.image, default.image);
-            assert_all(&developed.image, [0.75, 0.1, 0.0]);
+            assert_all(&developed.image.image, [0.75, 0.1, 0.0]);
         }
         Ok(())
     }
@@ -700,7 +709,7 @@ mod tests {
         let roughness = |amount| -> Result<f32, Box<dyn Error>> {
             let developed = develop_with(&sensor, &reduced(amount)?)?;
             assert_eq!(developed.warnings, []);
-            let pixels = developed.image.pixels();
+            let pixels = developed.image.image.pixels();
             Ok(pixels.windows(2).map(|p| (p[0][0] - p[1][0]).abs()).sum())
         };
         let (none, half, whole) = (roughness(0.0)?, roughness(0.5)?, roughness(1.0)?);

@@ -5,7 +5,118 @@ use std::ops::Range;
 use crate::error::Abandoned;
 use crate::image::{ColorSpace, Image, Linear};
 use crate::part::Part;
+use crate::sensor::Turn;
 use crate::workers::Workers;
+
+/// The pixels that an image is reduced to, laid out so that its frame becomes a whole number of them. They go on
+/// beyond the frame, as far as the image has whole ones, so that edits can read what lies there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Grid {
+    /// The width and height of the image.
+    image: (usize, usize),
+    /// The frame, in pixels of the image.
+    frame: Part,
+    /// The width and height that the frame is reduced to.
+    size: (usize, usize),
+}
+
+impl Grid {
+    /// The pixels for an image of this width and height whose frame is reduced to `size`. Each side of that becomes at
+    /// least 1, and at most what the frame has.
+    pub(crate) fn new(image: (usize, usize), frame: Part, size: (usize, usize)) -> Self {
+        let size = (size.0.clamp(1, frame.width), size.1.clamp(1, frame.height));
+        Self { image, frame, size }
+    }
+
+    /// The width and height that the frame is reduced to.
+    pub(crate) fn size(&self) -> (usize, usize) {
+        self.size
+    }
+
+    /// The width and height of everything, in reduced pixels.
+    pub(crate) fn whole(&self) -> (usize, usize) {
+        (self.columns().reduced(), self.rows().reduced())
+    }
+
+    /// Where the frame lies in that.
+    pub(crate) fn framed(&self) -> Part {
+        Part {
+            left: self.columns().before(),
+            top: self.rows().before(),
+            width: self.size.0,
+            height: self.size.1,
+        }
+    }
+
+    /// Whether its pixels are those of the image itself.
+    pub(crate) fn is_full_size(&self) -> bool {
+        self.size == self.frame.size()
+    }
+
+    /// How many of the image's pixels one reduced pixel is wide and high.
+    pub(crate) fn reduction(&self) -> f32 {
+        let pixels = (self.frame.width * self.frame.height) as f64;
+        (pixels / (self.size.0 * self.size.1) as f64).sqrt() as f32
+    }
+
+    /// The grid that gives the same pixels for the image before it was turned by this much, and where this part of them
+    /// was then.
+    pub(crate) fn before_turn(&self, turn: Turn, part: &Part) -> (Self, Part) {
+        let (image, frame) = self.frame.before_turn(turn, self.image);
+        let (size, _) = Part::whole(self.size).before_turn(turn, self.size);
+        let (_, part) = part.before_turn(turn, self.whole());
+        (Self { image, frame, size }, part)
+    }
+
+    fn columns(&self) -> Line {
+        Line {
+            image: self.image.0,
+            start: self.frame.left,
+            length: self.frame.width,
+            to: self.size.0,
+        }
+    }
+
+    fn rows(&self) -> Line {
+        Line {
+            image: self.image.1,
+            start: self.frame.top,
+            length: self.frame.height,
+            to: self.size.1,
+        }
+    }
+}
+
+/// A row or column of an image and how it is reduced.
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    /// How many pixels the image has along it.
+    image: usize,
+    /// How many of them lie before the frame.
+    start: usize,
+    /// How many lie in the frame.
+    length: usize,
+    /// How many reduced pixels those become.
+    to: usize,
+}
+
+impl Line {
+    /// How many whole reduced pixels there are before the frame.
+    fn before(&self) -> usize {
+        self.start * self.to / self.length
+    }
+
+    /// How many whole reduced pixels there are altogether.
+    fn reduced(&self) -> usize {
+        let after = self.image - self.start - self.length;
+        self.before() + self.to + after * self.to / self.length
+    }
+
+    /// Where the first reduced pixel starts, in units of 1/`to` of a pixel. All of them start at a whole number then.
+    fn origin(&self) -> usize {
+        self.start * self.to - self.before() * self.length
+    }
+}
 
 /// The width and height of the largest image with the shape of `image` that fits in `room`, both as width and
 /// height. It is never larger than `image`, and at least one pixel wide and high.
@@ -34,59 +145,55 @@ pub fn reduce<S: Linear>(
     height: usize,
     workers: &Workers,
 ) -> Result<Image<S>, Abandoned> {
-    let whole = Part::whole((width, height));
-    reduce_as(image, |pixel| pixel, (width, height), &whole, workers)
+    let whole = Part::whole((image.width(), image.height()));
+    let grid = Grid::new((whole.width, whole.height), whole, (width, height));
+    reduce_as(image, |pixel| pixel, &grid, &grid.framed(), workers)
 }
 
-/// The image reduced to this width and height, each at least 1 and at most the image's own, by averaging: each pixel
-/// gets the mean of the light in its place. Pixels that lie in the place of several count for each by their share.
+/// This frame of the image, which must lie in it, reduced to this width and height by averaging. Each is at least 1 and
+/// at most the frame's own. Each pixel gets the mean of the light in its place. Pixels that lie in the place of several count for each by their share.
 /// `to_linear` first brings the image into a color space whose light can be mixed.
 pub(crate) fn average_as<S: ColorSpace, T: Linear>(
     image: &Image<S>,
     to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+    frame: &Part,
     size: (usize, usize),
     workers: &Workers,
 ) -> Result<Image<T>, Abandoned> {
-    mix(
-        image,
-        to_linear,
-        size,
-        &Part::whole(size),
-        Mix::average,
-        workers,
-    )
+    let grid = Grid::new((image.width(), image.height()), *frame, size);
+    let framed = grid.framed();
+    mix(image, to_linear, &grid, &framed, Mix::average, workers)
 }
 
-/// This part of the image that [`reduce`] gives, with exactly the same pixels, without calculating the rest. `to_linear`
-/// first brings the image into a color space whose light can be mixed, a row at a time.
+/// This part of the image on this grid, which is for images of its size. The pixels are exactly those that all of it would
+/// have there, and the rest is not calculated. If the frame is the whole image, they are also those of [`reduce`]. `to_linear` first brings the image into a color space whose light can be mixed, a row at a time.
 pub(crate) fn reduce_as<S: ColorSpace, T: Linear>(
     image: &Image<S>,
     to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
-    size: (usize, usize),
+    grid: &Grid,
     part: &Part,
     workers: &Workers,
 ) -> Result<Image<T>, Abandoned> {
-    mix(image, to_linear, size, part, Mix::new, workers)
+    mix(image, to_linear, grid, part, Mix::new, workers)
 }
 
 /// This part of the image reduced with the mixes that `mix_for` gives, as [`Mix::new`] does.
 fn mix<S: ColorSpace, T: Linear>(
     image: &Image<S>,
     to_linear: impl Fn([f32; 3]) -> [f32; 3] + Sync,
-    (width, height): (usize, usize),
+    grid: &Grid,
     part: &Part,
-    mix_for: fn(usize, usize, usize) -> Mix,
+    mix_for: fn(usize, &Line) -> Mix,
     workers: &Workers,
 ) -> Result<Image<T>, Abandoned> {
-    let width = width.clamp(1, image.width());
-    let height = height.clamp(1, image.height());
-    let whole = Part::whole((width, height));
+    let whole = Part::whole(grid.whole());
     let part = part.overlap(&whole).unwrap_or(whole);
+    let (columns, rows) = (grid.columns(), grid.rows());
     let columns: Vec<Mix> = (part.left..part.right())
-        .map(|at| mix_for(at, width, image.width()))
+        .map(|at| mix_for(at, &columns))
         .collect();
     let rows: Vec<Mix> = (part.top..part.bottom())
-        .map(|at| mix_for(at, height, image.height()))
+        .map(|at| mix_for(at, &rows))
         .collect();
     // Only these rows and columns of the image count.
     let (used_rows, used_columns) = (used(&rows), used(&columns));
@@ -145,13 +252,14 @@ struct Mix {
 }
 
 impl Mix {
-    /// The mix for the pixel `at` of a line reduced from `from` to `to` pixels.
-    fn new(at: usize, to: usize, from: usize) -> Self {
-        let scale = from as f64 / to as f64;
+    /// The mix for the reduced pixel `at` of this line.
+    fn new(at: usize, line: &Line) -> Self {
+        let scale = line.length as f64 / line.to as f64;
+        let origin = line.origin() as f64 / line.to as f64;
         // Pixels are squares, so the middle of the first is at 0.5.
-        let middle = (at as f64 + 0.5) * scale - 0.5;
+        let middle = (at as f64 + 0.5) * scale - 0.5 + origin;
         let first = (middle - 2.0 * scale).ceil().max(0.0) as usize;
-        let last = ((middle + 2.0 * scale).floor() as usize).min(from - 1);
+        let last = ((middle + 2.0 * scale).floor() as usize).min(line.image - 1);
         let weights = (first..=last)
             .map(|pixel| catmull_rom((pixel as f64 - middle) / scale))
             .collect();
@@ -159,9 +267,10 @@ impl Mix {
     }
 
     /// The same by averaging.
-    fn average(at: usize, to: usize, from: usize) -> Self {
+    fn average(at: usize, line: &Line) -> Self {
         // In units of 1/to of a pixel, every edge is a whole number.
-        let (start, end) = (at * from, (at + 1) * from);
+        let (to, origin) = (line.to, line.origin());
+        let (start, end) = (origin + at * line.length, origin + (at + 1) * line.length);
         let first = start / to;
         let last = (end - 1) / to;
         let covered = |pixel: usize| ((pixel + 1) * to).min(end) - (pixel * to).max(start);
@@ -242,7 +351,8 @@ mod tests {
         let line = |values: &[f32]| values.iter().map(|value| [*value; 3]).collect();
         let whole = Image::<LinearSrgb>::new(5, line(&[1.0, 2.0, 3.0, 4.0, 9.0])).ok_or("none")?;
         let average = |width| -> Result<Image<LinearSrgb>, Abandoned> {
-            average_as(&whole, |pixel| pixel, (width, 1), &Workers::all())
+            let frame = Part::whole((5, 1));
+            average_as(&whole, |pixel| pixel, &frame, (width, 1), &Workers::all())
         };
         assert_eq!(average(5)?, whole);
         // The third pixel lies half in each place.
@@ -251,8 +361,19 @@ mod tests {
             assert!((pixel[0] - expected).abs() < 1e-5, "{pixel:?}");
         }
         let turned = Image::<LinearSrgb>::new(1, whole.pixels().to_vec()).ok_or("none")?;
-        let one: Image<LinearSrgb> = average_as(&turned, |pixel| pixel, (1, 1), &Workers::all())?;
-        assert!((one.pixels()[0][0] - 19.0 / 5.0).abs() < 1e-5);
+        let average = |frame| -> Result<Image<LinearSrgb>, Abandoned> {
+            average_as(&turned, |pixel| pixel, &frame, (1, 1), &Workers::all())
+        };
+        let mean = average(Part::whole((1, 5)))?.pixels()[0][0];
+        assert!((mean - 19.0 / 5.0).abs() < 1e-5);
+        // Only what lies in the frame counts.
+        let frame = Part {
+            left: 0,
+            top: 1,
+            width: 1,
+            height: 2,
+        };
+        assert_eq!(average(frame)?.pixels(), [[2.5; 3]]);
         Ok(())
     }
 
@@ -265,6 +386,7 @@ mod tests {
         let image = Image::<LinearSrgb>::new(83, pixels).ok_or("no image")?;
         for size in [(83, 57), (42, 29), (41, 28), (17, 50), (1, 1)] {
             let whole = reduce(&image, size.0, size.1, &workers)?;
+            let grid = Grid::new((83, 57), Part::whole((83, 57)), size);
             let (right, bottom) = (size.0 - 1, size.1 - 1);
             let middle = (right / 2, bottom / 2);
             // Each corner, each border and the middle.
@@ -273,9 +395,104 @@ mod tests {
                     let one = Part::whole((1, 1));
                     let part = Part { left, top, ..one }.widened(5, size);
                     let found: Image<LinearSrgb> =
-                        reduce_as(&image, |pixel| pixel, size, &part, &workers)?;
+                        reduce_as(&image, |pixel| pixel, &grid, &part, &workers)?;
                     assert_eq!(found, whole.part(&part, &workers)?, "{size:?}, {part:?}");
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// A frame that no size below reduces to whole pixels on every side.
+    const FRAME: Part = Part {
+        left: 13,
+        top: 5,
+        width: 50,
+        height: 41,
+    };
+
+    #[test]
+    fn test_grid_reaches_beyond_the_frame_as_far_as_the_image() {
+        let image = (83, 57);
+        for (size, whole, corner) in [
+            ((50, 41), image, (13, 5)),
+            ((25, 20), (6 + 25 + 10, 2 + 20 + 5), (6, 2)),
+            ((1, 1), (1, 1), (0, 0)),
+            ((999, 0), (83, 1), (13, 0)),
+        ] {
+            let grid = Grid::new(image, FRAME, size);
+            let framed = grid.framed();
+            assert_eq!(grid.whole(), whole, "{size:?}");
+            assert_eq!((framed.left, framed.top), corner, "{size:?}");
+            assert_eq!((framed.width, framed.height), grid.size());
+        }
+        assert!(Grid::new(image, FRAME, (50, 41)).is_full_size());
+        assert_eq!(
+            Grid::new(image, FRAME, (25, 41)).reduction(),
+            2.0_f32.sqrt()
+        );
+    }
+
+    #[test]
+    fn test_reduce_as_puts_the_frame_on_whole_pixels() -> Result<(), Box<dyn Error>> {
+        let workers = Workers::all();
+        // Light that rises evenly to the right and down, so that each mix away from the borders is the light in its middle.
+        let pixels = (0..83 * 57).map(|at| [(at % 83) as f32, (at / 83) as f32, 0.0]);
+        let image = Image::<LinearSrgb>::new(83, pixels.collect()).ok_or("no image")?;
+        for size in [(50, 41), (25, 20), (17, 13)] {
+            let grid = Grid::new((83, 57), FRAME, size);
+            let all = Part::whole(grid.whole());
+            let all: Image<LinearSrgb> = reduce_as(&image, |pixel| pixel, &grid, &all, &workers)?;
+            let framed = all.part(&grid.framed(), &workers)?;
+            let scale = (50.0 / size.0 as f32, 41.0 / size.1 as f32);
+            for (at, [across, down, _]) in framed.pixels().iter().enumerate() {
+                let (column, row) = ((at % size.0) as f32, (at / size.0) as f32);
+                let middle = (
+                    13.0 + (column + 0.5) * scale.0 - 0.5,
+                    5.0 + (row + 0.5) * scale.1 - 0.5,
+                );
+                assert!((across - middle.0).abs() < 0.02, "{size:?}, {at}: {across}");
+                // The frame is close enough to the top and bottom for the mix to end there.
+                let is_inside = row > 1.0 && row < size.1 as f32 - 2.0;
+                assert!(
+                    !is_inside || (down - middle.1).abs() < 0.02,
+                    "{size:?}, {at}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_before_turn_gives_the_same_pixels() -> Result<(), Box<dyn Error>> {
+        let workers = Workers::all();
+        let pixels = (0..83 * 57).map(|at| [(at * 7919 % 1009) as f32 / 1009.0; 3]);
+        let lying = Image::<LinearSrgb>::new(83, pixels.collect()).ok_or("no image")?;
+        for turn in [
+            Turn::None,
+            Turn::Half,
+            Turn::Clockwise,
+            Turn::Counterclockwise,
+        ] {
+            let upright = lying.clone().turned(turn, &workers)?;
+            let size = (upright.width(), upright.height());
+            let frame = Part {
+                left: 11,
+                top: 7,
+                width: 37,
+                height: 29,
+            };
+            let grid = Grid::new(size, frame, (17, 15));
+            let part = grid.framed().widened(3, grid.whole());
+            let (before, part_before) = grid.before_turn(turn, &part);
+            let found: Image<LinearSrgb> =
+                reduce_as(&lying, |pixel| pixel, &before, &part_before, &workers)?;
+            let found = found.turned(turn, &workers)?;
+            let expected: Image<LinearSrgb> =
+                reduce_as(&upright, |pixel| pixel, &grid, &part, &workers)?;
+            assert_eq!(found.width(), expected.width(), "{turn:?}");
+            for (found, expected) in found.pixels().iter().zip(expected.pixels()) {
+                assert!((found[0] - expected[0]).abs() < 1e-5, "{turn:?}");
             }
         }
         Ok(())

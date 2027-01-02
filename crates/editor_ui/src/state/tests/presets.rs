@@ -10,7 +10,7 @@ use editor_core::tone_curve::ToneCurve;
 use super::*;
 use crate::curve_pointer::place;
 
-fn file(name: &str) -> PresetFile {
+pub(super) fn file(name: &str) -> PresetFile {
     PresetFile {
         path: format!("presets/{name}.toml").into(),
         name: name.to_owned(),
@@ -85,7 +85,7 @@ fn pick(
 }
 
 /// Chooses this preset in the dialog of "Apply Preset…", and gives what reading it gives.
-fn apply(
+pub(super) fn apply(
     state: &mut State,
     id: PhotoId,
     name: &str,
@@ -145,6 +145,7 @@ pub(super) fn with_project() -> Result<(State, PhotoId), Box<dyn StdError>> {
     state.handle(Event::Room(300.0, 300.0));
     let id = open(&mut state, "a.cahun")?;
     let photo = project_photo("a.cahun", PhotoState::starting(0.72))?;
+    let photo = sized(photo, 600, 400)?;
     let (_, work) = developing(state.handle(Event::Read(id, Ok(photo))))?;
     state.handle(Event::Developed(id, finished(work, 600, 400)));
     assert!(reduce(&mut state)?.is_empty());
